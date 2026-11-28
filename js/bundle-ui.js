@@ -1213,14 +1213,18 @@
      GAME.district.enter 出口，只省掉一次点击。关掉即回到 v158.13 原状。 */
   M.AUTO_DISTRICT = true;
   M._avatarClock = 0;
-  M.spinOn = false;
-  M.setSpin = function (on) {
-    M.spinOn = !!on;
-    M._lastAct = 0;                    /* 立刻生效，不等 1.5 秒的"操作让路"冷却 */
-    M._spinLast = 0;                   /* 清时基：重启时第一格不按旧时间算 */
-    if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas();
-    return M.spinOn;
-  };
+  /* ============================================================
+   * v158.63（老板「去除下方菜单"自转"，星球总以现实世界 12h 每自转一周自转」）
+   * ------------------------------------------------------------
+   * 自转不再是**玩家开关**，而是世界常量：12 小时一圈（43200 秒）。
+   *   · 底栏「🌏 自转 / ⏸ 停转」按钮、`M.spinOn`、`M.setSpin`、星球生成参数
+   *     `spinSec`（连同设置页「自转周期」滑杆）**整条退役** —— 留着就成了
+   *     "有两处能改自转"的第二口径；
+   *   · 角速度 0.0083°/s：一分钟 0.5°，真实行星的量级，拖动/飞行时完全
+   *     察觉不到打架，所以不再需要"操作后 1.5 秒让路"的停顿判定。
+   * ⛔ 退役：`M.spinOn` / `M.setSpin`（底栏按钮的唯一读者，随按钮一起删）。
+   * ============================================================ */
+  M.SPIN_SEC = 43200;        /* 自转周期（秒/圈）= 现实 12 小时 */
 
   /* ⛔ v157.32：原先这里写 `M.ZOOM_MIN = R * 0.95`（下方 603 行又改成 R+眼高）——
      两处赋值就是第二份口径，删掉这一份，只留下方与真实下限对齐的那个。 */
@@ -1403,7 +1407,7 @@
            65m→0.45 起、48m→1 全实，仍然连续渐变；非飞行态保持旧的半实预览。 */
         /* ⚠️ 必须在本函数内自己算：_onShip 是 placeCamera 的局部变量，
            跨函数引用会 ReferenceError（写了就会被外层 try/catch 吞掉）。 */
-        var _onShip59 = !!(M._fly && M._fly.active);
+        var _onShip59 = _onShipNow();   /* v158.63：登机/着陆都算"在机上"，同源判据 */
         var _capP59 = _onShip59
           ? Math.max(0.45, Math.min(1, (65 - _aglP) / 17))
           : 0.45;
@@ -7034,6 +7038,7 @@
         W/S 推进刹车。旧 FLY_VEL_TURN/FLY_PITCH 退役（墓碑见下）。 */
   M.FLY_LOOK_K = 0.0042;   /* 右键拖动 → 机头转角（rad/px）：拖 250px ≈ 60° */
   M.FLY_ROLL = 1.7;        /* A/D 横滚角率（rad/s） */
+  M.FLY_BANK_MAX = 0.55;   /* 坡度上限（rad ≈31.5°）：长时间满舵不会越滚越倒 */
   /* ============================================================
    * v158.58（老板：「AD 不再改变相机朝向，而是改变飞行器方向」）
    * ------------------------------------------------------------
@@ -7049,7 +7054,23 @@
    * ⛔ FLY_BANK_TURN 退役：它的"横滚顺便带一点转向"语义已被 FLY_YAW_RATE
    *    完整取代，留着只会让人以为转向还有个隐藏比例。
    * ============================================================ */
-  M.FLY_YAW_RATE = 1.5;    /* A/D 偏航角速度（rad/s ≈86°/s）：转 90° 约 1 秒 */
+  /* ============================================================
+   * v158.63（老板「现在飞机转向是立即响应的，这不符合飞行运动，调整」
+   *   「记住，方向只能缓慢转动」）
+   * ------------------------------------------------------------
+   * 旧口径：A/D 直接按 1.5 rad/s（86°/s）转机头、鼠标指示按 1.7 rad/s
+   *   直接 lerp —— 松手即转、满舵即满速，等于"相机转头"，没有机体惯性。
+   * 新口径：转向走**角加速度限幅**（真正的飞行手感）：
+   *   · 只有"期望角速度"，机体角速度按 FLY_TURN_ACCEL 慢慢建立
+   *     （0→满舵约 0.42 秒），松开按 FLY_TURN_DECAY 慢慢回收（不是急停）；
+   *   · 满舵角速度从 86°/s 降到 ≈36°/s —— 转 90° 要 2.5 秒，机身先倾、
+   *     航迹再跟，这才像在飞而不是在甩镜头；
+   *   · 地面指引（长按左键）用更慢的 FLY_PARK_RATE（≈18°/s）。
+   * ============================================================ */
+  M.FLY_YAW_RATE = 0.62;   /* 转向角速度上限（rad/s ≈36°/s）：转 90° 约 2.5 秒 */
+  M.FLY_TURN_ACCEL = 1.5;  /* 角加速度（rad/s²）：0 → 满舵 ≈0.42 秒 */
+  M.FLY_TURN_DECAY = 2.2;  /* 无转向需求时的回收（rad/s²）：松手缓慢回正，不急停 */
+  M.FLY_PARK_RATE = 0.32;  /* 地面指引的停机转向率（rad/s ≈18°/s） */
   /* ⚠️ 必须是**一阶跟随（时间常数）**而不是限速：限速只要快过偏航率就永远
      追得上，测不出滞后（首轮 FLY_CAM_TURN=2.2 rad/s 实测残差 0.0°）。
      4.0/s ≈ 时间常数 0.25s：急转时稳态落后 ≈ 偏航率/4.0 ≈ 21°（看得见），
@@ -7084,7 +7105,9 @@
   M.FLY_AIM_MAX = 1.15;    /* 鼠标到屏幕边缘 → 航向最大偏转（rad ≈ 66°） */
   M.FLY_AIM_PITCH = 0.85;  /* 鼠标上下到边缘 → 最大俯仰（rad ≈ 49°） */
   M.FLY_AIM_DEAD = 0.10;   /* 回中死区（屏幕半宽比例）：回中=保持航向不转 */
-  M.FLY_AIM_RATE = 1.7;    /* 机头朝指示方向的最大角速度（rad/s） */
+  /* ⛔ v158.63 退役：FLY_AIM_RATE（机头直接朝 aim 限速 lerp）。
+     它是"立即响应"的第二个来源：限速再小也是**机身瞬间满速**。
+     去向：FLY_TURN_ACCEL / FLY_TURN_DECAY 的角加速度控制器（见常量区注释）。 */
   M.FLY_SCREEN_Y = 0.66;   /* 战舰在屏幕纵向位置：下方 2/5 区域、水平正中 */
   /* v158.52 实机截图取证：初版 BACK18/UP6/LOOK42 + 大锥(2.4,8) 占屏约 1/4、
      挡住大半视野（v15852-A/B 截图）；缩机 + 拉远后形体仍清晰、占屏约 1/12。 */
@@ -7113,14 +7136,33 @@
    *   · 位置每帧按 `holdR` **贴回球面**，holdR 由引力下沉率推进 ——
    *     于是"平飞不掉高、引力慢慢沉、抬头才爬升"三件事同时成立。
    * ============================================================ */
-  M.FLY_GRAV_SINK = 1.0;   /* 引力稳态下沉率（m/s）：平飞时的高度自然衰减 */
+  M.FLY_GRAV_SINK = 1.0;   /* 引力稳态下沉率（m/s）：高空平飞时的高度自然衰减 */
   M.FLY_PITCH_RATE = 0.9;  /* 俯仰配平角速度（rad/s）：抬头/低头都不突变 */
   M.FLY_TRIM = 0;          /* 松手配平迎角（rad）：0 = 平飞不补偿，交给引力慢慢沉 */
-  M.FLY_LAND_AUTO_ALT = 26;/* 低于该离地高度且在下沉 → 自动进入着陆程序 */
+  /* ============================================================
+   * v158.63（老板「在近地面飞行时，启用自动高度保持，加速时高度缓慢爬升，
+   *   减速时缓慢下降。不自动着陆，近地面时界面左上角提示『按R键进入着陆程序』」）
+   * ------------------------------------------------------------
+   * 规则变更（对 v158.57「引力逐步下降 + 低空自动着陆」）：
+   *   · **低空带（离地 ≤ FLY_LOW_ALT）改自动高度保持**：竖直通道不再由引力
+   *     和俯仰决定，改由**油门**决定 —— 加速 → 缓慢爬升，减速 → 缓慢下降，
+   *     不给油门 → 保持当前离地高度（sink 回 0）；
+   *   · **自动着陆整条退役**（FLY_LAND_AUTO_ALT 删除）：低空最多贴着
+   *     地形 4m 悬停，落不落由玩家按 R 决定；
+   *   · 提示阈值 FLY_LAND_HINT_ALT：低于它才在左上角出「按 R 键进入着陆程序」。
+   * 高空（> FLY_LOW_ALT）仍是 v158.57 的物理：引力慢慢沉、抬头才爬升。
+   * ============================================================ */
+  M.FLY_LOW_ALT = 90;      /* 近地面自动高度保持的离地高度上限（m） */
+  M.FLY_THR_ALT = 2.2;     /* 油门 → 高度变化率（m/s）：加速爬升 / 减速下降 */
+  M.FLY_ALT_HOLD_K = 2.4;  /* 竖直速率的一阶跟随（1/s）：入低空不硬停、换挡不突跳 */
+  M.FLY_LAND_HINT_ALT = 45;/* 离地低于此值 → 左上角提示「按 R 进入着陆程序」 */
   M.FLY_LAND_SINK = 26;    /* 着陆程序的下降速率（m/s）—— 决定程序时长 */
   M.FLY_LAND_T_MAX = 7;    /* 着陆程序时长上限（s），高空落下来也不会太久 */
   M.FLY_LEVEL_AFTER = 2.5; /* 无方向输入 N 秒后视角偏移缓慢回 0 */
   M.FLY_LEVEL_RATE = 0.5;
+  /* ⛔ v158.63 退役：FLY_LAND_AUTO_ALT（低空下沉自动着陆）。
+     老板「不自动着陆」—— 自动抢操纵等于把玩家的手从杆上掰开。
+     去向：低空改为**自动高度保持**（_tickFlight ⑥），落地只由 R 触发。 */
   /* ⛔ v158.57 退役：尾迹线（fly.trail / _shipTrail）。实机图 v15857-A/B 与
      v15856-D 三次拍到同一缺陷：相机永远吊在机尾、尾迹沿 -head 指向相机，
      投影就是一条贯穿半屏的竖针（缩到 18 点仍到底）。老板从未要求尾迹，
@@ -7130,8 +7172,87 @@
              climb: 0,
              aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,
              launchHead: null, landR0: null, landHead: null,
-             pitch: 0, sink: 0, holdR: null, autoLand: 0, camTail: null };
+             pitch: 0, sink: 0, holdR: null, camTail: null,
+             /* v158.63：转向角速度（惯性）/ 竖直速率（低空高度保持）/
+                低空带标记 / 地面指引的目标机头 / 着陆提示位 */
+             turnRate: 0, altRate: 0, lowOn: 0, parkWant: null, landHint: 0 };
+  /* ⛔ v158.63 退役：`autoLand`（低空自动着陆标记）随 FLY_LAND_AUTO_ALT 一起删除。 */
   function _flyVec(a) { return new THREE.Vector3(a[0], a[1], a[2]); }
+  /* ============================================================
+   * v158.63：**"飞行器还占着镜头"** 的唯一判据。
+   * ------------------------------------------------------------
+   * `fly.active` 的语义在 v158.63 收窄成"人在操纵"：
+   *   · cruise / takeoff / landing → true
+   *   · boarded（已登机未起飞）    → true（操纵对象已切换，但输入被冻结）
+   *   · landed / dock（机停在地上、人在外面）→ false
+   * 但**镜头与地表判据**不能只看 active：已着陆时机还在、镜头仍吊机尾、
+   * 也绝不许派生地表（v158.59 口径）。两处必须同源，否则"落地瞬间镜头
+   * 会跳回旧轨道位、或者人物凭空出现"。
+   * ============================================================ */
+  function _onShipNow() {
+    var f = M._fly;
+    if (!f) return false;
+    return !!(f.active || f.phase === 'landed' || f.phase === 'boarded');
+  }
+  M._onShipNow = _onShipNow;
+  /* ============================================================
+   * v158.63：自转 = 世界在转 —— 把飞行器位姿整体绕世界 Y 旋一个角。
+   * 只动"贴在这颗星球上的东西"的朝向/位置，**不改半径、不改速度**：
+   *   · pos 旋转 → 相机（由 pos 派生）跟着绕，画面里星球在转；
+   *   · head/up/camTail 同步旋转 → 机头相对地面朝向不变（不是"原地打转"）；
+   *   · parkWant（地面指引目标）同转 → 指引方向不会因为星球转了就偏。
+   * 数组就地改，不 new 对象（每帧跑，省分配）。
+   * ============================================================ */
+  function _spinPose(ang) {
+    var f = M._fly;
+    if (!f || !f.pos) return;
+    if (!(ang > 1e-12)) return;
+    var c = Math.cos(ang), s = Math.sin(ang);
+    var rot = function (a) {
+      if (!a || a.length !== 3) return;
+      var x = a[0], z = a[2];
+      a[0] = x * c + z * s;
+      a[2] = -x * s + z * c;
+    };
+    rot(f.pos); rot(f.head); rot(f.vel); rot(f.up); rot(f.camTail); rot(f.parkWant);
+  }
+  M._spinPose = _spinPose;
+  /* ============================================================
+   * v158.63（老板「左键长按为飞行器指引飞行方向，记住，方向只能缓慢转动」）
+   * ------------------------------------------------------------
+   * 停放机体的唯一转向出口：把 head 按 FLY_PARK_RATE(≈18°/s) 朝 `fly.parkWant`
+   * 转一步，同时把 `landHead`（降落/起飞共用的水平朝向）一起更新。
+   * 只写 head/up 与 paintShip —— 位置、速度、操纵对象一概不动。
+   * 到位即清 parkWant（不留"还在转"的残态，也不留死循环式的极小角速度）。
+   * 两条调用点：_tickFlight 的冻结分支（机停着、人在机上）与地表早退分支
+   * （已下机，人在外面看机）。
+   * ============================================================ */
+  function _parkTurn(dt) {
+    var f = M._fly;
+    if (!f || !f.parkWant || !f.pos || !f.head) return false;
+    var _dtP = Math.max(0.001, Math.min(0.12, dt || 0.016));
+    var rad = _flyVec(f.pos).normalize();
+    var hd = _flyVec(f.head).normalize();
+    var want = _flyVec(f.parkWant);
+    want.addScaledVector(rad, -want.dot(rad));
+    var tan = hd.clone().addScaledVector(rad, -hd.dot(rad));
+    if (want.lengthSq() < 1e-8 || tan.lengthSq() < 1e-8) { f.parkWant = null; return false; }
+    want.normalize(); tan.normalize();
+    var step = (M.FLY_PARK_RATE || 0.32) * _dtP;
+    var ang = Math.atan2(new THREE.Vector3().crossVectors(tan, want).dot(rad), tan.dot(want));
+    var nh = (Math.abs(ang) <= step) ? want.clone()
+      : tan.applyAxisAngle(rad, ang > 0 ? step : -step);
+    nh.normalize();
+    f.head = [nh.x, nh.y, nh.z];
+    f.up = [rad.x, rad.y, rad.z];
+    if (Math.abs(ang) <= step) f.parkWant = null;
+    if (f.phase === 'landed' || f.phase === 'dock') {
+      f.landHead = [nh.x, nh.y, nh.z];   /* 与降落程序同一口径：水平停放朝向 */
+    }
+    try { _paintShip(); } catch (ePT) { }
+    return true;
+  }
+  M._parkTurn = _parkTurn;
 
   /* ============================================================
    * v158.53（老板点名「星球方位指示」）—— 飞行导航的**唯一只读数据源**。
@@ -7208,7 +7329,9 @@
 
   M._flyNavState = function () {
     var f = M._fly;
-    if (!f || !f.active || !f.pos || !f.head) return null;
+    /* v158.63：active 只表示"人在操纵"；已着陆/已登机时飞行器仍在原处，
+       HUD 仍要给方位读数 —— 判据只认位姿齐备。 */
+    if (!f || !f.pos || !f.head) return null;
     var p = _flyVec(f.pos), r = p.length();
     var rad = p.clone().multiplyScalar(1 / Math.max(1e-6, r));
     var toP = rad.clone().negate();                       /* 战机 → 球心 */
@@ -7423,8 +7546,9 @@
         head.copy(_ph2);
         bank.copy(_pk2);
         _commitFlight(fly, pos, head, bank, dt);
+        fly.active = false;          /* v158.63：停稳即交还操纵对象（人还在机上，等 F 下机） */
         _paintShip();
-        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🛬 已着陆 · 空格下机'); } catch (eLS) { }
+        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🛬 已着陆 · 按 F 下机'); } catch (eLS) { }
         return true;
       }
     }
@@ -7463,6 +7587,9 @@
         M._flyCrossOn = false;
         try { if (GAME.ui && GAME.ui.renderFlyCross) GAME.ui.renderFlyCross(0, 0, false); } catch (eC0) { }
       }
+      /* v158.63：人已下机（_surf/dock）时这里会**早退**，停放中的机体转向
+         必须在本分支里消费 —— 否则"长按指引航向"落地后一次都不会转。 */
+      _parkTurn(dt);
       _paintShip();
       return false;
     }
@@ -7502,15 +7629,25 @@
     /* v158.59：已着陆 = 停在原地（不推进、不下沉、不响应方向键），
        等玩家下机或再次起飞。相机仍在机尾，画面不动。
        v158.62：**已登机但未起飞（boarded）同样冻结** —— 人在机上，但机还在
-       地面上，不该被 W/S 推着滑、也不该受引力下沉；起降只走空格。 */
+       地面上，不该被 W/S 推着滑、也不该受引力下沉；起降只走 R。
+       v158.63：冻结不等于"完全不动" —— 地面长按左键给出的**目标机头**
+       `fly.parkWant` 在这里按 FLY_PARK_RATE 缓慢转过去（老板「方向只能缓慢
+       转动」）：停放中的机体会在地上慢慢摆正，而不是"啪"地转过去。 */
     if (fly.phase === 'landed' || fly.phase === 'boarded') {
-      fly.v = 0; fly.sink = 0;
+      fly.v = 0; fly.sink = 0; fly.turnRate = 0; fly.altRate = 0;
+      fly.aim = null; fly.aimPitch = null;      /* v158.63：地面上不残留"目标航向" */
+      _parkTurn(dt);                            /* 地面指引：机头缓慢转向 parkWant */
       var _lp2 = _flyVec(fly.pos), _lh2 = _flyVec(fly.head).normalize();
-      var _lb2 = fly.up ? _flyVec(fly.up).normalize() : _lp2.clone().normalize();
+      var _lrad2 = _lp2.clone().normalize();
+      var _lb2 = fly.up ? _flyVec(fly.up).normalize() : _lrad2.clone();
       _lb2.addScaledVector(_lh2, -_lb2.dot(_lh2));
-      if (_lb2.lengthSq() < 1e-8) _lb2.copy(_lp2).normalize();
+      if (_lb2.lengthSq() < 1e-8) _lb2.copy(_lrad2);
       _lb2.normalize();
       _commitFlight(fly, _lp2, _lh2, _lb2, dt);
+      /* v158.63：_commitFlight 无条件把 active 置 true，但地面停放时"操纵对象"
+         必须回到人物（landed）或只是"人坐在机上但输入冻结"（boarded）——
+         否则 F 登机/下机会被 `if (f.active) return false` 直接挡掉。 */
+      fly.active = (fly.phase === 'boarded');
       return false;
     }
     var pos = _flyVec(fly.pos), head = _flyVec(fly.head);
@@ -7525,44 +7662,84 @@
     var _vmax = M.FLY_MAX || 120, _vmin = -(M.FLY_BACK_MAX || 72);
     fly.v = Math.max(_vmin, Math.min(_vmax, fly.v));
     if (!r && !l && !w && !s && !u && !dn && Math.abs(fly.v) < 0.01) fly.v = 0;
+    /* v158.63：油门方向 —— 低空时它同时是**竖直通道**（加速爬升 / 减速下降） */
+    var _thrDir = (w || u || r) ? 1 : ((s || dn || l) ? -1 : 0);
     /* ② ⛔ v158.56 退役：↑↓ 改海拔（"电梯"语义）。去向：速度通道见 ①。 */
     fly.climb = 0;
-    /* ③ 鼠标**绝对指示**航向（老板「鼠标指示飞行的方向」）。
-       aim 由鼠标偏离屏幕中心的方向算一次并锁定（见 M._flyAimAt）：
-       机头以 FLY_AIM_RATE 限速朝它转，到位即停 —— 鼠标不动就保持航向，
-       不会像"每帧重算"那样一直打转。鼠标回中死区 → aim=null，保持当前。 */
-    if (fly.aim) {
-      var _aim = _flyVec(fly.aim).normalize();
-      var _ang = head.angleTo(_aim);
-      var _mx = (M.FLY_AIM_RATE || 1.7) * dt;
-      if (_ang <= _mx) head.copy(_aim);
-      else head.lerp(_aim, _mx / Math.max(1e-6, _ang)).normalize();
-      head.normalize();
-    }
     /* ============================================================
-     * ④ A/D = **改变飞行器方向**（v158.58，老板「AD 不再改变相机朝向，
-     *    而是改变飞行器方向」）。
-     *  · 偏航：绕当地天顶按 FLY_YAW_RATE(1.5 rad/s) 转机头 —— A 左、D 右。
-     *    旧版 `_rollDir = a ? -1 : 1` 配 `applyAxisAngle(radial, …)` 实际是
-     *    **A 右转**（Rodrigues：绕 +径向正角才向左），方向是反的，一并修正。
-     *  · 横滚：同时做视觉倾斜（左转左倾），但它是姿态、不参与方向；
-     *    松手回正到径向。
-     *  · 清 aim：A/D 动了方向就接管，否则鼠标指示下一帧会把机头拉回去。
-     * 相机不在这里转 —— 相机尾向在 _commitFlight 里按 FLY_CAM_TURN 滞后跟随。
+     * ③ v158.63：航向统一走**角加速度控制器**（老板「转向立即响应不符合
+     *     飞行运动」「方向只能缓慢转动」）。
+     * ------------------------------------------------------------
+     * 旧口径是三条各自为政的"直接转"：
+     *   · 鼠标 aim → 机头按 FLY_AIM_RATE(1.7 rad/s) 直接 lerp 过去；
+     *   · A/D → 机头按 FLY_YAW_RATE(1.5 rad/s) 直接 applyAxisAngle；
+     *   · 右键拖 → mousemove 里把机头 1:1 拧过去。
+     * 三者都是"按下即满速"，看起来像甩镜头，不像有质量的机体。
+     * 现在只保留**一个**转向状态 `fly.turnRate`（rad/s，+ 左 / − 右）：
+     *   ① 各输入只贡献「期望角速度」：A/D = ±满舵；鼠标 aim = 到目标的
+     *      夹角折成角速度（近目标自然减速，不过冲）；右键拖 = 改 aim 目标；
+     *   ② turnRate 按 FLY_TURN_ACCEL 建立、按 FLY_TURN_DECAY 回收，
+     *      并被 FLY_YAW_RATE 封顶 —— 于是"扳舵 → 机身慢慢倾过去"；
+     *   ③ 横滚只跟**真实角速度**联动（不是跟按键），松舵后角速度衰减，
+     *      机身自己回正。
      * ============================================================ */
     var _bank = fly.up ? _flyVec(fly.up).normalize() : radial.clone();
-    if (a || d) {
-      var _yawDir = a ? 1 : -1;                 /* A = 左转（绕天顶正角）、D = 右转 */
-      head.applyAxisAngle(radial, _yawDir * (M.FLY_YAW_RATE || 1.5) * dt).normalize();
-      _bank.applyAxisAngle(head, -_yawDir * (M.FLY_ROLL || 1.7) * dt).normalize();
-      /* 机头转后重新正交化 up，防与 head 不垂直导致画面翻滚 */
-      _bank.addScaledVector(head, -_bank.dot(head)).normalize();
-      /* A/D 接管方向：清掉鼠标指示，否则下一帧 aim 会把机头拉回旧方向 */
-      fly.aim = null; fly.aimPitch = null;
-    } else {
-      /* 松手缓慢回正：机体 up 朝径向靠拢（脚底星球），转回平飞 */
-      _bank.lerp(radial, Math.min(1, 0.8 * dt)).normalize();
+    var _trMax = (M.FLY_YAW_RATE || 0.62);
+    /* A/D 接管方向：清掉鼠标指示，否则下一帧 aim 会把机头拉回旧方向 */
+    if (a || d) { fly.aim = null; fly.aimPitch = null; }
+    /* 当前切向（航向在切平面内的投影）—— 转向只在这个平面里发生 */
+    var _tanCur = head.clone().addScaledVector(radial, -head.dot(radial));
+    if (_tanCur.lengthSq() < 1e-8) {
+      _tanCur.crossVectors(radial, new THREE.Vector3(0, 1, 0));
+      if (_tanCur.lengthSq() < 1e-8) _tanCur.set(1, 0, 0);
     }
+    _tanCur.normalize();
+    var _turnWant = 0;
+    if (a && !d) _turnWant += _trMax;
+    if (d && !a) _turnWant -= _trMax;
+    if (!a && !d && fly.aim) {
+      var _aim3 = _flyVec(fly.aim).normalize();
+      var _tanAim = _aim3.clone().addScaledVector(radial, -_aim3.dot(radial));
+      if (_tanAim.lengthSq() > 1e-8) {
+        _tanAim.normalize();
+        /* 有符号夹角（+ = 需要左转）：cross(当前, 目标)·径向 与绕径向正向
+           旋转同号（右手定则，与 A = 左转的既有口径一致）。 */
+        var _cr = new THREE.Vector3().crossVectors(_tanCur, _tanAim);
+        var _err = Math.atan2(_cr.dot(radial), _tanCur.dot(_tanAim));
+        /* 到位（<0.5°）就清指示：否则角速度永远是个 1e-4 量级的尾差，
+           横滚的"松舵回正"分支（_turnWant === 0）永远进不去，机身会一直歪着。 */
+        /* 到位（<0.5°）只把期望角速度归零 —— **不清 aim**：
+           aim 里还带着俯仰目标（aimPitch），清了就等于"只抬头不转向"
+           时拉杆立刻失效（p_fly_v15857 ④⑤ 实测俯仰 0.0°）。
+           横滚的"松舵回正"分支照样进得去（判据是 _turnWant === 0）。 */
+        if (Math.abs(_err) < 0.0087) {
+          _turnWant = 0;
+        } else {
+          _turnWant = Math.max(-1, Math.min(1, _err * 2.2)) * _trMax;
+        }
+      }
+    }
+    if (_turnWant > _trMax) _turnWant = _trMax;
+    if (_turnWant < -_trMax) _turnWant = -_trMax;
+    var _tr = fly.turnRate || 0;
+    var _trStep = (_turnWant === 0 ? (M.FLY_TURN_DECAY || 2.2) : (M.FLY_TURN_ACCEL || 1.5)) * dt;
+    if (_tr < _turnWant) _tr = Math.min(_turnWant, _tr + _trStep);
+    else if (_tr > _turnWant) _tr = Math.max(_turnWant, _tr - _trStep);
+    if (_tr > _trMax) _tr = _trMax;
+    if (_tr < -_trMax) _tr = -_trMax;
+    fly.turnRate = _tr;
+    if (Math.abs(_tr) > 1e-5) {
+      head.copy(_tanCur.clone().applyAxisAngle(radial, _tr * dt));
+      /* 视觉横滚跟真实角速度联动：左转左倾、右转右倾（姿态不参与方向） */
+      _bank.applyAxisAngle(head, -(_tr / _trMax) * (M.FLY_ROLL || 1.7) * dt);
+      /* 坡度上限（FLY_BANK_MAX）：长时间满舵不会越滚越倒 */
+      var _bankAng = Math.acos(Math.max(-1, Math.min(1, _bank.dot(radial))));
+      if (_bankAng > (M.FLY_BANK_MAX || 0.55)) _bank.lerp(radial, Math.min(1, 6.0 * dt));
+    } else {
+      /* 松舵：机体 up 慢慢回到径向（脚底朝星球），转回平飞 */
+      _bank.lerp(radial, Math.min(1, 0.8 * dt));
+    }
+    _bank.normalize();
     head.normalize();
     /* ============================================================
      * ③b v158.57：**俯仰与水平转向分离**（老板「不改变海拔时应该相对固定
@@ -7611,10 +7788,7 @@
      *   抬头把 v·sin(pitch) 顶过引力 → sink<0 → 爬升；
      *   低头 → sink 变大 → 快速下降。
      * ============================================================ */
-    var _sink = (M.FLY_GRAV_SINK == null ? 1.2 : M.FLY_GRAV_SINK) * Math.cos(_p0)
-      - fly.v * Math.sin(_p0);
     var _holdR = (fly.holdR == null) ? pos.length() : fly.holdR;
-    _holdR -= _sink * dt;
     /* v158.57：下限必须吃**地形高**。实机图 v15857-C 抓出：定值下限
        R+2.7m 让飞行器在 22m 高度直接钻进山里，战舰被地形完全遮住。
        高度只认球心距是不够的 —— 山下 22m 是空中，山上 22m 是土里。 */
@@ -7622,22 +7796,56 @@
     try {
       _terr = (M.camFloorAt ? M.camFloorAt([radial.x, radial.y, radial.z]) : 0) || 0;
     } catch (eT57) { _terr = 0; }
+    /* ============================================================
+     * ⑥ v158.63（规则变更，对 v158.57 的「引力逐步下降 + 低空自动着陆」）
+     * ------------------------------------------------------------
+     * 老板「近地面飞行时启用自动高度保持，加速时高度缓慢爬升，减速时缓慢下降。
+     *      不自动着陆」—— 于是竖直通道分两段：
+     *   · 高空（离地 > FLY_LOW_ALT）：仍是物理式
+     *       sink = GRAV_SINK·cos(pitch) − v·sin(pitch)
+     *     平飞慢慢掉高、抬头才爬升；
+     *   · 低空（≤ FLY_LOW_ALT）：**高度保持**，竖直速率改由油门决定
+     *       sink = −油门方向 × FLY_THR_ALT（加速 → 负 sink = 爬升；
+     *                                      减速 → 正 sink = 下降；不给 → 0 = 保持）
+     *     并用一阶跟随（FLY_ALT_HOLD_K）过渡 —— 从高空落进低空带不会"啪"地
+     *     停住，减速换挡也不会突跳。
+     * ⛔ 自动着陆整条退役：低空最多贴到地形 4m 悬停，落地只由 R 触发。
+     * ============================================================ */
+    var _sinkFree = (M.FLY_GRAV_SINK == null ? 1.2 : M.FLY_GRAV_SINK) * Math.cos(_p0)
+      - fly.v * Math.sin(_p0);
+    /* ⚠️ `_terr` 是 camFloorAt 的返回值 = **球心距**（R + 地形 + 眼高），
+       不是离地高度 —— 所以 AGL 直接减它，不能再叠一个 R（叠了会恒为负，
+       低空带就永远成立，高空也变成"高度保持"）。 */
+    var _aglNow = Math.max(0, _holdR - _terr);
+    var _sink = _sinkFree;
+    if (_aglNow <= (M.FLY_LOW_ALT || 90)) {
+      /* 刚进低空带：竖直速率从"引力项"接续（= 进带前一帧的 GRAV·cos），
+         再由 FLY_ALT_HOLD_K 一阶收到"油门项" —— 于是穿过 90m 边界时高度
+         变化是连续的，不会"啪"地停住。 */
+      if (!fly.lowOn) fly.altRate = (M.FLY_GRAV_SINK == null ? 1.0 : M.FLY_GRAV_SINK) * Math.cos(_p0);
+      var _vr = -_thrDir * (M.FLY_THR_ALT || 2.2);        /* 油门项：加速 = 负 sink = 爬升 */
+      var _ka = Math.min(1, (M.FLY_ALT_HOLD_K || 2.4) * dt);
+      fly.altRate = (fly.altRate || 0) + (_vr - (fly.altRate || 0)) * _ka;
+      /* 俯仰项照旧保留：抬头仍然能爬升（否则"拉杆没反应"比掉高更难受）。
+         俯仰本身已有 FLY_PITCH_RATE 限速，不再叠斜坡。 */
+      _sink = fly.altRate - fly.v * Math.sin(_p0);
+      fly.lowOn = 1;
+    } else {
+      fly.lowOn = 0;
+      fly.altRate = 0;
+    }
+    _holdR -= _sink * dt;
     var _rMin = Math.max(R + (M.SURF_EYE || 1.7) * 1.6, _terr + 4);
     var _rMax = M.ZOOM_MAX || R * 50;
+    var _rPre = _holdR;
     _holdR = Math.max(_rMin, Math.min(_rMax, _holdR));
+    /* 触底/触顶：竖直速率清零，否则下一帧积压的速率会让机身抖一下 */
+    if (_holdR !== _rPre) { _sink = 0; fly.altRate = 0; }
     pos.setLength(_holdR);
     fly.holdR = _holdR;
     fly.sink = _sink;
-    /* ⑤c v158.57：引力会把高度一路带下来 —— 低空仍在沉就自动进入着陆程序，
-       不让玩家在 10m 高度以 80m/s 撞地。抬头能把 sink 压到 0 以下（爬升），
-       所以想贴地低飞仍然做得到。 */
-    if ((_holdR - R) < (M.FLY_LAND_AUTO_ALT || 26) && _sink > 0) {
-      if (!fly.autoLand) {
-        fly.autoLand = 1;
-        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🛬 高度过低，自动着陆'); } catch (eAL) { }
-      }
-      M.flyLand();
-    }
+    /* v158.63：不再自动抢操纵 —— 只标"可以落了"，由 UI 提示 R，落不落玩家决定 */
+    fly.landHint = (Math.max(0, _holdR - _terr) <= (M.FLY_LAND_HINT_ALT || 45)) ? 1 : 0;
     _commitFlight(fly, pos, head, _bank, dt);
     return !!(l || r || u || dn || w || s || a || d || fly.v);
   }
@@ -7657,17 +7865,24 @@
       yawRate: M.FLY_YAW_RATE, camTurn: M.FLY_CAM_TURN,
       camTail: f.camTail ? f.camTail.slice() : null,
       /* v158.56：climbRate（↑↓ 电梯）随 FLY_CLIMB 退役；改为只读新口径 */
-      aimMax: M.FLY_AIM_MAX, aimRate: M.FLY_AIM_RATE, screenY: M.FLY_SCREEN_Y,
+      /* ⛔ v158.63：aimRate（FLY_AIM_RATE）随角加速度控制器退役，
+         改为只读 turnAccel / turnDecay（转向的建立与回收速率）。 */
+      aimMax: M.FLY_AIM_MAX, screenY: M.FLY_SCREEN_Y,
+      turnAccel: M.FLY_TURN_ACCEL, turnDecay: M.FLY_TURN_DECAY,
+      parkRate: M.FLY_PARK_RATE,
       phase: f.phase || 'cruise', phaseT: f.phaseT || 0,
       aim: f.aim ? f.aim.slice() : null,
       camBack: M.FLY_CAM_BACK, camUp: M.FLY_CAM_UP, camMix: M.FLY_CAM_MIX,
-      /* v158.57：高度保持/引力下沉/自动着陆的只读快照 */
+      /* v158.57：引力下沉的只读快照；v158.63 补低空高度保持三项 */
       gravSink: M.FLY_GRAV_SINK, pitchRate: M.FLY_PITCH_RATE, trim: M.FLY_TRIM,
-      landAutoAlt: M.FLY_LAND_AUTO_ALT, landSink: M.FLY_LAND_SINK,
+      lowAlt: M.FLY_LOW_ALT, thrAlt: M.FLY_THR_ALT, landHintAlt: M.FLY_LAND_HINT_ALT,
+      landSink: M.FLY_LAND_SINK,
       pitch: f.pitch || 0, sink: f.sink || 0,
       holdR: f.holdR == null ? null : f.holdR,
       holdAlt: f.holdR == null ? null : (f.holdR - R),
-      autoLand: f.autoLand || 0,
+      /* v158.63：转向角速度 / 竖直速率 / 低空带 / 地面指引目标 / 着陆提示 */
+      turnRate: f.turnRate || 0, altRate: f.altRate || 0, lowOn: f.lowOn || 0,
+      parkWant: f.parkWant ? f.parkWant.slice() : null, landHint: f.landHint || 0,
       bank: M._bankAngle || 0, nav: M._flyNavState ? M._flyNavState() : null,
       /* ⚠️ v158.57：相机俯仰必须叫 camPitch —— 旧字段名 `pitch` 与机头俯仰
          同名，会把 `pitch: f.pitch` 静默覆盖成相机值（探针⑤实测读到 +24.2°
@@ -7687,7 +7902,12 @@
   M._flyAimAt = function (px, py) {
     var f = M._fly;
     if (!f) return null;
-    if (!f.active || M._surf || !f.pos || !f.head) { f.aim = null; f.aimPitch = null; return null; }
+    /* v158.63：`boarded`（已登机未起飞）**不可直接操纵** —— 只能按 R 升空；
+       右键正在拖机头时（`_rmbLook`）由拖动独占目标，鼠标位置不再抢。 */
+    if (!f.active || f.phase === 'boarded' || M._rmbLook
+        || M._surf || !f.pos || !f.head) {
+      f.aim = null; f.aimPitch = null; return null;
+    }
     /* ⚠️ canvas 是 M.bindControls(canvas) 的**形参**，模块作用域没有它 ——
        直接引用会抛 ReferenceError 并被外层 try/catch 吞掉（探针④实测 aim 恒 null）。
        统一从 M._cvEl 取（bindControls 里赋值），兜底按 id 查。
@@ -7757,17 +7977,24 @@
      * 且 boarded 起飞要**从停放点原地起跳**，不能像地面起飞那样把
      *   飞行器瞬移到 camO.dir 上方 8.5m —— 那会让停好的机凭空挪走。
      * ============================================================ */
-    if (f.phase === 'boarded' && f.pos && f.head) {
+    /* v158.63：`landed`（落地后人还在机上）与 `boarded`（从外面登机）同一条
+       起飞通道 —— 都是"从停放点原地起跳"，不瞬移到相机下方。 */
+    if ((f.phase === 'boarded' || f.phase === 'landed') && f.pos && f.head) {
       f.phase = 'takeoff'; f.phaseT = 0; f.v = 0; f.sink = 0;
       f.aim = null; f.aimPitch = null;
+      f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
       f.launchHead = f.head.slice();
       f.landR0 = null;
       f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+      /* v158.63：landed 的 active 现在是 false（人在机上但不操纵）——
+         起飞这一帧必须立刻置真，否则 _onShipNow() 会空一帧、镜头闪回轨道位。 */
+      f.active = true;
       try { M._surf = false; } catch (eB62) { }
       try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 起飞程序启动'); } catch (eB62b) { }
       return true;
     }
     if (f.active && !M._surf) return false;               /* 已经在飞，不重复起飞 */
+    M._surfInspect = false;                               /* v158.63 */
     var _dir = (camO.dir && camO.dir.length === 3) ? camO.dir.slice() : [0, 1, 0];
     var _rad = new THREE.Vector3(_dir[0], _dir[1], _dir[2]);
     if (_rad.lengthSq() < 1e-8) _rad.set(0, 1, 0);
@@ -7837,9 +8064,11 @@
    * ============================================================ */
   M.flyExit = function () {
     var f = M._fly;
+    M._surfInspect = false;                          /* v158.63：下机退出"看机"机位 */
     /* v158.62：允许从 landed（落地后人没上来）**或 boarded（已登机但还没起飞）**下机 */
     if (!f || (f.phase !== 'landed' && f.phase !== 'boarded')) return false;
     f.phase = 'dock'; f.phaseT = 0;
+    f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;   /* v158.63 */
     /* ============================================================
      * v158.59：下机时的**相机朝向**必须主动给。
      * ------------------------------------------------------------
@@ -7915,8 +8144,11 @@
     if (f.phase !== 'landed' && f.phase !== 'dock') return false;
     f.phase = 'boarded'; f.phaseT = 0;
     f.v = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
+    f.parkWant = null;                      /* v158.63：登机即结束地面指引 */
+    f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
     f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
     f.active = true;                                 /* ← 操纵对象切换成飞行器 */
+    M._surfInspect = false;                          /* v158.63：登机即退出"看机"机位 */
     /* 退出地表态：`_onShip` 一旦为真，placeCamera 就不会再派生地表；
        surfaceMode(false) 把相机推离地面，随后飞行机位接管（同一帧内完成）。 */
     try { M._surf = false; M.surfaceMode(false); } catch (eB1) { }
@@ -7931,21 +8163,69 @@
       return [h.x, h.y, h.z];
     })();
     _paintShip();
-    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🧑‍✈️ 已登机 · 空格起飞'); } catch (eB3) { }
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🧑‍✈️ 已登机 · 按 R 升空'); } catch (eB3) { }
     return true;
   };
 
   M.flyToggle = function () {
     var f = M._fly;
     if (!f) return false;
-    /* v158.62：空格只负责"起降"，F 负责"登上/下来"。
-       · 已登机（boarded）→ 空格起飞
-       · 已着陆（landed）→ 空格先登机（兼容旧习惯，下一步再起飞）
-       · 巡航中 → 空格降落 */
-    if (f.phase === 'boarded') return M.flyLaunch();
-    if (f.phase === 'landed') return M.flyBoard();
-    if (f.active && !M._surf) return M.flyLand();
-    return M.flyLaunch();
+    /* ============================================================
+     * v158.63（规则变更，对 v158.62「空格起降 / landed→board」）
+     * ------------------------------------------------------------
+     * 老板「按 R 键进入着陆程序」「重新登入飞机后不可直接操纵，需按 R 键升空」：
+     *   **R = 起降程序键**，只做起降；登机/下机归 F。
+     *     · boarded（已登机未起飞）→ R 升空 → takeoff
+     *     · 巡航中（active）        → R 进入着陆程序 → landing
+     *     · 其它（landed/dock/takeoff/landing）→ 不做事，返回 false
+     *   landed 站外面按 R 不登机（那是 F 的活），避免"一个键两个语义"。
+     * ⛔ 空格不再是起降键（v158.62 的「空格起降」整条退役）：两个键做同一件
+     *    事只会让 HUD 提示和玩家记忆互相打架。
+     * ============================================================ */
+    if (f.phase === 'boarded' || f.phase === 'landed') return M.flyLaunch();
+    if (f.active && !M._surf && f.phase === 'cruise') return M.flyLand();
+    return false;
+  };
+
+  /* ============================================================
+   * v158.63（老板「左键长按为飞行器指引飞行方向，记住，方向只能缓慢转动」）
+   * ------------------------------------------------------------
+   * 地面指引的唯一写入口：给一个**世界方向**（通常是"从机体指向鼠标地面点"），
+   * 写进 `fly.parkWant`。真正的转向在 _tickFlight 的冻结分支里按
+   * FLY_PARK_RATE(≈18°/s) 慢慢转 —— 这里只定目标，绝不直接改 head。
+   * 只接受"停在机库里"的状态（landed/dock）；飞行中/已登机返回 false。
+   * ============================================================ */
+  M.flyAimShip = function (dir) {
+    var f = M._fly;
+    if (!f || !f.pos || !f.head) return false;
+    if (f.active || (f.phase !== 'landed' && f.phase !== 'dock')) return false;
+    if (!dir || dir.length !== 3) return false;
+    var _rad = _flyVec(f.pos).normalize();
+    var v = _flyVec(dir);
+    v.addScaledVector(_rad, -v.dot(_rad));          /* 投到切平面：俯仰不参与机头 */
+    if (v.lengthSq() < 1e-8) return false;
+    v.normalize();
+    f.parkWant = [v.x, v.y, v.z];
+    return true;
+  };
+
+  /* ============================================================
+   * v158.63：**停放的飞行器在哪** —— 地面交互（右键检视 / 长按指引）共用。
+   * 返回 null = 没有可交互的机体（从未飞过 / 在飞 / 已登机 / 超出半径）。
+   * 只认 landed 与 dock：boarded 时人在机上，右键该是环顾而不是看机。
+   * ============================================================ */
+  M._parkedShipNear = function (rMax) {
+    var f = M._fly;
+    if (!f || !f.pos || !f.head) return null;
+    if (f.active || (f.phase !== 'landed' && f.phase !== 'dock')) return null;
+    var pp = M.playerPose();
+    if (!pp || !pp.dir) return null;
+    var _pr = R + ((pp.h != null && isFinite(pp.h)) ? pp.h : (M._groundAtUnit(pp.dir) || 0));
+    var P = new THREE.Vector3(pp.dir[0] * _pr, pp.dir[1] * _pr, pp.dir[2] * _pr);
+    var S = _flyVec(f.pos);
+    var d = P.distanceTo(S);
+    if (d > (rMax || 14)) return null;
+    return { pos: S, dist: d, phase: f.phase };
   };
 
   /* ============================================================
@@ -8248,7 +8528,7 @@
      * 现在：只要还在飞行器上（fly.active），就**永不切地表**，高度怎么变
      * 都只是一段连续运动；进地表只有一个入口 —— 下机（M.flyExit）。
      * ============================================================ */
-    var _onShip = !!(M._fly && M._fly.active);
+    var _onShip = _onShipNow();   /* v158.63：active 只表示"人在操纵"，镜头/地表判据要含着陆态 */
     var _surfNow = _onShip ? false
       : (M._surf ? (_rAlt < _aglOut) : (_rAlt < _aglIn));
     var _enterSurfNow = false;
@@ -8540,7 +8820,7 @@
        ⚠️ 退役的是「按高度渐变」这一条；进退地表那一刻的方向交接仍保留（见上方
           `_surfDir` / `_prevF` 分支），那是**模式切换**、不是滚轮转向。 */
     var _lpEff = camO.lookPitch;
-    if (M._fly && M._fly.active && !M._surf && M._fly.pos && M._fly.head && cam.lookAt) {
+    if (_onShipNow() && !M._surf && M._fly && M._fly.pos && M._fly.head && cam.lookAt) {
       /* ============================================================
        * v158.56（老板「飞行器和相机分离。相机总是在飞行器的尾端或者人物的
        *   背部。飞行器应该在屏幕的下 2/5 我要在正中间」）
@@ -8710,6 +8990,15 @@
      * 两条都挂会打架。
      * 80ms 节流：标尺是参照物，不需要 60fps；省下每帧 4 次 Vector3 分配。
      * ============================================================ */
+    /* ============================================================
+     * v158.63：**地面长按指引航向**的驱动器（老板「左键长按为飞行器指引
+     *   飞行方向，记住，方向只能缓慢转动」）。
+     * 只做三件事：① 候选满 GUIDE_HOLD_MS → 进入指引并停掉平移；
+     *   ② 把当前指针下方的地面点换算成"从机体出发的方向"写进 parkWant；
+     *   ③ 送出/收回提示条。真正的转向在 _tickFlight 的冻结分支里按
+     *   FLY_PARK_RATE 慢慢转 —— 这里绝不直接改 head。
+     * ============================================================ */
+    try { _guideTick(); } catch (eGT) { if (!M._guideErr) M._guideErr = String(eGT && eGT.message); }
     try {
       var _nowC62 = Date.now();
       if (_nowC62 - (M._compassAt || 0) > 80) {
@@ -8735,11 +9024,14 @@
        §616②（edgePan→placeCamera <2000）与 §624②（placeCamera→figScale <600）。 */
     try {
       if (GAME.ui && GAME.ui.renderFlyHud) {
-        var _flying = !!(M._fly && M._fly.active && !M._surf && M._fly.pos && M._fly.head);
+        /* v158.63：active 只表示"人在操纵"，落地停稳后立刻是 false ——
+           但"已着陆 · 按 F 下机"这条读数必须还在（否则落完地一片空白）。
+           判据统一走 _onShipNow()，与镜头/地表同源。 */
+        var _flying = !!(_onShipNow() && !M._surf && M._fly && M._fly.pos && M._fly.head);
         var _fv0 = (M._fly && M._fly.v) || 0;
         var _nv = M._flyNav || null;
         /* v158.59：sig 里加 phase —— 着陆瞬间速度归 0、方位不变，旧 sig 不变
-           就不刷新，HUD 永远停在"巡航"，看不到"已着陆 · 空格下机"。 */
+           就不刷新，HUD 永远停在"巡航"，看不到"已着陆 · 按 F 下机"。 */
         var _sigF = _flying
           ? [Math.round(Math.abs(_fv0)), Math.round(_nv ? _nv.bearing : 0),
              Math.round(_nv ? _nv.alt : 0), Math.round(_nv ? _nv.bank : 0),
@@ -8751,6 +9043,23 @@
         }
       }
     } catch (eFH) { }
+    /* ============================================================
+     * v158.63（老板「近地面时界面左上角提示『按 R 键进入着陆程序』」）
+     * ------------------------------------------------------------
+     * 只在"人在开、在巡航、离地低于 FLY_LAND_HINT_ALT"时出 —— 起飞/降落
+     * 程序进行中、已着陆、开机外都不出（那时提示是噪声）。
+     * sig 去重：状态没变不碰 DOM。
+     * ============================================================ */
+    try {
+      if (GAME.ui && GAME.ui.renderLandHint) {
+        var _lh63 = !!(M._fly && M._fly.active && M._fly.phase === 'cruise'
+          && !M._surf && M._fly.landHint);
+        if (_lh63 !== !!M._landHintOn) {
+          M._landHintOn = _lh63;
+          GAME.ui.renderLandHint(_lh63);
+        }
+      }
+    } catch (eLH63) { }
     /* v158.0（P0）：跟随态在 placeCamera **之后**覆盖相机，且只写 camO.dir
        （让地表 patch 跟着人走），绝不碰 quat/dist/lookPitch —— 退出跟随零跳变。 */
     if ((M.FOLLOW || M._surf) && M.PLAYER_AVATAR) {
@@ -8760,6 +9069,9 @@
       try {
         /* v158.19：把 stepAvatar 的返回交给 followAvatar —— 摆腿要知道"这一帧到底走没走"。 */
         var _avOut = M.stepAvatar(_avDt, (GAME && GAME._keys) || null);
+        /* v158.63：检视飞行器只服务"站着看" —— 迈步就退回人物机位，
+           否则玩家会拖着镜头绕过整片地形走路，完全看不见自己在哪。 */
+        if (M._surfInspect && _avOut && _avOut.moved) M._surfInspect = false;
         /* v158.22：把这一帧的"走没走 / 步长"留到 syncFigures **之后**再用 ——
            syncFigures 跨格会重建小人到格心，必须在它之后再摆回连续位姿。 */
         M._lastAvOut = _avOut; M._lastAvDt = _avDt;
@@ -9300,10 +9612,12 @@
          v157e：改由**显式开关** M.spinOn 控制（老板要一个"自转"按钮）。
            原来那套"静止 10 秒自动转"是隐式的：玩家没动它却自己转了，
            想停也停不下来。现在只有开关打开才转，且操作后 1.5 秒内让路（拖动不打架）。 */
-      /* ⛔ v157.85：`!_inPro`（前传不自转）已删 —— 前传退役，判据只剩"开关 + 非地表 + 在地图页"。 */
-      var ok = M.spinOn && !M._surf
-        && GAME.ui && GAME.ui.view === 'map' && GAME.state
-        && (Date.now() - (M._lastAct || 0) > 1500);
+      /* ⛔ v157.85：`!_inPro`（前传不自转）已删 —— 前传退役，判据只剩"非地表 + 在地图页"。
+         v158.63（规则变更）：自转**恒开**（12h/圈），不再有开关，也不再需要
+         「操作后 1.5 秒让路」—— 0.0083°/s 的角速度不可能和拖动打架。
+         判据只剩：不在贴地表层、在地图页、有存档。 */
+      var ok = !M._surf
+        && GAME.ui && GAME.ui.view === 'map' && GAME.state;
       if (!ok) {
         /* ============================================================
          * v158.34（老板「画面太卡」）· **这里原来是 `return`**
@@ -9315,7 +9629,7 @@
          * ============================================================ */
         M._spinLast = 0;                                     /* 停下时清时基，下次启动不跳一大格 */
       } else {
-      var _spin = (SP.PLANET && SP.PLANET.spinSec) || 60;
+      var _spin = M.SPIN_SEC || 43200;              /* v158.63：世界常量 12h/圈，不再读星球参数 */
       /* ============================================================
        * v92.240k（老板：「现在球体还是有震颤」）
        * ------------------------------------------------------------
@@ -9342,13 +9656,28 @@
        *   然后 `camO._euler = [camO.yaw, camO.pitch]` 假装它干净 —— 于是
        *   quat 已转了 N 度、yaw 还停在旧值。玩家一拖动 → `camO.quat = null`
        *   → placeCamera 按旧 yaw 重建 → **画面瞬间跳回自转前**，之后接着自转。
-       *   自转默认开启（`M.spinOn = true`），1.5 秒无操作就转 —— 每个玩家都会撞上。
+       *   当时自转是默认开启的（旧开关恒真），1.5 秒无操作就转 —— 每个玩家都会撞上。
+       *   （v158.63 起改用世界常量 SPIN_SEC 推进，见 _spinTick 顶部规则变更注释。）
        *
        * 现在姿态只有**一个真值来源** = yaw/pitch（roll 由 pitch 派生，见 `_camRollOf`）。
        * 数学上 premultiply(Ry(θ)) ≡ yaw += θ（R = Ry(y)·Rx(−p)·Rz(r)），
        * 所以直接累加 yaw 与旧写法逐位等价，但不会再丢角度。
        * ============================================================ */
       var _spinAng = (2 * Math.PI / _spin) * (_dt / 1000);
+      /* ============================================================
+       * v158.63（老板「星球总以现实世界 12h 每自转一周自转」）
+       * ------------------------------------------------------------
+       * ⚠️ 只转相机 yaw **不够**：飞行态每帧 `_commitFlight` 会按飞行器位置
+       *    重写 camO.dir/yaw（那是飞行机位的唯一来源），把自转量整个盖掉 ——
+       *    实测 SPIN_SEC=1（1 秒一圈）时相机 yaw 仍然一动不动。
+       * 正解：自转 = **世界在转**。飞行器停在那颗星球上，星球转它就跟着转，
+       *    所以这里把飞行器的位姿整体绕世界 Y 旋 _spinAng：
+       *      pos/head/up/camTail/parkWant 同一个角度 → 相对地面的姿态不变，
+       *      相机由 pos 派生 → 画面里就是星球在慢慢转。
+       * 贴地表层（_surf）仍不自转：人站在地上、镜头跟着转必然晕，这是
+       *    v157e 就定下的口径（那时靠"地表不自转"实现）。
+       * ============================================================ */
+      if (M._surf === false && _onShipNow && _onShipNow()) _spinPose(_spinAng);
       /* v157.101：轨迹球模式下自转必须**乘到 quat 上**（绕世界 Y）。
          原来 `yaw += …; quat = null` 会让 placeCamera 按 yaw 重建 → roll 与过极点信息全丢。*/
       if (M.CAM_TRACKBALL && camO.quat) {
@@ -9396,6 +9725,38 @@
     }
     return true;
   };
+
+  /* ============================================================
+   * v158.63：地面长按 → 指引飞行器航向（驱动器，每帧一次）
+   * ============================================================ */
+  function _guideTick() {
+    if (!M._guideAt) return;
+    if (!M._surf) { M._guideAt = 0; M._guideOn = false; _guideHint(false); return; }
+    if (M._guideMoved) { M._guideAt = 0; M._guideOn = false; return; }   /* 动了 = 平移 */
+    if (!M._guideOn) {
+      if (Date.now() - M._guideAt < (M.GUIDE_HOLD_MS || 550)) return;
+      if (!M._parkedShipNear(80) || !M.flyAimShip) { M._guideAt = 0; return; }
+      M._guideOn = true;
+      /* 长按接管：立刻停掉"平移镜头"（否则按住不动之后的微小抖动会挪镜头） */
+      M._panDrag = false; M._panBasis = null;
+      _guideHint(true);
+    }
+    var gp = (M._groundPtAt && M._guideX != null) ? M._groundPtAt(M._guideX, M._guideY) : null;
+    if (!gp) return;
+    var f = M._fly;
+    if (!f || !f.pos) return;
+    var S = _flyVec(f.pos);
+    var dir = gp.clone().sub(S);
+    if (dir.lengthSq() < 1e-6) return;
+    dir.normalize();
+    M.flyAimShip([dir.x, dir.y, dir.z]);
+  }
+  function _guideHint(on) {
+    if (M._guideHintOn === !!on) return;
+    M._guideHintOn = !!on;
+    try { if (GAME.ui && GAME.ui.renderGuideHint) GAME.ui.renderGuideHint(!!on); } catch (eGH) { }
+  }
+  M._guideTick = _guideTick;
 
   M.bindControls = function (canvas) {
     if (!canvas || canvas._m3dBound) return;
@@ -9477,6 +9838,13 @@
           /* v158.36：地表右键要落到 mousemove 的 lookDrag 语义区（绕角色转），
              这里给一个独立标记；mouseup 的 _rmbOrbit 分支会一并清掉。 */
           lookDrag = 2;
+          /* ============================================================
+           * v158.63（老板「地面时右键怎么把飞行器方向转了，调整相机观察
+           *   飞行器的视角」）—— 机在近旁（≤ SURF_INSPECT_R）时，右键改
+           *   **绕着机体看**：锚点换成飞行器（见 _surfAvatarCam），机体钉在
+           *   画面中央，转的是观察角度，不是它的朝向。
+           * ============================================================ */
+          M._surfInspect = !!(M._parkedShipNear && M._parkedShipNear(M.SURF_INSPECT_R));
           /* 不 return —— 继续落下去初始化为"抓球拖拽"（与左键同一条路） */
         } else {
           /* v158.53（无人深空）：高空右键 = **转机头**（看哪飞哪）。
@@ -9591,6 +9959,22 @@
           );
           M._panDrag = !!(M._panBasis && M._panBasis.ok);
         }
+        /* ============================================================
+         * v158.63（老板「左键长按为飞行器指引飞行方向」）
+         * ------------------------------------------------------------
+         * 长按的**候选计时**在这里起：只有"按住不动"才算长按 ——
+         *   一按就拖动 = 平移镜头（既有语义，一个字不动）；
+         *   按住 ≥ GUIDE_HOLD_MS 不动 = 进入指引模式（_guideTick 在渲染循环里跑），
+         *   之后移动鼠标 = 改**目标航向**（不再平移），松手确认。
+         * 判据要求：贴地表 + 场上有停放的飞行器（80m 内），否则整条不启动。
+         * M.GUIDE_HOLD_MS 是唯一口径，不散落魔法数。
+         * ============================================================ */
+        M._guideAt = 0; M._guideOn = false; M._guideMoved = false;
+        if (e.button === 0 && M._parkedShipNear && M._parkedShipNear(80)) {
+          M._guideAt = Date.now();
+          M._guideX = e.clientX; M._guideY = e.clientY;
+          M._guideX0 = e.clientX; M._guideY0 = e.clientY;   /* 起点：判"按住了没动" */
+        }
       }
       drag = 1; moved = false; lx = e.clientX; ly = e.clientY;
         var _rd = canvas.getBoundingClientRect(); lx0 = e.clientX - _rd.left; ly0 = e.clientY - _rd.top; touch(); e.preventDefault();
@@ -9615,10 +9999,23 @@
       var h = rc.intersectObject(tgt, false);
       return h.length ? h[0].point.clone() : null;
     }
+    /* v158.63：模块层要用同一把"屏幕点 → 地面点"的尺（长按指引跑在渲染循环里，
+       不在本闭包内）—— 暴露引用，不复制公式。 */
+    M._groundPtAt = _groundPtAt;
     /* v92.240k：放置模式的幽灵预览 —— 鼠标在地图上移动，幽灵跟到那一格。
        只在**手持物品时**才发射线（否则白白每帧 raycast）；同一格不重复重建。 */
     canvas.addEventListener('mousemove', function (e) {
       var ui = GAME.ui;
+      /* v158.63：长按指引的指针跟踪 —— 候选期内移动超过 8px 就判定"这是拖拽
+         平移"，整条候选作废；已经进入指引后，移动用来**改目标方向**。 */
+      if (M._guideAt) {
+        M._guideX = e.clientX; M._guideY = e.clientY;
+        if (!M._guideOn) {
+          var _gdx = e.clientX - (M._guideX0 != null ? M._guideX0 : e.clientX);
+          var _gdy = e.clientY - (M._guideY0 != null ? M._guideY0 : e.clientY);
+          if (Math.abs(_gdx) + Math.abs(_gdy) > 8) M._guideMoved = true;
+        }
+      }
       /* v157.15：整平拖刷 —— 按住左键时每一帧都把这格削/填平 */
       if (M._terraceDrag && M.TOOL === M.TOOL_TERRACE) {
         try {
@@ -9865,7 +10262,10 @@
          * 偏航机头、上下拖绕机体 right 俯仰机头，眼到机到。
          * 地表/非飞行态仍走下方旧 lookYaw/lookPitch 分支（那是环视/转头）。
          * ============================================================ */
+        /* v158.63：`boarded`（已登机未起飞）**不可直接操纵** —— 右键拖也不许
+           改目标航向，只能按 R 升空。 */
         if (!M._surf && M._fly && M._fly.active && M._fly.head
+            && M._fly.phase !== 'boarded'
             && (lookDrag === 1) && (!M.FOLLOW)) {
           /* ============================================================
            * v158.55（老板「右键长按拖动，越过屏幕中线 → 近乎 180° 翻转，
@@ -9879,8 +10279,19 @@
            *   right = cross(head, up)** —— 二者与 head 恒正交，正对球心处
            *   不退化；head 与 up 一起旋转，机基始终自洽，绝不弹跳。
            * ============================================================ */
+          /* ============================================================
+           * v158.63（老板「现在飞机转向是立即响应的」「方向只能缓慢转动」）
+           * ------------------------------------------------------------
+           * 旧版这里**直接把 head 拧过去**（1:1 跟手）—— 那是"甩镜头"，
+           * 不是飞行。现在拖动只改**目标航向** `fly.aim`（从当前 aim 起累加，
+           * 所以一拖拖多远都能累计），机身由 _tickFlight 的角加速度控制器
+           * 慢慢转过去：拖 200px 后机头要 ~1.5 秒才到位。
+           * 同时置 `_rmbLook`（mousedown 已置）：_flyAimAt 在此期间让路，
+           * 鼠标位置不再抢目标 —— 否则"拖到哪、机头就被鼠标位置拽到哪"。
+           * ============================================================ */
           var _K = (M.FLY_LOOK_K || 0.0042);
-          var _fh = _flyVec(M._fly.head).normalize();
+          var _fh = M._fly.aim ? _flyVec(M._fly.aim).normalize()
+            : _flyVec(M._fly.head).normalize();
           var _fu = M._fly.up ? _flyVec(M._fly.up) : null;
           if (!_fu) {
             var _fp0 = _flyVec(M._fly.pos);
@@ -9909,10 +10320,11 @@
             _fh.applyQuaternion(_qLook); _fu.applyQuaternion(_qLook);
           }
           _fh.normalize(); _fu.normalize();
-          /* v158.56：手动转头优先 —— 清掉鼠标指示，否则下一帧 aim 会把机头
-             拉回鼠标指的旧方向（玩家会觉得"拖了没用"）。鼠标再动会重设 aim。 */
-          M._fly.aim = null;
-          M._fly.head = [_fh.x, _fh.y, _fh.z];
+          /* v158.63：只写**目标**，不写 head —— 机头由角加速度控制器追。
+             机体 up 仍即时跟手（它是姿态，不改变航向），拖动时"倾侧"看得见。 */
+          M._fly.aim = [_fh.x, _fh.y, _fh.z];
+          M._fly.aimPitch = Math.asin(Math.max(-1, Math.min(1,
+            _fh.dot(_flyVec(M._fly.pos).normalize()))));
           M._fly.up = [_fu.x, _fu.y, _fu.z];
           if (Math.abs(_dx) + Math.abs(_dy) > 3) moved = true;
           touch(); redraw(); return;
@@ -10293,6 +10705,24 @@
       touch(); redraw();
     });
     window.addEventListener('mouseup', function (e) {
+      /* ============================================================
+       * v158.63（老板「左键长按为飞行器指引飞行方向」）
+       * ------------------------------------------------------------
+       * 松手 = 确认航向。这一下**不许再当点击**（否则松手会把小人派到
+       * 鼠标那一格 —— 玩家明明是在指方向）。放在最前面：后面的
+       * _panDrag/_rmbOrbit 分支都要求相应标记，这里先吃掉左键。
+       * ============================================================ */
+      if (e.button === 0 && (M._guideOn || M._guideAt)) {
+        var _wasGuide = !!M._guideOn;
+        M._guideOn = false; M._guideAt = 0; M._guideMoved = false;
+        _guideHint(false);
+        if (_wasGuide) {
+          drag = 0; moved = false;
+          try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🧭 航向已指定 · 飞行器缓慢转向中'); } catch (eGS) { }
+          touch(); redraw();
+          return;
+        }
+      }
       /* v158.39：建造模式里右键单击 = 放下手上的东西（戴森式取消）；
          右键拖过仍然照旧绕角色/球心转镜头，不会误取消。 */
       if (e.button === 2 && M.mode === M.MODE_BUILD && GAME.ui
@@ -10327,7 +10757,9 @@
           var _nowRmb = Date.now();
           if (_nowRmb - (M._lastRmbUp || 0) < 320) {
             M._lastRmbUp = 0;
-            if (M._surf) { M._surfOrbitYaw = 0; M.SURF_CAM_EL = 1.0; }
+            /* v158.63：双击右键 = 退出检视、回人物机位（只清角度不清锚点会
+               卡在"看着机体但角度归零"的中间态） */
+            if (M._surf) { M._surfOrbitYaw = 0; M.SURF_CAM_EL = 1.0; M._surfInspect = false; }
             else if (M.resetView) M.resetView();
             else { camO.lookYaw = 0; camO.lookPitch = 0; }
             touch(); redraw();
@@ -10860,6 +11292,13 @@
   M.SURF_CAM_DIST = 16;        /* 高仰角默认距离（米）——5.25 米一格，约看 3.7 格 */
   M._surfCamDist = null;       /* v158.47：地表相机距离基准（滚轮连续调，16 ↔ 3.2m）；
                                   运行时态不入档，懒初始化为 SURF_CAM_DIST */
+  /* v158.63（老板「地面时右键怎么把飞行器方向转了，调整相机观察飞行器的视角」）：
+     检视飞行器 = 锚点换成机体、相机绕机体转。距离固定 13m（机体 4m 长，
+     13m 外占屏约 1/6，既不贴脸也看得清轮廓），滚轮不参与。 */
+  M.SURF_INSPECT_DIST = 13;
+  M.SURF_INSPECT_R = 14;       /* 人在 14m 内右键才算"看机"，再远是正常环顾 */
+  /* v158.63：地面长按左键 → 指引航向的判定时长（毫秒）。短于它是点击/拖动。 */
+  M.GUIDE_HOLD_MS = 550;
   /* v158.39（老板「向上看时……相机与人的距离缩短，最终在眼睛与地面之间」）：
      旧版距离恒 16m：右键上拖只把仰角从 1.0 压到 0.42，相机仍在 2.8m 高空、离人 16m，
      观感是"镜头越仰越远"。现在距离随仰角连续收缩，最低到 3.2m；
@@ -11045,6 +11484,27 @@
       M._surfCamAnchor.multiplyScalar((M.R + Math.max(_aGh, _ppH) + 0.05) / _aL);
     }
     var A = M._surfCamAnchor;
+    /* ============================================================
+     * v158.63（老板「地面时右键怎么把飞行器方向转了，调整相机观察飞行器的视角」）
+     * ------------------------------------------------------------
+     * 现象：人站在机旁右键拖动时，相机是绕着**人物**转的，机体在画面里
+     *   横扫过去 —— 看起来就像"右键把飞行器方向转了"（其实它一毫米没动）。
+     * 现在进入**检视模式**：锚点换成飞行器的地面点 —— 镜头绕着机体转，
+     *   机体钉在画面中央，你转的是"看它的角度"，不是它的朝向。
+     * 退出条件见 render 循环：走一步（WASD）即退出；飞行器不在场/离太远也退出。
+     * ============================================================ */
+    if (M._surfInspect) {
+      var _ish = M._parkedShipNear(60);
+      if (_ish) {
+        var _iu = _ish.pos.clone().normalize();
+        var _igh = M._groundAtUnit([_iu.x, _iu.y, _iu.z]) || 0;
+        /* 锚点贴**地形高 + 1m**（机体中心附近），否则镜头会看着地面而不是机 */
+        A = _iu.multiplyScalar(M.R + _igh + 1.0);
+        M._surfAnchorShip = A.clone();
+      } else {
+        M._surfInspect = false;          /* 机不在场 → 静默退回人物机位 */
+      }
+    }
     /* v158.49：机位基向量改从**锚点径向**算（机位围绕锚点），
        不再从玩家径向算 —— 否则锚点在远处时机位方向与落点错位。 */
     var up = new THREE.Vector3().copy(A).normalize();
@@ -11070,6 +11530,13 @@
         .addScaledVector(e2, Math.cos(e) * Math.sin(ay));
     }
     function _distOf(e) {
+      /* ============================================================
+       * v158.63：检视飞行器 = **固定距离**，不吃仰角、不吃滚轮。
+       * 人物机位是"仰角越高离得越远"（SURF_CAM_MIN_DIST ↔ live 基准）——
+       * 那套映射给机体用会一路压到 7.5m（实测），机体占屏过大、还随俯仰
+       * 忽远忽近。检视要的是"绕着它走一圈"，距离必须恒定。
+       * ============================================================ */
+      if (M._surfInspect) return (M.SURF_INSPECT_DIST || 13);
       /* v158.47：距离上限改读滚轮控制的 live 基准 _surfCamDist（默认 16m）——
          滚轮连续调"相机高度/距离"，右键仰角在 [MIN, live] 内缩放，两者协同。 */
       var _dL = (M._surfCamDist != null && isFinite(M._surfCamDist))
@@ -29357,7 +29824,6 @@
     var genHTML =
       '<div class="op-zone"><div class="op-zone-t">L0 骨架</div>' +
         slider('pg-radius', 'radius', '半径', 200, 460, 10, 300, '星球大小') +
-        slider('pg-spin', 'spinSec', '自转周期', 20, 180, 10, 60, '秒/圈（无操作 10s 后起转）') +
         slider('pg-tilt', 'tilt', '轴倾角', 0, 90, 1, 23, '度') +
         slider('pg-atmo', 'atmo', '大气', 0.0, 2.0, 0.1, 1.0, '浓密度') +
         sel('pg-star', 'starColor', '恒星色温', ui.STAR_COLORS.map(function(c) { return [c[0], c[1]]; }), 0xffe6b8) +
@@ -29468,7 +29934,7 @@
   ui._planetParamsFrom = function () {
     var f = ui._planetFormCollect();
     return {
-      radius: f.radius, spinSec: f.spinSec, tilt: f.tilt, atmo: f.atmo, starColor: Number(f.starColor), impact: f.impact,
+      radius: f.radius, tilt: f.tilt, atmo: f.atmo, starColor: Number(f.starColor), impact: f.impact,
       seaFrac: f.seaFrac, contCount: f.contCount | 0, ridge: f.ridge, mountain: f.mountain, oceanDepth: f.oceanDepth, detail: f.detail,
       temp: f.temp, tempBands: f.tempBands | 0, cloud: f.cloud,
       ecoNature: f.ecoNatureSub || f.ecoNature || '', ecoCiv: f.ecoCivSub || f.ecoCiv || '', ecoMood: f.ecoMood || '',
@@ -32340,12 +32806,10 @@
         /* v156.52（老板「提供一个正位按钮（把球体摆正）」）——放在动作区，和回主城/星系同排。
            摆正 = 南北轴竖直 + 视角回初始方位 + 清掉自由视线偏移。 */
         '<button class="btn sm" data-action="map-reset" title="把球体摆正：南北轴竖直、视角复位">◎ 正位</button>' +
-        /* v157e（老板：「出一个按钮"自转"，点击开启或关闭自转」）——
-           默认开启（缓慢自转是这张地图的基础观感），点一下停，再点一下转。
-           落地后星球本来就不转（人站在地上转起来会晕），按钮仍可点，只是没视觉变化。 */
-        '<button class="btn sm' + (GAME.map3d && GAME.map3d.spinOn ? ' gold' : '') + '" data-action="map-spin" title="' +
-          (GAME.map3d && GAME.map3d.spinOn ? '关闭星球自转' : '开启星球自转') + '">' +
-          (GAME.map3d && GAME.map3d.spinOn ? '⏸ 停转' : '🌏 自转') + '</button>' +
+        /* ⛔ v158.63（老板「去除下方菜单"自转"」）：底栏「🌏 自转 / ⏸ 停转」
+           按钮整条退役 —— 自转改为世界常量（12h/圈，见 map3d.SPIN_SEC），
+           不再是玩家可切的开关。留着按钮只会让人以为"能关掉自转"。
+           连带退役：main.js 的 `case 'map-spin'` 与 `GAME.map3d.setSpin`。 */
         (ui._placeItem ? '<button class="btn sm warn" data-action="place-cancel" title="放下手上的东西">✋ 收工</button>' : '') +
         _nav99('', 'map-capital', '灰烬城', _cap99, '灰烬城在母星 —— 当前地图非母星，不可定位') +
       '</div>');
@@ -34777,7 +35241,10 @@ ui.openDuel = function (fid, moveId) {
       el.innerHTML = '<span style="display:inline-block;background:rgba(12,18,26,.88);'
         + 'color:var(--gold-light,#f5e6b8);border:1px solid var(--gold-dark,#8a6d2f);'
         + 'border-radius:8px;padding:8px 12px;font-weight:700;">'
-        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键长按 平移镜头　·　右键长按 转视角　·　WASD/方向键 走动　·　E 交互　·　滚轮 升空</span></span>';
+        /* v158.63（规则变更）：左键长按不再是"平移镜头"，而是**给飞行器指引航向**；
+           右键在地面是"绕着飞行器看"（检视机位）。地面平移仍可用左键直接拖
+           （按住即拖 = 平移，按住不动 550ms = 指引），这里分开写清楚。 */
+        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 给飞行器指引航向　·　右键 绕飞行器查看　·　WASD/方向键 走动　·　E 交互　·　滚轮 升空</span></span>';
       root.appendChild(el);
     }
     if (!on) { el.style.display = 'none'; return el; }
@@ -34924,6 +35391,64 @@ ui.openDuel = function (fid, moveId) {
     return el;
   };
 
+  /* ============================================================
+   * v158.63（老板「近地面时界面左上角提示『按 R 键进入着陆程序』」
+   *   「左键长按为飞行器指引飞行方向」）
+   * ------------------------------------------------------------
+   * 两条**临时提示**，都不是常驻面板：
+   *   · renderLandHint(on)：低空巡航时左上角一行，告诉你"现在可以落"；
+   *   · renderGuideHint(on)：长按左键指引航向时底部一行，说明"松手确认"。
+   * 都挂在 layerRoot、pointer-events:none，sig 去重由调用方做（跨帧不重写 DOM）。
+   * ============================================================ */
+  ui.renderLandHint = function (on) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('fly-land-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'fly-land-hint';
+      /* 左上角：顶部工具条 0~30px、其下 30~44px 是「相机离地 xx m（海拔）」读数条，
+         提示压到 68px 才不叠字（实机图 v15863-B 抓到贴边）。 */
+      el.style.cssText = 'position:absolute;left:22px;top:68px;'
+        + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
+        + 'background:rgba(12,18,26,.86);color:#ffd479;'
+        + 'border:1px solid rgba(255,196,80,.6);border-radius:8px;'
+        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
+      root.appendChild(el);
+    }
+    if (!on || (ui.modalVisible && ui.modalVisible())) { el.style.display = 'none'; el._on = 0; return el; }
+    if (el._on === 1) return el;
+    el._on = 1;
+    el.innerHTML = '🛬 离地已进入着陆高度 · 按 <b style="color:#fff0c8;">R</b> 键进入着陆程序';
+    el.style.display = 'block';
+    return el;
+  };
+
+  ui.renderGuideHint = function (on) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('fly-guide-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'fly-guide-hint';
+      /* 底部 130px：避开常驻键位条（bottom 88 + 高度 ≈ 34）—— 实机图 v15863-C 被抓到叠字 */
+      el.style.cssText = 'position:absolute;left:50%;bottom:130px;transform:translateX(-50%);'
+        + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
+        + 'background:rgba(12,18,26,.88);color:#8dffb0;'
+        + 'border:1px solid rgba(90,220,160,.55);border-radius:8px;'
+        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
+      root.appendChild(el);
+    }
+    if (!on || (ui.modalVisible && ui.modalVisible())) { el.style.display = 'none'; el._on = 0; return el; }
+    if (el._on === 1) return el;
+    el._on = 1;
+    el.innerHTML = '🧭 指引航向 · 移动鼠标选方向 · 松手确认';
+    el.style.display = 'block';
+    return el;
+  };
+
   ui.renderFlyHud = function (v, nav) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
@@ -34984,16 +35509,21 @@ ui.openDuel = function (fid, moveId) {
         + U.escape(String(Math.round(Number(nav.pitch) || 0))) + '°</div>'
         + '</div></div>';
     }
+    /* v158.63（规则变更）：起降键从空格改 **R**；登机/下机归 **F**；
+       A/D 是**转向**（v158.58 起就不是横滚了，文案一直没跟上）。
+       boarded 是新中间态：人在机上、输入冻结，必须按 R 才能升空。 */
     el.innerHTML = '<div><span style="opacity:.9;">🚀 空天战舰 · </span>'
       + U.escape(String(_sp)) + ' m/s · ' + (v >= 0 ? '推进' : '倒飞')
       + (nav && nav.phase === 'takeoff' ? ' · <span style="color:#ffd479;">起飞中</span>'
         : (nav && nav.phase === 'landing' ? ' · <span style="color:#ffd479;">降落中</span>'
-          : (nav && nav.phase === 'landed'
-            ? ' · <span style="color:#8dffb0;">已着陆 · 空格下机</span>' : '')))
+          : (nav && nav.phase === 'boarded'
+            ? ' · <span style="color:#ffd479;">已登机 · 按 R 升空</span>'
+            : (nav && nav.phase === 'landed'
+              ? ' · <span style="color:#8dffb0;">已着陆 · 按 F 下机</span>' : ''))))
       + '</div>'
       + _navHtml
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + '鼠标 指示航向 · W/S ↑↓ 加减速 · A/D 横滚 · 空格 起降</div>';
+      + '鼠标 航向 · W/S ↑↓ 加减速 · A/D 转向 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };
@@ -43308,19 +43838,9 @@ ui.openDuel = function (fid, moveId) {
       /* v156.52（老板「提供一个正位按钮（把球体摆正）」）：视角复位 = 南北轴竖直、
          北极在上、东南俯视，并清掉自由相机的视线偏移（否则球正了视线还歪着）。 */
       case 'map-reset': if (GAME.map3d && GAME.map3d.resetView) { GAME.map3d.resetView(); ui.toast('◎ 视角已摆正'); } break;
-      /* v157e：自转开关。按钮就地改字（底栏不会因为状态变化整块重绘）。 */
-      case 'map-spin':
-        if (GAME.map3d && GAME.map3d.setSpin) {
-          var _sp = GAME.map3d.setSpin(!GAME.map3d.spinOn);
-          var _spb = document.querySelector('[data-action="map-spin"]');
-          if (_spb) {
-            _spb.textContent = _sp ? '⏸ 停转' : '🌏 自转';
-            if (_sp) _spb.classList.add('gold'); else _spb.classList.remove('gold');
-            _spb.title = _sp ? '关闭星球自转' : '开启星球自转';
-          }
-          ui.toast(_sp ? '🌏 自转已开启' : '⏸ 自转已停止');
-        }
-        break;
+      /* ⛔ v158.63（老板「去除下方菜单"自转"」）：`case 'map-spin'` 整条退役 ——
+         按钮没了，`GAME.map3d.setSpin / spinOn` 也一起退役（自转 = 世界常量
+         12h/圈，见 map3d.SPIN_SEC）。留着这个 case 就是"界面上没有、代码里还在"。
       /* v89.195（老板 1）：前哨放手 —— 确认窗 → 红键一击执行（v89.156 口径：
          "弹窗出来的放弃按钮点击直接执行即可，本身已经是 2 次确认了"）。 */
       case 'fort-abandon-ask': ui.openFortAbandonAsk(Number(el.dataset.ci)); break;
@@ -45567,24 +46087,38 @@ ui.openDuel = function (fid, moveId) {
           /* 人在地面（不在机上）→ 登机；已登机未起飞 → 下机。
              ⚠️ 不按 landed/dock 细分：_tickFlight 在 _surf 时会把 phase 归一成
              dock，把两个名字都列上反而容易漏（v158.62 探针③踩过）。 */
-          if (!_fst.active) {
-            _did = !!_Mfb.flyBoard();            /* 登机 */
-          } else if (_fst.phase === 'boarded') {
+          /* v158.63：**人到底在不在机上**由 phase 判定，不看 active ——
+             active 现在只表示"在操纵"，落地停稳后立刻是 false（但人还在驾驶位）。
+               landed（刚落地）/ boarded（已登机未起飞）→ F = 下机
+               dock（已下机、机停在地上）             → F = 登机 */
+          if (_fst.phase === 'landed' || _fst.phase === 'boarded') {
             _did = !!(_Mfb.flyExit && _Mfb.flyExit());   /* 下机 */
+          } else if (!_fst.active) {
+            _did = !!_Mfb.flyBoard();            /* 登机 */
           }
           if (_did) { e.preventDefault(); return; }
         }
       }
-      if ((e.code === 'Space' || e.key === ' ') && !e.repeat) {
-        var _Mft56 = GAME.map3d;
-        var _tnSp = (e.target && e.target.tagName) || '';
-        if (_Mft56 && _Mft56.flyToggle && _tnSp !== 'BUTTON' && _tnSp !== 'A'
-            && _tnSp !== 'INPUT' && _tnSp !== 'TEXTAREA') {
-          var _inFlight = !!(_Mft56._fly && _Mft56._fly.active && !_Mft56._surf);
-          if (_inFlight || _Mft56._surf) {
-            _Mft56.flyToggle();
-            e.preventDefault();
-            return;
+      /* ============================================================
+       * v158.63（老板「按 R 键进入着陆程序」「重新登入飞机后不可直接操纵，
+       *   需按 R 键升空方可操纵」）
+       * ------------------------------------------------------------
+       * **R = 起降程序键**：已登机未起飞 → 升空；空中巡航 → 进入着陆程序。
+       * 语义唯一出口 M.flyToggle（只做起降，登机/下机归 F）。
+       * 输入焦点在按钮/输入框时不抢。
+       * ⛔ 空格退役（v158.62 的「空格起降」）：同一个动作两个键，HUD 与玩家
+       *    记忆必然打架。空格在地表不做任何事，也不再有飞行语义。
+       * ============================================================ */
+      if (e.code === 'KeyR' && !e.repeat) {
+        var _Mft63 = GAME.map3d;
+        var _tnR = (e.target && e.target.tagName) || '';
+        if (_Mft63 && _Mft63.flyToggle && _tnR !== 'BUTTON' && _tnR !== 'A'
+            && _tnR !== 'INPUT' && _tnR !== 'TEXTAREA' && !e.ctrlKey && !e.metaKey) {
+          var _f63 = _Mft63._fly || {};
+          /* 只在"人在机上"（巡航）/ 已登机未起飞 / 刚落地未下机时消费 R */
+          if ((_f63.active && !_Mft63._surf && _f63.phase === 'cruise')
+              || _f63.phase === 'boarded' || _f63.phase === 'landed') {
+            if (_Mft63.flyToggle()) { e.preventDefault(); return; }
           }
         }
       }
@@ -45767,7 +46301,13 @@ ui.openDuel = function (fid, moveId) {
     window.addEventListener('blur', function () { GAME._keys = {}; });
     window.addEventListener('blur', function () { if (GAME.district) GAME.district.keys = {}; });
     window.addEventListener('blur', function () { if (GAME.vehicle) GAME.vehicle.keys = {}; });
-    window.addEventListener('blur', function () { GAME._flyKeys = {}; });   /* v158.43 飞行通道同清 */
+    window.addEventListener('blur', function () {
+      GAME._flyKeys = {};                                   /* v158.43 飞行通道同清 */
+      if (GAME.map3d) {                                     /* v158.63 地面长按指引同清 */
+        GAME.map3d._guideAt = 0; GAME.map3d._guideOn = false;
+        if (GAME.ui && GAME.ui.renderGuideHint) GAME.ui.renderGuideHint(false);
+      }
+    });
   }
 
   var AUTO_SAVE_MS = 5 * 60 * 1000;   // 自动存档间隔：5 分钟

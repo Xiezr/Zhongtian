@@ -11575,7 +11575,6 @@ import './ui.js';
     var genHTML =
       '<div class="op-zone"><div class="op-zone-t">L0 骨架</div>' +
         slider('pg-radius', 'radius', '半径', 200, 460, 10, 300, '星球大小') +
-        slider('pg-spin', 'spinSec', '自转周期', 20, 180, 10, 60, '秒/圈（无操作 10s 后起转）') +
         slider('pg-tilt', 'tilt', '轴倾角', 0, 90, 1, 23, '度') +
         slider('pg-atmo', 'atmo', '大气', 0.0, 2.0, 0.1, 1.0, '浓密度') +
         sel('pg-star', 'starColor', '恒星色温', ui.STAR_COLORS.map(function(c) { return [c[0], c[1]]; }), 0xffe6b8) +
@@ -11686,7 +11685,7 @@ import './ui.js';
   ui._planetParamsFrom = function () {
     var f = ui._planetFormCollect();
     return {
-      radius: f.radius, spinSec: f.spinSec, tilt: f.tilt, atmo: f.atmo, starColor: Number(f.starColor), impact: f.impact,
+      radius: f.radius, tilt: f.tilt, atmo: f.atmo, starColor: Number(f.starColor), impact: f.impact,
       seaFrac: f.seaFrac, contCount: f.contCount | 0, ridge: f.ridge, mountain: f.mountain, oceanDepth: f.oceanDepth, detail: f.detail,
       temp: f.temp, tempBands: f.tempBands | 0, cloud: f.cloud,
       ecoNature: f.ecoNatureSub || f.ecoNature || '', ecoCiv: f.ecoCivSub || f.ecoCiv || '', ecoMood: f.ecoMood || '',
@@ -14557,12 +14556,10 @@ import './ui.js';
         /* v156.52（老板「提供一个正位按钮（把球体摆正）」）——放在动作区，和回主城/星系同排。
            摆正 = 南北轴竖直 + 视角回初始方位 + 清掉自由视线偏移。 */
         '<button class="btn sm" data-action="map-reset" title="把球体摆正：南北轴竖直、视角复位">◎ 正位</button>' +
-        /* v157e（老板：「出一个按钮"自转"，点击开启或关闭自转」）——
-           默认开启（缓慢自转是这张地图的基础观感），点一下停，再点一下转。
-           落地后星球本来就不转（人站在地上转起来会晕），按钮仍可点，只是没视觉变化。 */
-        '<button class="btn sm' + (GAME.map3d && GAME.map3d.spinOn ? ' gold' : '') + '" data-action="map-spin" title="' +
-          (GAME.map3d && GAME.map3d.spinOn ? '关闭星球自转' : '开启星球自转') + '">' +
-          (GAME.map3d && GAME.map3d.spinOn ? '⏸ 停转' : '🌏 自转') + '</button>' +
+        /* ⛔ v158.63（老板「去除下方菜单"自转"」）：底栏「🌏 自转 / ⏸ 停转」
+           按钮整条退役 —— 自转改为世界常量（12h/圈，见 map3d.SPIN_SEC），
+           不再是玩家可切的开关。留着按钮只会让人以为"能关掉自转"。
+           连带退役：main.js 的 `case 'map-spin'` 与 `GAME.map3d.setSpin`。 */
         (ui._placeItem ? '<button class="btn sm warn" data-action="place-cancel" title="放下手上的东西">✋ 收工</button>' : '') +
         _nav99('', 'map-capital', '灰烬城', _cap99, '灰烬城在母星 —— 当前地图非母星，不可定位') +
       '</div>');
@@ -16992,7 +16989,10 @@ import './ui.js';
       el.innerHTML = '<span style="display:inline-block;background:rgba(12,18,26,.88);'
         + 'color:var(--gold-light,#f5e6b8);border:1px solid var(--gold-dark,#8a6d2f);'
         + 'border-radius:8px;padding:8px 12px;font-weight:700;">'
-        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键长按 平移镜头　·　右键长按 转视角　·　WASD/方向键 走动　·　E 交互　·　滚轮 升空</span></span>';
+        /* v158.63（规则变更）：左键长按不再是"平移镜头"，而是**给飞行器指引航向**；
+           右键在地面是"绕着飞行器看"（检视机位）。地面平移仍可用左键直接拖
+           （按住即拖 = 平移，按住不动 550ms = 指引），这里分开写清楚。 */
+        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 给飞行器指引航向　·　右键 绕飞行器查看　·　WASD/方向键 走动　·　E 交互　·　滚轮 升空</span></span>';
       root.appendChild(el);
     }
     if (!on) { el.style.display = 'none'; return el; }
@@ -17139,6 +17139,64 @@ import './ui.js';
     return el;
   };
 
+  /* ============================================================
+   * v158.63（老板「近地面时界面左上角提示『按 R 键进入着陆程序』」
+   *   「左键长按为飞行器指引飞行方向」）
+   * ------------------------------------------------------------
+   * 两条**临时提示**，都不是常驻面板：
+   *   · renderLandHint(on)：低空巡航时左上角一行，告诉你"现在可以落"；
+   *   · renderGuideHint(on)：长按左键指引航向时底部一行，说明"松手确认"。
+   * 都挂在 layerRoot、pointer-events:none，sig 去重由调用方做（跨帧不重写 DOM）。
+   * ============================================================ */
+  ui.renderLandHint = function (on) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('fly-land-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'fly-land-hint';
+      /* 左上角：顶部工具条 0~30px、其下 30~44px 是「相机离地 xx m（海拔）」读数条，
+         提示压到 68px 才不叠字（实机图 v15863-B 抓到贴边）。 */
+      el.style.cssText = 'position:absolute;left:22px;top:68px;'
+        + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
+        + 'background:rgba(12,18,26,.86);color:#ffd479;'
+        + 'border:1px solid rgba(255,196,80,.6);border-radius:8px;'
+        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
+      root.appendChild(el);
+    }
+    if (!on || (ui.modalVisible && ui.modalVisible())) { el.style.display = 'none'; el._on = 0; return el; }
+    if (el._on === 1) return el;
+    el._on = 1;
+    el.innerHTML = '🛬 离地已进入着陆高度 · 按 <b style="color:#fff0c8;">R</b> 键进入着陆程序';
+    el.style.display = 'block';
+    return el;
+  };
+
+  ui.renderGuideHint = function (on) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('fly-guide-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'fly-guide-hint';
+      /* 底部 130px：避开常驻键位条（bottom 88 + 高度 ≈ 34）—— 实机图 v15863-C 被抓到叠字 */
+      el.style.cssText = 'position:absolute;left:50%;bottom:130px;transform:translateX(-50%);'
+        + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
+        + 'background:rgba(12,18,26,.88);color:#8dffb0;'
+        + 'border:1px solid rgba(90,220,160,.55);border-radius:8px;'
+        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
+      root.appendChild(el);
+    }
+    if (!on || (ui.modalVisible && ui.modalVisible())) { el.style.display = 'none'; el._on = 0; return el; }
+    if (el._on === 1) return el;
+    el._on = 1;
+    el.innerHTML = '🧭 指引航向 · 移动鼠标选方向 · 松手确认';
+    el.style.display = 'block';
+    return el;
+  };
+
   ui.renderFlyHud = function (v, nav) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
@@ -17199,16 +17257,21 @@ import './ui.js';
         + U.escape(String(Math.round(Number(nav.pitch) || 0))) + '°</div>'
         + '</div></div>';
     }
+    /* v158.63（规则变更）：起降键从空格改 **R**；登机/下机归 **F**；
+       A/D 是**转向**（v158.58 起就不是横滚了，文案一直没跟上）。
+       boarded 是新中间态：人在机上、输入冻结，必须按 R 才能升空。 */
     el.innerHTML = '<div><span style="opacity:.9;">🚀 空天战舰 · </span>'
       + U.escape(String(_sp)) + ' m/s · ' + (v >= 0 ? '推进' : '倒飞')
       + (nav && nav.phase === 'takeoff' ? ' · <span style="color:#ffd479;">起飞中</span>'
         : (nav && nav.phase === 'landing' ? ' · <span style="color:#ffd479;">降落中</span>'
-          : (nav && nav.phase === 'landed'
-            ? ' · <span style="color:#8dffb0;">已着陆 · 空格下机</span>' : '')))
+          : (nav && nav.phase === 'boarded'
+            ? ' · <span style="color:#ffd479;">已登机 · 按 R 升空</span>'
+            : (nav && nav.phase === 'landed'
+              ? ' · <span style="color:#8dffb0;">已着陆 · 按 F 下机</span>' : ''))))
       + '</div>'
       + _navHtml
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + '鼠标 指示航向 · W/S ↑↓ 加减速 · A/D 横滚 · 空格 起降</div>';
+      + '鼠标 航向 · W/S ↑↓ 加减速 · A/D 转向 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };

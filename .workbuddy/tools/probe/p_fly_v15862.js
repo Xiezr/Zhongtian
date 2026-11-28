@@ -8,7 +8,8 @@
    ⑥ 标尺 DOM：游标位置随 rel 变化、超视野贴端且不越界
    ⑦ 退化：飞行器在正下方时标 degenerate（游标不乱跳）
    跑法：NODE_PATH="C:/Users/18811/.workbuddy/binaries/node/workspace/node_modules" \
-         node .workbuddy/tools/probe/p_fly_v15862.js */
+         node .workbuddy/tools/probe/p_fly_v15862.js
+   ⚠️ v158.63：起降键从空格改 R（空格退役）；setSpin 已退役。 */
 const { chromium } = require('playwright-core');
 const ROOT = 'E:/Deepseekdb';
 const EXE = 'C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe';
@@ -40,7 +41,6 @@ const ok = (n, c, i) => { if (c) { pass++; console.log('✅ ' + n + (i ? ' · ' 
     const d = [-0.565, -0.276, -0.778];
     const l = Math.hypot(d[0], d[1], d[2]); const u = d.map((x) => x / l);
     M.FOLLOW = false;
-    M.setSpin && M.setSpin(false);
     M._fly.phase = 'dock'; M._fly.active = false;
     if (M._surf) { try { M.surfaceMode(false); } catch (e) {} }
     const gh = M._groundAtUnit(u) || 0;
@@ -201,11 +201,11 @@ const ok = (n, c, i) => { if (c) { pass++; console.log('✅ ' + n + (i ? ' · ' 
     st2.phase === 'boarded' && st2.active === true && st2.surf === false && st2.shipVisible === true,
     'phase=' + st2.phase + ' active=' + st2.active + ' surf=' + st2.surf);
 
-  /* ---------- ④ 空格：boarded → takeoff ---------- */
-  await p.keyboard.press('Space');
+  /* ---------- ④ R：boarded → takeoff（v158.63 起 R 是起降键，空格退役） ---------- */
+  await p.keyboard.press('KeyR');
   await p.waitForTimeout(600);
   const st3 = await p.evaluate(() => ({ phase: GAME.map3d._fly.phase, active: GAME.map3d._fly.active }));
-  ok('④已登机按空格 → 起飞程序（boarded→takeoff）',
+  ok('④已登机按 R → 起飞程序（boarded→takeoff）',
     st3.phase === 'takeoff' && st3.active === true,
     'phase=' + st3.phase + ' active=' + st3.active);
 

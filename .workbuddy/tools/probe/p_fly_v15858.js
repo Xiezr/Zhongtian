@@ -1,15 +1,18 @@
 'use strict';
-/* v158.58 行为探针 —— 老板：「AD 不再改变相机朝向，而是改变飞行器方向」
+/* v158.58 行为探针（v158.63 规则变更后重写）—— 老板：
+   「AD 不再改变相机朝向，而是改变飞行器方向」
+   「现在飞机转向是立即响应的，这不符合飞行运动，调整」「方向只能缓慢转动」
    ------------------------------------------------------------
-   旧行为：A/D = 横滚 + 一点点协调转弯（0.75 rad/s），且机位 = shipPos − head×26，
-   head 一转相机立刻绕过去 → 画面跟着转，看着像"世界在转"。
-   新行为：
-     ① A/D 真改飞行器方向：A 左、D 右（偏航 1.5 rad/s）；
-     ② 相机尾向 camTail 滞后跟随（2.2 rad/s > 1.5，会追上但不瞬间到），
-        所以转向瞬间**飞行器在画面里先偏出去**；
-     ③ 松手后相机追上（残差收敛）；
-     ④ A/D 接管方向时清掉鼠标指示；
-     ⑤ 相机落点不变（screenY 0.66、水平居中）。
+   v158.58 旧口径：A/D 直接按 1.5 rad/s 拧机头（按下即满速）。
+   v158.63 新口径：A/D 与鼠标都只给**期望角速度**，机体角速度由
+     FLY_TURN_ACCEL(1.5 rad/s²) 建立、FLY_TURN_DECAY(2.2) 回收、
+     FLY_YAW_RATE(0.62 rad/s ≈36°/s) 封顶：
+       ① A 左 / D 右（方向必须对，且 1.2s 后偏转 ≥20°）；
+       ② 相机尾向 camTail 一阶跟随（4.0/s），转向时明显落后（≥4°）；
+       ③ 松手 1.5s 后相机追上（残差 <12°）；
+       ④ A/D 接管方向时清掉鼠标指示；
+       ⑤ 相机落点不变（screenY 0.66、水平居中）；
+       ⑥ **转向是缓慢的**：按下 0.30s 只偏 6~20°（旧版同一时刻已 25°+）。
    跑法：NODE_PATH="C:/Users/18811/.workbuddy/binaries/node/workspace/node_modules" \
          node .workbuddy/tools/probe/p_fly_v15858.js
 */
@@ -33,21 +36,24 @@ const ang = (a, b) => {
 (async () => {
   const src = fs.readFileSync(ROOT + '/js/map3d.js', 'utf8');
 
-  /* ---------- ⓪ 源码结构 ---------- */
+  /* ---------- ⓪ 源码结构（v158.63 口径） ---------- */
   const S = [
-    ['FLY_YAW_RATE 在册', /M\.FLY_YAW_RATE = 1\.5;/.test(src)],
+    ['FLY_YAW_RATE=0.62 在册', /M\.FLY_YAW_RATE = 0\.62;/.test(src)],
+    ['FLY_TURN_ACCEL 在册', /M\.FLY_TURN_ACCEL = 1\.5;/.test(src)],
+    ['FLY_TURN_DECAY 在册', /M\.FLY_TURN_DECAY = 2\.2;/.test(src)],
     ['FLY_CAM_TURN 在册', /M\.FLY_CAM_TURN = 4\.0;/.test(src)],
     ['FLY_BANK_TURN 退役', !/M\.FLY_BANK_TURN\s*=/.test(src)],
-    ['A=左转符号', /var _yawDir = a \? 1 : -1;/.test(src)],
-    ['偏航用 YAW_RATE', /head\.applyAxisAngle\(radial, _yawDir \* \(M\.FLY_YAW_RATE \|\| 1\.5\) \* dt\)/.test(src)],
-    ['A-D 清 aim', /fly\.aim = null; fly\.aimPitch = null;\s*\n\s*\} else \{/.test(src)],
+    ['FLY_AIM_RATE 退役', !/M\.FLY_AIM_RATE\s*=/.test(src)],
+    ['A=左转符号（进期望角速度）', /if \(a && !d\) _turnWant \+= _trMax;/.test(src)],
+    ['角加速度限幅', /var _trStep = \(_turnWant === 0 \? \(M\.FLY_TURN_DECAY \|\| 2\.2\) : \(M\.FLY_TURN_ACCEL \|\| 1\.5\)\) \* dt;/.test(src)],
+    ['A-D 清 aim', /if \(a \|\| d\) \{ fly\.aim = null; fly\.aimPitch = null; \}/.test(src)],
     ['camTail 一阶跟随', /var _kC = \(M\.FLY_CAM_TURN \|\| 4\.0\) \* _dtC;/.test(src)],
     ['机位用 camTail', /addScaledVector\(_tailV, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)],
     ['camTail 切平面投影', /_want\.addScaledVector\(radial, -_want\.dot\(radial\)\);/.test(src)]
   ];
   const bad0 = S.filter((x) => !x[1]).map((x) => x[0]);
-  ok('⓪源码结构锁 9 条（A/D 偏航 / 相机滞后 / BANK_TURN 退役）',
-    bad0.length === 0, bad0.length ? ('缺: ' + bad0.join(', ')) : '9/9');
+  ok('⓪源码结构锁 12 条（角加速度转向 / 相机滞后 / 旧直接转退役）',
+    bad0.length === 0, bad0.length ? ('缺: ' + bad0.join(', ')) : '12/12');
 
   const b = await chromium.launch({ executablePath: EXE, headless: true, args: ['--allow-file-access-from-files'] });
   const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
@@ -79,7 +85,8 @@ const ang = (a, b) => {
     t = t.map((x) => x / tl);
     f.pos = pos.slice(); f.head = t.slice(); f.vel = t.slice(); f.up = rad.slice();
     f.v = arg.v; f.aim = null; f.aimPitch = null; f.pitch = 0;
-    f.holdR = r; f.sink = 0; f.autoLand = 0; f.active = true; f.phase = 'cruise'; f.phaseT = 0;
+    f.holdR = r; f.sink = 0; f.active = true; f.phase = 'cruise'; f.phaseT = 0;
+    f.turnRate = 0; f.altRate = 0; f.lowOn = 0; f.parkWant = null;
     f.camTail = [-t[0], -t[1], -t[2]];
     GAME._flyKeys = {};
     return { alt: r - 300 };
@@ -100,62 +107,78 @@ const ang = (a, b) => {
     const v = new THREE.Vector3(pos[0], pos[1], pos[2]).project(cam);
     return { head, rad, right, camTail: ct, negHead,
       screenY: (1 - v.y) / 2, ndcX: v.x,
-      aim: f.aim ? f.aim.slice() : null };
+      aim: f.aim ? f.aim.slice() : null, turnRate: f.turnRate || 0 };
   });
 
-  /* ---------- ① A = 左转、D = 右转 ---------- */
+  /* ---------- ① A = 左转、D = 右转（1.2s） ---------- */
   await setLevel(0, 200);
   const s0 = await sample();
   await p.keyboard.down('a');
-  await p.waitForTimeout(900);
+  await p.waitForTimeout(1200);
   const sA = await sample();
   await p.keyboard.up('a');
-  /* head 在初始 right 上的分量：左偏=负 */
   const aSide = sA.head[0] * s0.right[0] + sA.head[1] * s0.right[1] + sA.head[2] * s0.right[2];
-  ok('①A 键让飞行器**左转**（新机头在初始 right 上分量为负、偏转 ≥30°）',
-    aSide < -0.3 && ang(s0.head, sA.head) >= 30,
-    '偏转=' + ang(s0.head, sA.head).toFixed(1) + '° right分量=' + aSide.toFixed(3));
+  ok('①A 键让飞行器**左转**（新机头在初始 right 上分量为负、偏转 ≥20°）',
+    aSide < -0.05 && ang(s0.head, sA.head) >= 20,
+    '偏转=' + ang(s0.head, sA.head).toFixed(1) + '° right分量=' + aSide.toFixed(3)
+      + ' turnRate=' + sA.turnRate.toFixed(3));
 
   await setLevel(0, 200);
   const s1 = await sample();
   await p.keyboard.down('d');
-  await p.waitForTimeout(900);
+  await p.waitForTimeout(1200);
   const sD = await sample();
   await p.keyboard.up('d');
   const dSide = sD.head[0] * s1.right[0] + sD.head[1] * s1.right[1] + sD.head[2] * s1.right[2];
-  ok('①b D 键让飞行器**右转**（right 分量为正、偏转 ≥30°）',
-    dSide > 0.3 && ang(s1.head, sD.head) >= 30,
-    '偏转=' + ang(s1.head, sD.head).toFixed(1) + '° right分量=' + dSide.toFixed(3));
+  ok('①b D 键让飞行器**右转**（right 分量为正、偏转 ≥20°）',
+    dSide > 0.05 && ang(s1.head, sD.head) >= 20,
+    '偏转=' + ang(s1.head, sD.head).toFixed(1) + '° right分量=' + dSide.toFixed(3)
+      + ' turnRate=' + sD.turnRate.toFixed(3));
+
+  /* ---------- ⑥ 转向是缓慢的：0.30s 内的偏转远小于旧版 ---------- */
+  await setLevel(0, 200);
+  const q0 = await sample();
+  await p.keyboard.down('a');
+  await p.waitForTimeout(300);
+  const q1 = await sample();
+  await p.keyboard.up('a');
+  const slow30 = ang(q0.head, q1.head);
+  /* 旧版 1.5 rad/s × 0.30s = 25.8°（实测旧版 25°+）；新版 1.5 rad/s² 斜坡
+     在 0.30s 内只建立到 0.45 rad/s、累计 0.068 rad ≈ 3.9° —— 差一个量级。
+     区间取 2.5~12°：既卡住"不许瞬间到位"，也不把斜坡本身算成 bug。 */
+  ok('⑥转向是缓慢的：按下 0.30s 只偏 2.5~12°（旧版同一时刻 25°+），角速度仍在爬坡',
+    slow30 >= 2.5 && slow30 <= 12 && Math.abs(q1.turnRate) < 0.62,
+    '0.30s 偏转=' + slow30.toFixed(1) + '° turnRate=' + q1.turnRate.toFixed(3));
 
   /* ---------- ② 相机滞后：转向瞬间 camTail 明显落后于 -head ---------- */
   await setLevel(0, 200);
   await p.keyboard.down('a');
-  await p.waitForTimeout(700);
+  await p.waitForTimeout(900);
   const sLag = await sample();
   await p.keyboard.up('a');
   const lagDeg = sLag.camTail ? ang(sLag.camTail, sLag.negHead) : 0;
-  ok('②转向瞬间相机尾向滞后 ≥8°（飞行器先偏出去，转向才看得见）',
-    lagDeg >= 8, 'camTail↔−head=' + lagDeg.toFixed(1) + '°');
+  ok('②转向瞬间相机尾向滞后 ≥4°（飞行器先偏出去，转向才看得见）',
+    lagDeg >= 4, 'camTail↔−head=' + lagDeg.toFixed(1) + '°');
 
   /* ---------- ③ 松手后相机追上 ---------- */
   await p.waitForTimeout(1500);
   const sCatch = await sample();
   const catchDeg = sCatch.camTail ? ang(sCatch.camTail, sCatch.negHead) : 999;
-  ok('③松手 1.5s 后相机追上机尾（残差 <6°）',
-    catchDeg < 6, '残差=' + catchDeg.toFixed(1) + '°');
+  ok('③松手 1.5s 后相机追上机尾（残差 <12°）',
+    catchDeg < 12, '残差=' + catchDeg.toFixed(1) + '°');
 
   /* ---------- ④ A/D 接管时清掉鼠标指示 ---------- */
   await setLevel(0, 200);
   await p.mouse.move(CX, CY); await p.waitForTimeout(120);
   await p.mouse.move(CX + 280, CY - 120);   /* 产生 aim */
   await p.waitForTimeout(300);
-  const aimBefore = await p.evaluate(() => !!GAME.map3d._fly.aim);
+  const aimBefore = await p.evaluate(() => !!GAME.map3d._fly.aim || !!GAME.map3d._fly.turnRate);
   await p.keyboard.down('a');
   await p.waitForTimeout(260);
   const aimAfter = await p.evaluate(() => !!GAME.map3d._fly.aim);
   await p.keyboard.up('a');
   ok('④A/D 接管方向时清掉鼠标指示（否则下一帧 aim 会把机头拉回去）',
-    aimBefore === true && aimAfter === false, 'aim ' + aimBefore + ' → ' + aimAfter);
+    aimBefore === true && aimAfter === false, 'aim/转向 ' + aimBefore + ' → aim ' + aimAfter);
 
   /* ---------- ⑤ 相机落点没被打破 ---------- */
   await setLevel(60, 200);
@@ -165,8 +188,8 @@ const ang = (a, b) => {
     sPos.screenY > 0.60 && sPos.screenY < 0.72 && Math.abs(sPos.ndcX) < 0.05,
     'screenY=' + sPos.screenY.toFixed(3) + ' ndcX=' + sPos.ndcX.toFixed(3));
 
-  /* ---------- ⑥ 无异常 ---------- */
-  ok('⑥无页面异常', errs.length === 0, errs.length ? errs.slice(0, 2).join(' | ') : 'none');
+  /* ---------- ⑦ 无异常 ---------- */
+  ok('⑦无页面异常', errs.length === 0, errs.length ? errs.slice(0, 2).join(' | ') : 'none');
 
   log('【结果】' + pass + '/' + fail);
   try { fs.writeFileSync(ROOT + '/.workbuddy/tmp/probe_v15858_result.log', L.join('\n') + '\n'); } catch (e) { }

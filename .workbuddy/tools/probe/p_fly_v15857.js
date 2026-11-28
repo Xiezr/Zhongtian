@@ -36,22 +36,25 @@ const RAD = (d) => d * Math.PI / 180;
     ['GRAV_SINK 常量', /M\.FLY_GRAV_SINK = 1\.0;/.test(src)],
     ['PITCH_RATE 常量', /M\.FLY_PITCH_RATE = 0\.9;/.test(src)],
     ['TRIM 常量', /M\.FLY_TRIM = 0;/.test(src)],
-    ['LAND_AUTO_ALT 常量', /M\.FLY_LAND_AUTO_ALT = 26;/.test(src)],
+    ['FLY_LOW_ALT 常量', /M\.FLY_LOW_ALT = 90;/.test(src)],
     ['LAND_SINK 常量', /M\.FLY_LAND_SINK = 26;/.test(src)],
     ['贴回球面 setLength(holdR)', /pos\.setLength\(_holdR\);/.test(src)],
     ['holdR 按 sink 推进', /_holdR -= _sink \* dt;/.test(src)],
-    ['sink 公式 = 引力cos − v·sin', /var _sink = \(M\.FLY_GRAV_SINK == null \? 1\.2 : M\.FLY_GRAV_SINK\) \* Math\.cos\(_p0\)/.test(src)],
+    ['高空 sink 公式 = 引力cos − v·sin', /var _sinkFree = \(M\.FLY_GRAV_SINK == null \? 1\.2 : M\.FLY_GRAV_SINK\) \* Math\.cos\(_p0\)/.test(src)],
     ['pitch 重建机头', /head\.copy\(_tanH\)\.multiplyScalar\(Math\.cos\(_p0\)\)/.test(src)],
     ['aimPitch 锁定值', /f\.aimPitch = pit;/.test(src)],
     ['偏航轴用当地径向', /q\.setFromAxisAngle\(rad, -yaw\)/.test(src)],
-    ['自动着陆触发', /\(_holdR - R\) < \(M\.FLY_LAND_AUTO_ALT \|\| 26\) && _sink > 0/.test(src)],
+    /* v158.63 规则变更：低空不再自动着陆，改为**高度保持 + 油门换高度** */
+    ['低空高度保持带', /if \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\) \{/.test(src)],
+    ['油门换高度', /var _vr = -_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\);/.test(src)],
+    ['自动着陆退役', !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)],
     ['着陆时长按高度', /var _need = Math\.abs\(_r0 - _r1\) \/ Math\.max\(1, \(M\.FLY_LAND_SINK \|\| 26\)\)/.test(src)],
     ['HUD 下沉/仰角', um.indexOf('下沉') >= 0 && um.indexOf('仰角') >= 0],
     ['飞控旧形态退役', !/var _climb = u \? \(M\.FLY_CLIMB/.test(src)]
   ];
   const bad0 = S.filter((x) => !x[1]).map((x) => x[0]);
-  ok('①源码结构锁 15 条（引力/贴球面/俯仰分离/自动着陆/HUD）',
-    bad0.length === 0, bad0.length ? ('缺: ' + bad0.join(', ')) : '15/15');
+  ok('①源码结构锁 17 条（引力/贴球面/俯仰分离/低空保持/HUD）',
+    bad0.length === 0, bad0.length ? ('缺: ' + bad0.join(', ')) : '17/17');
 
   const b = await chromium.launch({ executablePath: EXE, headless: true, args: ['--allow-file-access-from-files'] });
   const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
@@ -97,19 +100,20 @@ const RAD = (d) => d * Math.PI / 180;
     f.pos = pos.slice();
     f.head = t.slice(); f.vel = t.slice(); f.up = rad.slice();
     f.v = arg.v; f.aim = null; f.aimPitch = null; f.pitch = 0;
-    f.holdR = r; f.sink = 0; f.autoLand = 0;
+    f.holdR = r; f.sink = 0;
+    f.turnRate = 0; f.altRate = 0; f.lowOn = 0; f.parkWant = null;
     f.active = true; f.phase = 'cruise'; f.phaseT = 0;
     GAME._flyKeys = {};
     return { alt: r - 300, r };
   }, { v: v, alt: (altM == null ? null : altM) });
 
   /* ---------- ② 平飞保持高度（只受引力下沉） ---------- */
-  const l0 = await setLevel(80);
+  const l0 = await setLevel(80, 150);        /* v158.63：150m 在高空带，才走引力下沉 */
   await p.waitForTimeout(6000);
   const l1 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt, sink: GAME.map3d._fly.sink,
     pitch: GAME.map3d._fly.pitch }));
   const dAlt = l1.alt - l0.alt;
-  ok('②平飞贴球面：6s 高度只按引力下沉（−12 ≤ Δ ≤ −2m），不再自己往上飞（旧 +124.6m）',
+  ok('②高空平飞贴球面：6s 高度只按引力下沉（−12 ≤ Δ ≤ −2m），不再自己往上飞（旧 +124.6m）',
     dAlt <= -2 && dAlt >= -12,
     'Δalt=' + dAlt.toFixed(1) + 'm sink=' + (l1.sink || 0).toFixed(2) + 'm/s 俯仰='
       + ((l1.pitch || 0) * 180 / Math.PI).toFixed(2) + '°');
@@ -162,14 +166,44 @@ const RAD = (d) => d * Math.PI / 180;
       + ' hasAim=' + d1.hasAim + ' v=' + d1.v.toFixed(1)
       + ' DN_Y=' + DN_Y + ' CY=' + CY);
 
-  /* ---------- ⑥ 低空下沉 → 自动着陆 ---------- */
-  await setLevel(0, 22);          /* 离地 22m < LAND_AUTO_ALT(26)、sink>0 */
-  await p.waitForTimeout(700);
-  const au = await p.evaluate(() => ({ phase: GAME.map3d._fly.phase, auto: GAME.map3d._fly.autoLand,
-    alt: GAME.map3d.flyProbe().alt }));
-  ok('⑥低空仍在下沉 → 自动进入着陆程序（phase=landing、autoLand=1）',
-    au.phase === 'landing' && au.auto === 1,
-    'phase=' + au.phase + ' autoLand=' + au.auto + ' alt=' + (au.alt == null ? 'null' : au.alt.toFixed(1)));
+  /* ---------- ⑥ 低空：高度保持 + 不自动着陆 + 着陆提示 ---------- */
+  /* v158.63（老板「在近地面飞行时，启用自动高度保持……不自动着陆」）：
+     旧版这里测的是"低空下沉 → 自动进入 landing"；规则变更后：
+       · 不给油门 → 高度保持（Δalt 应 ≈ 0，而不是一路沉）；
+       · 依然 cruise（不抢操纵）；
+       · landHint=1（UI 据此在左上角提示「按 R 进入着陆程序」）。 */
+  await setLevel(0, 40);          /* 离地 40m，落在低空带内、低于提示阈值 45m */
+  const hA = await p.evaluate(() => GAME.map3d.flyProbe().alt);
+  await p.waitForTimeout(2500);
+  const au = await p.evaluate(() => ({
+    phase: GAME.map3d._fly.phase,
+    alt: GAME.map3d.flyProbe().alt,
+    sink: GAME.map3d._fly.sink,
+    hint: GAME.map3d._fly.landHint,
+    lowOn: GAME.map3d._fly.lowOn,
+    hasAuto: ('autoLand' in GAME.map3d._fly)
+  }));
+  const hB = au.alt;
+  ok('⑥低空自动高度保持：2.5s 不施加油门，高度基本不变（|Δ| ≤ 1.5m）且在巡航（不自动着陆）',
+    Math.abs(hB - hA) <= 1.5 && au.phase === 'cruise' && au.hasAuto === false,
+    'Δalt=' + (hB - hA).toFixed(2) + 'm phase=' + au.phase + ' sink=' + (au.sink || 0).toFixed(2));
+  ok('⑥b 低空给出着陆提示（landHint=1）且低空带标记在册',
+    au.hint === 1 && au.lowOn === 1, 'landHint=' + au.hint + ' lowOn=' + au.lowOn);
+
+  /* ---------- ⑥c 油门换高度：加速爬升 / 减速下降 ---------- */
+  await setLevel(0, 40);
+  const t0 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
+  await p.keyboard.down('w');
+  await p.waitForTimeout(2200);
+  await p.keyboard.up('w');
+  const t1 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
+  await p.keyboard.down('s');
+  await p.waitForTimeout(2200);
+  await p.keyboard.up('s');
+  const t2 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
+  ok('⑥c 低空油门换高度：加速 → 高度上升 ≥2m；减速 → 高度回落（比峰值低 ≥2m）',
+    (t1 - t0) >= 2 && (t2 - t1) <= -2,
+    'Δ上=+' + (t1 - t0).toFixed(1) + 'm Δ下=' + (t2 - t1).toFixed(1) + 'm');
 
   /* ---------- ⑦ 着陆时长随高度（不再固定 2.6s） ---------- */
   const landAt = async (altM) => {

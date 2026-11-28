@@ -778,12 +778,10 @@ import './ui.js';
         /* v156.52（老板「提供一个正位按钮（把球体摆正）」）——放在动作区，和回主城/星系同排。
            摆正 = 南北轴竖直 + 视角回初始方位 + 清掉自由视线偏移。 */
         '<button class="btn sm" data-action="map-reset" title="把球体摆正：南北轴竖直、视角复位">◎ 正位</button>' +
-        /* v157e（老板：「出一个按钮"自转"，点击开启或关闭自转」）——
-           默认开启（缓慢自转是这张地图的基础观感），点一下停，再点一下转。
-           落地后星球本来就不转（人站在地上转起来会晕），按钮仍可点，只是没视觉变化。 */
-        '<button class="btn sm' + (GAME.map3d && GAME.map3d.spinOn ? ' gold' : '') + '" data-action="map-spin" title="' +
-          (GAME.map3d && GAME.map3d.spinOn ? '关闭星球自转' : '开启星球自转') + '">' +
-          (GAME.map3d && GAME.map3d.spinOn ? '⏸ 停转' : '🌏 自转') + '</button>' +
+        /* ⛔ v158.63（老板「去除下方菜单"自转"」）：底栏「🌏 自转 / ⏸ 停转」
+           按钮整条退役 —— 自转改为世界常量（12h/圈，见 map3d.SPIN_SEC），
+           不再是玩家可切的开关。留着按钮只会让人以为"能关掉自转"。
+           连带退役：main.js 的 `case 'map-spin'` 与 `GAME.map3d.setSpin`。 */
         (ui._placeItem ? '<button class="btn sm warn" data-action="place-cancel" title="放下手上的东西">✋ 收工</button>' : '') +
         _nav99('', 'map-capital', '灰烬城', _cap99, '灰烬城在母星 —— 当前地图非母星，不可定位') +
       '</div>');

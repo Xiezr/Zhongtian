@@ -29674,7 +29674,7 @@ window.GAME = window.GAME || {};
     cloud: 1.0,             /* L2 云量 */
     detail: 0.7,            /* 颗粒细节 */
     /* L0 骨架 */
-    radius: 300, spinSec: 60, tilt: 23, atmo: 1.0, starColor: 0xffe6b8, impact: 0,
+    radius: 300, tilt: 23, atmo: 1.0, starColor: 0xffe6b8, impact: 0,
     /* L3 生态标签（3 轴 + 经典）*/
     ecoNature: '', ecoCiv: '', ecoMood: '', ecoClassic: '',
     /* L4 游戏性 */
@@ -41725,7 +41725,10 @@ if (GAME.reg) {
    * ============================================================ */
   PG.SPEC = {
     /* L0 骨架 */
-    seed: 1, radius: 300, spinSec: 60, tilt: 23, atmo: 1.0, starColor: 0xffe6b8, impact: 0,
+    seed: 1, radius: 300, tilt: 23, atmo: 1.0, starColor: 0xffe6b8, impact: 0,
+    /* ⛔ v158.63（老板「星球总以现实世界 12h 每自转一周自转」）：spinSec
+       整条退役 —— 自转周期不再是**星球生成参数**，而是世界常量
+       （map3d.SPIN_SEC = 43200s）。留着它就等于「能生成一颗不按 12h 转的星球」。 */
     /* L1 岩石圈（形貌）*/
     seaFrac: 0.45, contCount: 0, ridge: 1.5, mountain: 'fold', oceanDepth: 1.0, detail: 0.7,
     /* L2 水圈 */
@@ -41774,7 +41777,6 @@ if (GAME.reg) {
        表单没填过时 f 是空对象 → `Number(undefined)` = **NaN**，一路传进 setPlanet，
        最终喂给 `light.color.setHex(NaN)`（灯变黑）与几何参数。所有数值型规格在此收口。 */
     if (!isFinite(+s.starColor)) s.starColor = 0xffe6b8;
-    s.spinSec = Math.max(5, Math.min(1200, +s.spinSec || 60));
     s.tilt = Math.max(-90, Math.min(90, isFinite(+s.tilt) ? +s.tilt : 23));
     s.detail = Math.max(0, Math.min(3, isFinite(+s.detail) ? +s.detail : 0.7));
     s.oceanDepth = Math.max(0.2, Math.min(2.5, isFinite(+s.oceanDepth) ? +s.oceanDepth : 1));
@@ -41815,9 +41817,9 @@ if (GAME.reg) {
     /* ---- L0 ---- */
     {
       id: 'L0', layer: 'L0 骨架', name: '球体与自转', group: 'core',
-      deps: [], params: ['seed', 'radius', 'spinSec', 'tilt', 'starColor', 'impact'],
-      out: ['SP.PLANET', 'SP.R', 'SP.PLANET.spinSec', 'SP.PLANET.tilt'],
-      desc: '定种子/半径/自转周期/轴倾角/恒星色温/撞击史 —— 下游一切的地基',
+      deps: [], params: ['seed', 'radius', 'tilt', 'starColor', 'impact'],
+      out: ['SP.PLANET', 'SP.R', 'SP.PLANET.tilt'],
+      desc: '定种子/半径/轴倾角/恒星色温/撞击史 —— 下游一切的地基（自转周期已退役：恒 12h）',
       run: function () { return true; },
       verify: function (ctx) { return !!(SP() && SP().PLANET && SP().R > 0); }
     },
@@ -41931,7 +41933,7 @@ if (GAME.reg) {
   function coreRebuild(ctx) {
     var s = SP(); if (!s || !s.setPlanet) return false;
     var sp = {};
-    ['radius', 'spinSec', 'tilt', 'atmo', 'starColor', 'impact', 'seaFrac', 'contCount',
+    ['radius', 'tilt', 'atmo', 'starColor', 'impact', 'seaFrac', 'contCount',
       'ridge', 'mountain', 'oceanDepth', 'detail', 'temp', 'tempBands', 'cloud',
       'ecoNature', 'ecoCiv', 'ecoMood', 'ecoClassic', 'artifact'].forEach(function (k) {
         if (ctx.spec[k] != null) sp[k] = ctx.spec[k];

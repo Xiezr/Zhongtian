@@ -1930,19 +1930,9 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       /* v156.52（老板「提供一个正位按钮（把球体摆正）」）：视角复位 = 南北轴竖直、
          北极在上、东南俯视，并清掉自由相机的视线偏移（否则球正了视线还歪着）。 */
       case 'map-reset': if (GAME.map3d && GAME.map3d.resetView) { GAME.map3d.resetView(); ui.toast('◎ 视角已摆正'); } break;
-      /* v157e：自转开关。按钮就地改字（底栏不会因为状态变化整块重绘）。 */
-      case 'map-spin':
-        if (GAME.map3d && GAME.map3d.setSpin) {
-          var _sp = GAME.map3d.setSpin(!GAME.map3d.spinOn);
-          var _spb = document.querySelector('[data-action="map-spin"]');
-          if (_spb) {
-            _spb.textContent = _sp ? '⏸ 停转' : '🌏 自转';
-            if (_sp) _spb.classList.add('gold'); else _spb.classList.remove('gold');
-            _spb.title = _sp ? '关闭星球自转' : '开启星球自转';
-          }
-          ui.toast(_sp ? '🌏 自转已开启' : '⏸ 自转已停止');
-        }
-        break;
+      /* ⛔ v158.63（老板「去除下方菜单"自转"」）：`case 'map-spin'` 整条退役 ——
+         按钮没了，`GAME.map3d.setSpin / spinOn` 也一起退役（自转 = 世界常量
+         12h/圈，见 map3d.SPIN_SEC）。留着这个 case 就是"界面上没有、代码里还在"。
       /* v89.195（老板 1）：前哨放手 —— 确认窗 → 红键一击执行（v89.156 口径：
          "弹窗出来的放弃按钮点击直接执行即可，本身已经是 2 次确认了"）。 */
       case 'fort-abandon-ask': ui.openFortAbandonAsk(Number(el.dataset.ci)); break;
@@ -4189,24 +4179,38 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
           /* 人在地面（不在机上）→ 登机；已登机未起飞 → 下机。
              ⚠️ 不按 landed/dock 细分：_tickFlight 在 _surf 时会把 phase 归一成
              dock，把两个名字都列上反而容易漏（v158.62 探针③踩过）。 */
-          if (!_fst.active) {
-            _did = !!_Mfb.flyBoard();            /* 登机 */
-          } else if (_fst.phase === 'boarded') {
+          /* v158.63：**人到底在不在机上**由 phase 判定，不看 active ——
+             active 现在只表示"在操纵"，落地停稳后立刻是 false（但人还在驾驶位）。
+               landed（刚落地）/ boarded（已登机未起飞）→ F = 下机
+               dock（已下机、机停在地上）             → F = 登机 */
+          if (_fst.phase === 'landed' || _fst.phase === 'boarded') {
             _did = !!(_Mfb.flyExit && _Mfb.flyExit());   /* 下机 */
+          } else if (!_fst.active) {
+            _did = !!_Mfb.flyBoard();            /* 登机 */
           }
           if (_did) { e.preventDefault(); return; }
         }
       }
-      if ((e.code === 'Space' || e.key === ' ') && !e.repeat) {
-        var _Mft56 = GAME.map3d;
-        var _tnSp = (e.target && e.target.tagName) || '';
-        if (_Mft56 && _Mft56.flyToggle && _tnSp !== 'BUTTON' && _tnSp !== 'A'
-            && _tnSp !== 'INPUT' && _tnSp !== 'TEXTAREA') {
-          var _inFlight = !!(_Mft56._fly && _Mft56._fly.active && !_Mft56._surf);
-          if (_inFlight || _Mft56._surf) {
-            _Mft56.flyToggle();
-            e.preventDefault();
-            return;
+      /* ============================================================
+       * v158.63（老板「按 R 键进入着陆程序」「重新登入飞机后不可直接操纵，
+       *   需按 R 键升空方可操纵」）
+       * ------------------------------------------------------------
+       * **R = 起降程序键**：已登机未起飞 → 升空；空中巡航 → 进入着陆程序。
+       * 语义唯一出口 M.flyToggle（只做起降，登机/下机归 F）。
+       * 输入焦点在按钮/输入框时不抢。
+       * ⛔ 空格退役（v158.62 的「空格起降」）：同一个动作两个键，HUD 与玩家
+       *    记忆必然打架。空格在地表不做任何事，也不再有飞行语义。
+       * ============================================================ */
+      if (e.code === 'KeyR' && !e.repeat) {
+        var _Mft63 = GAME.map3d;
+        var _tnR = (e.target && e.target.tagName) || '';
+        if (_Mft63 && _Mft63.flyToggle && _tnR !== 'BUTTON' && _tnR !== 'A'
+            && _tnR !== 'INPUT' && _tnR !== 'TEXTAREA' && !e.ctrlKey && !e.metaKey) {
+          var _f63 = _Mft63._fly || {};
+          /* 只在"人在机上"（巡航）/ 已登机未起飞 / 刚落地未下机时消费 R */
+          if ((_f63.active && !_Mft63._surf && _f63.phase === 'cruise')
+              || _f63.phase === 'boarded' || _f63.phase === 'landed') {
+            if (_Mft63.flyToggle()) { e.preventDefault(); return; }
           }
         }
       }
@@ -4389,7 +4393,13 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
     window.addEventListener('blur', function () { GAME._keys = {}; });
     window.addEventListener('blur', function () { if (GAME.district) GAME.district.keys = {}; });
     window.addEventListener('blur', function () { if (GAME.vehicle) GAME.vehicle.keys = {}; });
-    window.addEventListener('blur', function () { GAME._flyKeys = {}; });   /* v158.43 飞行通道同清 */
+    window.addEventListener('blur', function () {
+      GAME._flyKeys = {};                                   /* v158.43 飞行通道同清 */
+      if (GAME.map3d) {                                     /* v158.63 地面长按指引同清 */
+        GAME.map3d._guideAt = 0; GAME.map3d._guideOn = false;
+        if (GAME.ui && GAME.ui.renderGuideHint) GAME.ui.renderGuideHint(false);
+      }
+    });
   }
 
   var AUTO_SAVE_MS = 5 * 60 * 1000;   // 自动存档间隔：5 分钟

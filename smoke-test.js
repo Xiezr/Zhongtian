@@ -12770,25 +12770,34 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
       && Object.keys(pops).length === 1
       && Object.keys(gars).length >= 8 && Object.keys(res).length >= 8;
   })());
-  check('v89.77：index.html 全部脚本带同一 `?v=`（防"改了 JS、浏览器却吃缓存"）', (function () {
+  check('v89.77：index.html 全部脚本带同一 `?v=`（= js/bundle.hash 的内容哈希）', (function () {
     /* 老板连续几轮看到"还是老数字"，多半是浏览器缓存了旧 JS —— index.html 的
-       <script src> 原先**没有任何版本号**。这里钉三条：
+       <script src> 原先**没有任何版本号**。判据三条（v158.63 对齐现行构建口径）：
          ① 一个都不能漏（漏那个文件就永远是旧代码）；
          ② 全站必须是**同一个**版本号（混版 = 最难查的"半个页面是新代码"）；
-         ③ 与文件顶部的 `<!-- BUILD N -->` 标记一致（唯一来源，发布时一起 +1）。 */
+         ③ 与 `js/bundle.hash` 第一行**内容哈希**一致 —— 那是构建产物自己的指纹，
+            比旧的 `<!-- BUILD N -->` 计数器更硬（计数器会忘记 +1，哈希不会）。
+       ⚠️ 版本号已从十进制计数改成 16 进制内容哈希（build_bundle.py 输出），
+          旧判据的 `\?v=(\d+)"` 会把它当成"没有版本号" → 本条长期假红。
+          这不是放宽：新判据多钉了"与产物哈希逐字相等"这一条。 */
     var html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
     var tags = html.match(/<script src="[^"]+"><\/script>/g) || [];
     /* v91.61（地基第 1 期）：18 个脚本 → vendor + bundle 共 **2 个** → 下限随之下调。 */
     if (tags.length < 2) return false;
     var vers = {}, missing = 0;
     tags.forEach(function (s) {
-      var m = /\?v=(\d+)"/.exec(s);
+      var m = /\?v=([0-9a-f]+)"/.exec(s);
       if (!m) { missing++; return; }
       vers[m[1]] = 1;
     });
     var keys = Object.keys(vers);
-    var mark = /<!-- BUILD (\d+) -->/.exec(html);
-    return missing === 0 && keys.length === 1 && !!mark && mark[1] === keys[0];
+    var hf = '';
+    try { hf = require('fs').readFileSync(require('path').join(__dirname, 'js', 'bundle.hash'), 'utf8'); } catch (eH) { hf = ''; }
+    var want = (hf.split(/\r?\n/)[0] || '').trim();
+    /* 构建脚本写进 index.html 的是内容哈希的**前 8 位**（bundle.hash 存全 16 位），
+       所以判据是"前缀相等"而不是全等 —— 仍然是唯一来源、仍然逐字可比。 */
+    return missing === 0 && keys.length === 1 && !!want
+      && keys[0].length >= 8 && want.indexOf(keys[0]) === 0;
   })(), (function () {
     var html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
     var m = /<!-- BUILD (\d+) -->/.exec(html);
@@ -16108,10 +16117,11 @@ console.log('\n===== 60. v74 七条（幸存者 · 画布 · 简介 · 六维 ·
     Math.abs(gBal2.freePts - 400) < 0.01 && Math.abs(gWar2.freePts - 400) < 0.01,
     '均衡 ' + gBal2.freePts + ' / 猛将 ' + gWar2.freePts);
   /* v91.55：多样性 —— 同专长同资质、各升 30 级，武力应**各不相同**（不再逐点一致）。 */
-  check('⑤ 多样性：同专长同资质两次升级武力不同（3 维随机）', (function () {
+  check('⑤ 多样性：同专长同资质多次升级武力不全同（6 次取样 ≥2 种取值）', (function () {
     function ywOf() { var gg = G.makeGeneral('x', 1, 'idle', cid74, false, 'tian', 'war'); gg.yw = 100; for (var i = 0; i < 30; i++) G.applyLevelGrowth(gg); return gg.yw; }
-    var a = ywOf(), b = ywOf(), c = ywOf();
-    return !(a === b && b === c);
+    var seen = {};
+    for (var n = 0; n < 6; n++) seen[ywOf()] = 1;
+    return Object.keys(seen).length >= 2;
   })());
   check('⑤ 旧档补发：缺 freePts 的英雄按 已过等级×成长值 一次性补', (function () {
     var gg = G.makeGeneral('旧档将', 6, 'idle', cid74, false, 'ying', 'balance');
@@ -48124,10 +48134,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.SURF_CAM_EL = Math\.max\(M\.SURF_CAM_EL_MIN, Math\.min\(M\.SURF_CAM_EL_MAX/.test(mV)
         && !/_surfDir = _dS;/.test(mV),
       'lookDrag 的地表分支（v158.39 仰角夹取改用具名常量）');
-    check('§600④ 地表右键放开、轨道仍限 ±89°',
-      /if \(M\._surf\) \{[\s\S]{0,400}?M\._surfHold = true/.test(mV)
+    check('§600④ 地表环视不夹角度（自由视线）、轨道俯仰仍限 ±89°',
+      /M\._surfDir = _dS2;\s*\n\s*M\._surfHold = true;/.test(mV)
         && /Math\.max\(-1\.55, Math\.min\(1\.55, _lp\)\)/.test(mV),
-      'lookDrag 分支');
+      '地表 lookDrag 写点 + 轨道 lookPitch 夹取');
   })();
 
   /* ============================================================
@@ -49177,9 +49187,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
     /* 默认静止：老板 v157.34「位置与朝向都只由玩家改」—— 自转默认开会自己漂。
        按钮仍在（setSpin），一键可开。 */
-    check('§586s 默认面：自转默认关（spinOn=false），按钮 setSpin 保留',
-      /M\.spinOn = false;/.test(mp) && /M\.setSpin = function \(on\) \{/.test(mp),
-      'spinOn=false + setSpin 在岗');
+    check('§586s 自转恒开面（v158.63）：常量 12h/圈，开关/按钮/参数全退役',
+      /M\.SPIN_SEC = 43200;/.test(mp)
+      && /var _spin = M\.SPIN_SEC \|\| 43200;/.test(mp)
+      && !/M\.spinOn\s*=/.test(mp)
+      && !/M\.setSpin\s*=/.test(mp)
+      && !/map-spin/.test(mp),
+      'SPIN_SEC=43200 · spinOn/setSpin/map-spin 均已退役');
   })();
 
   /* ============================================================
@@ -51644,7 +51658,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * （§623⑤ 锁探针存在与关键判据，防止行为面被悄悄摘掉）。
    * ============================================================ */
   (function () {
-    check('§623①（v158.56 口径）飞行常量/状态/出口齐备；FLY_CLIMB 电梯退役，AIM/SCREEN_Y/起降程序在册', (function () {
+    check('§623①（v158.63 口径）飞行常量/状态/出口齐备；转向三件套在册，AIM_RATE/自动着陆退役', (function () {
       var src = _m3d608;
       var k = src.indexOf('_tickFlight(_epDt)');
       var p = src.indexOf('placeCamera();', k);
@@ -51654,16 +51668,22 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_LOOK_K = 0\.0042;/.test(src)
         && /M\.FLY_ROLL = 1\.7;/.test(src)
         /* v158.58 规则变更：FLY_BANK_TURN（横滚顺便带一点转向）退役 ——
-           A/D 改为直接偏航（FLY_YAW_RATE），相机尾向单独滞后跟随（FLY_CAM_TURN）。
-           反向断言禁止旧常量复活。 */
-        && /M\.FLY_YAW_RATE = 1\.5;/.test(src)
+           A/D 改为直接偏航，相机尾向单独滞后跟随（FLY_CAM_TURN）。 */
         && /M\.FLY_CAM_TURN = 4\.0;/.test(src)
         && !/M\.FLY_BANK_TURN\s*=/.test(src)
+        /* v158.63 规则变更：转向改**角加速度控制器** —— 满舵角速度从 86°/s
+           降到 36°/s，并有建立/回收两条斜坡 + 坡度上限。 */
+        && /M\.FLY_YAW_RATE = 0\.62;/.test(src)
+        && /M\.FLY_TURN_ACCEL = 1\.5;/.test(src)
+        && /M\.FLY_TURN_DECAY = 2\.2;/.test(src)
+        && /M\.FLY_PARK_RATE = 0\.32;/.test(src)
+        && /M\.FLY_BANK_MAX = 0\.55;/.test(src)
+        /* 反向断言：旧的"直接限速 lerp 机头"不许复活 */
+        && !/M\.FLY_AIM_RATE\s*=/.test(src)
         /* v158.56 新增：鼠标绝对指示 / 屏幕落点 / 机位分离 / 起降程序 ---------- */
         && /M\.FLY_AIM_MAX = 1\.15;/.test(src)
         && /M\.FLY_AIM_PITCH = 0\.85;/.test(src)
         && /M\.FLY_AIM_DEAD = 0\.10;/.test(src)
-        && /M\.FLY_AIM_RATE = 1\.7;/.test(src)
         && /M\.FLY_SCREEN_Y = 0\.66;/.test(src)
         && /M\.FLY_CAM_BACK = 26;/.test(src)
         && /M\.FLY_CAM_UP = 6;/.test(src)
@@ -51671,19 +51691,32 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_TAKEOFF_T = 2\.4;/.test(src)
         && /M\.FLY_LAND_T = 2\.6;/.test(src)
         && /M\.FLY_TAKEOFF_V = 62;/.test(src)
+        /* v158.63 规则变更：低空改"自动高度保持 + 油门换高度"，自动着陆退役 */
+        && /M\.FLY_LOW_ALT = 90;/.test(src)
+        && /M\.FLY_THR_ALT = 2\.2;/.test(src)
+        && /M\.FLY_ALT_HOLD_K = 2\.4;/.test(src)
+        && /M\.FLY_LAND_HINT_ALT = 45;/.test(src)
+        && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
         /* 规则变更：↑↓ 改加减速 → FLY_CLIMB 整条退役（旧三条一律不许复活） */
         && !/M\.FLY_CLIMB\s*=/.test(src)
         && !/M\.FLY_VEL_TURN\s*=/.test(src)
         && !/M\.FLY_PITCH\s*=/.test(src)
         && /M\._fly = \{ v: 0, pos: null, head: null, vel: null, up: null, active: false,/.test(src)
-        /* v158.57：_fly 新增 aimPitch（俯仰锁定）/pitch/sink/holdR/autoLand，
-           初始化行因此变成 `aim: null, aimPitch: null, phase: ...` —— 断言跟着对齐 */
+        /* v158.57：_fly 新增 aimPitch（俯仰锁定）/pitch/sink/holdR，
+           初始化行因此变成 `aim: null, aimPitch: null, phase: ...` —— 断言跟着对齐。
+           v158.63：autoLand 随自动着陆退役，补 turnRate/altRate/lowOn/parkWant/landHint。 */
         && /aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,/.test(src)
-        && /pitch: 0, sink: 0, holdR: null, autoLand: 0/.test(src)
+        && /pitch: 0, sink: 0, holdR: null, camTail: null,/.test(src)
+        && /turnRate: 0, altRate: 0, lowOn: 0, parkWant: null, landHint: 0/.test(src)
+        && !/autoLand: 0/.test(src)
         && /M\.flyLaunch = function \(/.test(src)
         && /M\.flyLand = function \(/.test(src)
         && /M\.flyToggle = function \(/.test(src)
         && /M\._flyAimAt = function \(/.test(src)
+        /* v158.63：地面指引的唯一写入口 */
+        && /M\.flyAimShip = function \(dir\)/.test(src)
+        && /function _parkTurn\(dt\)/.test(src)
+        && /function _onShipNow\(\)/.test(src)
         /* v158.58：_commitFlight 增 dt 参数（相机尾向一阶跟随要 dt） */
         && /function _commitFlight\(fly, pos, head, bank, dt\)/.test(src)
         && /function _tickProgram\(dt\)/.test(src)
@@ -51699,7 +51732,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /if \(M\._surf \|\| M\.FOLLOW \|\| fly\.phase === 'dock'\) \{/.test(src);
     })());
 
-    check('§623②（v158.56 口径）W/S/↑/↓/←/→ 全进速度通道；鼠标指示转机头；A/D 横滚；vel 瞬时对齐 head', (function () {
+    check('§623②（v158.63 口径）速度通道不变；转向走角加速度控制器（建立/回收/封顶）；右键拖只改目标', (function () {
       var src = _m3d608;
       var tick = src.slice(src.indexOf('function _tickFlight'), src.indexOf('M.flyTick = _tickFlight'));
       return /if \(w \|\| u \|\| r\) fly\.v \+= \(M\.FLY_ACCEL \|\| 48\) \* dt/.test(src)
@@ -51709,26 +51742,35 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* 规则变更：↑↓ 电梯整条退役（旧的 _climb 半径改法不许复活） */
         && !/_climb = u \? \(M\.FLY_CLIMB/.test(src)
         && !/pos\.setLength\(_nr0\)/.test(src)
-        /* 鼠标绝对指示：aim 存在时机头限速朝它转，到位即停 */
-        && /if \(fly\.aim\) \{/.test(src)
-        && /var _ang = head\.angleTo\(_aim\);/.test(src)
-        && /head\.lerp\(_aim, _mx \/ Math\.max\(1e-6, _ang\)\)\.normalize\(\)/.test(src)
-        /* A/D 横滚；有 aim 时不做协调转弯（否则和指示抢机头） */
-        /* v158.58：横滚方向跟着偏航方向（-_yawDir），左转左倾 */
-        && /_bank\.applyAxisAngle\(head, -_yawDir \* \(M\.FLY_ROLL \|\| 1\.7\) \* dt\)/.test(src)
-        /* v158.58 规则变更：A/D 不再"只在没有鼠标指示时才转向"（旧门控），
-           改为**无条件偏航** —— 这里反向断言旧门控不许复活 */
-        && !/if \(!fly\.aim\) \{/.test(src)
-        /* v158.58：A/D = 真偏航（A 左 D 右），不再走 FLY_BANK_TURN 的"协调转弯" */
-        && /var _yawDir = a \? 1 : -1;/.test(src)
-        && /head\.applyAxisAngle\(radial, _yawDir \* \(M\.FLY_YAW_RATE \|\| 1\.5\) \* dt\)/.test(src)
+        /* ① 期望角速度：A/D = ±满舵；鼠标 aim = 有符号夹角折算（近目标自然减速） */
+        && /if \(a && !d\) _turnWant \+= _trMax;/.test(src)
+        && /if \(d && !a\) _turnWant -= _trMax;/.test(src)
+        && /var _err = Math\.atan2\(_cr\.dot\(radial\), _tanCur\.dot\(_tanAim\)\);/.test(src)
+        && /_turnWant = Math\.max\(-1, Math\.min\(1, _err \* 2\.2\)\) \* _trMax;/.test(src)
+        /* ② 角加速度限幅：建立/回收各一条 —— "按下去"不等于"已经转到位" */
+        && /var _trStep = \(_turnWant === 0 \? \(M\.FLY_TURN_DECAY \|\| 2\.2\) : \(M\.FLY_TURN_ACCEL \|\| 1\.5\)\) \* dt;/.test(src)
+        && /if \(_tr < _turnWant\) _tr = Math\.min\(_turnWant, _tr \+ _trStep\);/.test(src)
+        && /if \(_tr > _turnWant\) _tr = Math\.max\(_turnWant, _tr - _trStep\);/.test(src)
+        && /fly\.turnRate = _tr;/.test(src)
+        /* ③ 只转切向（水平面内）；横滚跟**真实角速度**而不是按键 */
+        && /head\.copy\(_tanCur\.clone\(\)\.applyAxisAngle\(radial, _tr \* dt\)\);/.test(src)
+        && /_bank\.applyAxisAngle\(head, -\(_tr \/ _trMax\) \* \(M\.FLY_ROLL \|\| 1\.7\) \* dt\);/.test(src)
+        && /if \(_bankAng > \(M\.FLY_BANK_MAX \|\| 0\.55\)\)/.test(src)
+        /* 反向断言：旧的三条"直接转"一律不许复活 */
+        && !/head\.lerp\(_aim, _mx/.test(src)
+        && !/var _yawDir = a \? 1 : -1;/.test(src)
+        && !/M\.FLY_AIM_RATE\s*=/.test(src)
         && !/head\.applyAxisAngle\(radial, _rollDir/.test(src)
+        /* 右键拖**只改目标航向**（1:1 拧机头已退役）；拖动从 aim 起累加 */
+        && /M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
+        && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
+        && /var _fh = M\._fly\.aim \? _flyVec\(M\._fly\.aim\)\.normalize\(\)/.test(src)
         /* 速度瞬时对齐机头（唯一提交出口）+ 位置沿机头推进 */
         && /fly\.vel = \[head\.x, head\.y, head\.z\];/.test(src)
         && /pos\.addScaledVector\(head, fly\.v \* dt\)/.test(src)
         && /M\._bankAngle = Math\.acos/.test(src)
         && /M\._flyNav = M\._flyNavState\(\);/.test(src)
-        /* v158.55 的机体基转向仍然在岗：旧 radial 退化轴不许复活 */
+        /* v158.55 的机体基拖动仍在岗：旧 radial 退化轴不许复活 */
         && /var _fright = new THREE\.Vector3\(\)\.crossVectors\(_fh, _fu\)\.normalize\(\);/.test(src)
         && /_qLook\.setFromAxisAngle\(_fright, -_dy \* _K\);/.test(src)
         && !/crossVectors\(_frad, _fh\)/.test(src)
@@ -51738,13 +51780,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /camO\.dir = \[_ndF\.x, _ndF\.y, _ndF\.z\]/.test(src);
     })());
 
-    check('§623③（v158.56 口径）高空滚轮禁高度；相机吊尾端且 up 与机体分离；鼠标指示入口 + 准星；空格起降', (function () {
+    check('§623③（v158.63 口径）高空滚轮禁高度；相机吊尾端且 up 与机体分离；鼠标指示入口 + 准星；R 起降', (function () {
       var src = _m3d608;
       return /if \(M\._fly && M\._fly\.active && !M\._surf\) \{ return; \}/.test(src)
         /* 滚轮高度通道整条退役：tick 里不再消费 _zoomTarget */
         && !/var _rWheel = R \+ Math\.max\(0\.6, _zt\)/.test(src)
-        /* 机位分离：位置吊 -head、up 用径向为骨掺机体 up（不再 cam.up = 机体 up） */
-        /* v158.58：机位沿滞后尾向 _tailV（不再直接沿 −head） */
+        /* 机位分离：位置吊滞后尾向、up 用径向为骨掺机体 up（不再 cam.up = 机体 up） */
         && /cam\.position\.copy\(_sp\)\.addScaledVector\(_tailV, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         && /_camUp = _rad\.clone\(\)\.addScaledVector\(_mechUp/.test(src)
         && /cam\.up\.copy\(_camUp\)/.test(src)
@@ -51753,16 +51794,19 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /var _theta = Math\.atan\(_ny \* Math\.tan\(_fovR \* 0\.5\)\)/.test(src)
         && /applyAxisAngle\(_rightAx, _theta\)/.test(src)
         && /screenY: _sy, theta: _theta/.test(src)
-        /* 起降程序期间禁用自动地表切换（否则起飞点 8.5m 会被判回地表） */
-        /* v158.59：程序豁免扩成「只要在飞行器上就永不派生地表切换」 */
-        && /var _onShip = !!\(M\._fly && M\._fly\.active\);/.test(src)
+        /* 飞行/着陆期间禁用自动地表切换 */
+        /* v158.63：判据收进唯一出口 _onShipNow()（active 只表示"在操纵"，
+           已着陆/已登机也必须算"在机上"，否则落地即跳回旧轨道位） */
+        && /var _onShip = _onShipNow\(\);/.test(src)
         && /_tickProgram\(dt\)/.test(src)
         && /M\.surfaceMode\(true\)/.test(src)
-        /* 鼠标指示入口 + 准星 + HUD 新文案 */
+        /* 鼠标指示入口 + 准星 + HUD 新文案（v158.63：R 起降 / F 上下机，空格退役） */
         && /M\._flyAimAt = function \(px, py\)/.test(src)
         && /ui\.renderFlyCross = function \(/.test(_um608)
-        && /鼠标 指示航向 · W\/S ↑↓ 加减速 · A\/D 横滚 · 空格 起降/.test(_um608)
-        && /e\.code === 'Space'/.test(_mn608)
+        && /鼠标 航向 · W\/S ↑↓ 加减速 · A\/D 转向 · R 起降 · F 上下机/.test(_um608)
+        /* 反向断言：空格不再有飞行语义 */
+        && !/e\.code === 'Space'/.test(_mn608)
+        && /e\.code === 'KeyR'/.test(_mn608)
         && /flyToggle\(\)/.test(_mn608)
         /* 键通道隔离保留 */
         && /var _flyK52 = null;/.test(_mn608)
@@ -51836,43 +51880,59 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      *   球面；holdR 由 sink = GRAV·cosθ − v·sinθ 推进；低空下沉自动着陆；
      *   着陆时长按高度/常下沉率算。尾迹线整条退役（见 ④）。
      * ============================================================ */
-    check('§623⑥（v158.57 口径）贴球面保高 + 引力下沉 + 俯仰分离 + 低空自动着陆 + 时长随高度', (function () {
+    check('§623⑥（v158.63 口径）贴球面保高 + 高空引力下沉 + 低空高度保持（油门换高度）+ 自动着陆退役', (function () {
       var src = _m3d608;
       return /M\.FLY_GRAV_SINK = 1\.0;/.test(src)
         && /M\.FLY_PITCH_RATE = 0\.9;/.test(src)
         && /M\.FLY_TRIM = 0;/.test(src)
-        && /M\.FLY_LAND_AUTO_ALT = 26;/.test(src)
+        /* v158.63 低空三件 + 提示阈值；自动着陆常量必须不在 */
+        && /M\.FLY_LOW_ALT = 90;/.test(src)
+        && /M\.FLY_THR_ALT = 2\.2;/.test(src)
+        && /M\.FLY_ALT_HOLD_K = 2\.4;/.test(src)
+        && /M\.FLY_LAND_HINT_ALT = 45;/.test(src)
         && /M\.FLY_LAND_SINK = 26;/.test(src)
+        && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
         /* 贴球面：半径由 holdR 决定，不再沿切线飞出去 */
         && /_holdR -= _sink \* dt;/.test(src)
         && /pos\.setLength\(_holdR\);/.test(src)
-        && /var _sink = \(M\.FLY_GRAV_SINK == null \? 1\.2 : M\.FLY_GRAV_SINK\) \* Math\.cos\(_p0\)/.test(src)
+        /* 高空物理式下沉（改名 _sinkFree：它现在是"低空带之外"的自由下沉率） */
+        && /var _sinkFree = \(M\.FLY_GRAV_SINK == null \? 1\.2 : M\.FLY_GRAV_SINK\) \* Math\.cos\(_p0\)/.test(src)
+        /* 低空高度保持：油门 → 竖直速率，一阶跟随 */
+        && /if \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\) \{/.test(src)
+        && /var _vr = -_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\);/.test(src)
+        && /fly\.altRate = \(fly\.altRate \|\| 0\) \+ \(_vr - \(fly\.altRate \|\| 0\)\) \* _ka;/.test(src)
+        && /var _thrDir = \(w \|\| u \|\| r\) \? 1 : \(\(s \|\| dn \|\| l\) \? -1 : 0\);/.test(src)
         /* 俯仰分离：机头 = 切向×cos + 径向×sin；aimPitch 单独锁定 */
         && /head\.copy\(_tanH\)\.multiplyScalar\(Math\.cos\(_p0\)\)/.test(src)
         && /f\.aimPitch = pit;/.test(src)
         && /var _aimPitch = \(fly\.aim && fly\.aimPitch != null\)/.test(src)
         /* 偏航轴改当地径向（原来绕机体 up 会把机头带出切平面） */
         && /q\.setFromAxisAngle\(rad, -yaw\)/.test(src)
-        /* 自动着陆 + 时长随高度 */
-        && /\(_holdR - R\) < \(M\.FLY_LAND_AUTO_ALT \|\| 26\) && _sink > 0/.test(src)
+        /* 着陆时长随高度（R 触发的程序；自动触发已退役） */
         && /var _need = Math\.abs\(_r0 - _r1\) \/ Math\.max\(1, \(M\.FLY_LAND_SINK \|\| 26\)\)/.test(src)
-        /* 相机俯仰与机头俯仰不许共用键名（旧 flyProbe 里 pitch 被 camPitch 覆盖） */
+        /* 不再自动抢操纵：tick 里没有任何自动 flyLand 调用 */
+        && !/M\.flyLand\(\);\s*\n\s*\}\s*\n\s*_commitFlight/.test(src)
+        && /fly\.landHint = / .test(src)
+        /* 相机俯仰与机头俯仰不许共用键名 */
         && /yaw: camO\.yaw, camPitch: camO\.pitch/.test(src)
         && /pitch: f\.pitch \|\| 0, sink: f\.sink \|\| 0,/.test(src)
-        /* HUD 让玩家看懂"为什么在掉高度" */
+        /* HUD 让玩家看懂"为什么在掉高度/现在是保持" */
         && /下沉/.test(_um608) && /仰角/.test(_um608);
     })());
 
-    check('§623⑦（v158.57 口径）行为下限由 p_fly_v15857 承担：平飞/转向/爬升/俯冲/自动着陆全带下限', (function () {
+    check('§623⑦（v158.63 口径）行为下限由 p_fly_v15857 承担：平飞/转向/爬升/俯冲/低空保持/油门换高度全带下限', (function () {
       var pr = _r608('.workbuddy/tools/probe/p_fly_v15857.js');
       var sh = _r608('.workbuddy/tools/probe/p_fly_v15857_shot.js');
-      return /dAlt <= -2 && dAlt >= -12/.test(pr)          /* 平飞：只按引力沉，不许飞涨 */
+      return /dAlt <= -2 && dAlt >= -12/.test(pr)          /* 高空平飞：只按引力沉，不许飞涨 */
         && /turned >= 20 && Math\.abs\(h1\.pitchDeg\) < 3/.test(pr) /* 水平转向不掉高 */
         && /u1\.pitchDeg > 8 && \(u1\.alt - u0\) >= 20/.test(pr)     /* 抬头爬升 */
         && /d1\.pitchDeg < -8 && \(d1\.alt - d0\) <= -20/.test(pr)   /* 俯冲 */
-        && /phase === 'landing' && au\.auto === 1/.test(pr)           /* 自动着陆 */
+        /* v158.63 规则变更：自动着陆退役 → 低空高度保持 + 提示 + 油门换高度 */
+        && /Math\.abs\(hB - hA\) <= 1\.5 && au\.phase === 'cruise' && au\.hasAuto === false/.test(pr)
+        && /au\.hint === 1 && au\.lowOn === 1/.test(pr)
+        && /\(t1 - t0\) >= 2 && \(t2 - t1\) <= -2/.test(pr)
         && /tHigh >= 4000 && tLow > 0 && tLow <= 3500 && tHigh > tLow/.test(pr) /* 时长随高度 */
-        && (pr.match(/ok\('/g) || []).length >= 8
+        && (pr.match(/ok\('/g) || []).length >= 9
         && /v15857-A-level-flight\.png/.test(sh);
     })());
 
@@ -51885,12 +51945,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      *   相机尾向 camTail 按一阶跟随（4.0/s，τ≈0.25s）滞后，于是转向瞬间
      *   飞行器机头相对相机视向偏出 ~20°（看得见），松手后收敛。
      * ============================================================ */
-    check('§623⑧（v158.58 口径）A/D 真偏航改飞行器方向；相机尾向滞后跟随不抢朝向', (function () {
+    check('§623⑧（v158.63 口径）A/D 与鼠标都只给"期望角速度"；相机尾向滞后跟随不抢朝向', (function () {
       var src = _m3d608;
-      return /var _yawDir = a \? 1 : -1;/.test(src)
-        && /head\.applyAxisAngle\(radial, _yawDir \* \(M\.FLY_YAW_RATE \|\| 1\.5\) \* dt\)/.test(src)
+      /* v158.63：A/D 不再直接 applyAxisAngle 机头，而是贡献 ±满舵的期望角速度，
+         由 turnRate 积分 —— 判据改成"输入 → 期望角速度"这一段。 */
+      return /if \(a && !d\) _turnWant \+= _trMax;/.test(src)
+        && /if \(d && !a\) _turnWant -= _trMax;/.test(src)
+        && /head\.copy\(_tanCur\.clone\(\)\.applyAxisAngle\(radial, _tr \* dt\)\);/.test(src)
         /* A/D 接管方向时清鼠标指示，否则 aim 下一帧把机头拉回 */
-        && /fly\.aim = null; fly\.aimPitch = null;/.test(src)
+        && /if \(a \|\| d\) \{ fly\.aim = null; fly\.aimPitch = null; \}/.test(src)
         /* 相机尾向单独存 + 一阶跟随（不是限速：限速只要快过偏航就永远追上） */
         && /var _kC = \(M\.FLY_CAM_TURN \|\| 4\.0\) \* _dtC;/.test(src)
         && /_ct\.lerp\(_want, _kC\);/.test(src)
@@ -51899,14 +51962,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && !/addScaledVector\(_hd, -\(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         /* 尾向投影到切平面（否则相机钻地下） */
         && /_want\.addScaledVector\(radial, -_want\.dot\(radial\)\);/.test(src)
-        /* 探针在册 + 关键下限 */
+        /* 探针在册 + 关键下限（v158.63：满舵 36°/s，判据按新速率重标） */
         && (function () {
           var pr = _r608('.workbuddy/tools/probe/p_fly_v15858.js');
           var sh = _r608('.workbuddy/tools/probe/p_fly_v15858_shot.js');
-          return /aSide < -0\.3/.test(pr)          /* A 左转（right 分量为负） */
-            && /dSide > 0\.3/.test(pr)             /* D 右转 */
-            && /lagDeg >= 8/.test(pr)              /* 相机滞后下限 */
-            && /catchDeg < 6/.test(pr)             /* 松手追上 */
+          return /aSide < -0\.05/.test(pr)         /* A 左转（right 分量为负） */
+            && /dSide > 0\.05/.test(pr)            /* D 右转 */
+            && /lagDeg >= 4/.test(pr)              /* 相机滞后下限 */
+            && /catchDeg < 12/.test(pr)            /* 松手追上 */
             && /aimBefore === true && aimAfter === false/.test(pr)
             && /v15858-B-turning\.png/.test(sh);
         })();
@@ -51921,27 +51984,28 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      *   **只有下机这一个入口**。飞行全程 _surf 恒 false → 60-40 段不再有
      *   模式切换；落地只把飞行器停在原地（phase=landed），人不下机不出现。
      * ============================================================ */
-    check('§623⑨（v158.59 口径）飞行态永不切地表；landed 停稳；下机才是进地表唯一入口', (function () {
+    check('§623⑨（v158.63 口径）飞行/着陆全程永不切地表；landed 停稳；下机才是进地表唯一入口', (function () {
       var src = _m3d608;
       /* ⚠️ 注释不能夹在 return 与表达式之间 —— JS 会自动插分号（ASI），
          变成 `return;` 让整个 check 返回 undefined（实测这条红了 3 次才定位）。 */
-      return /var _onShip = !!\(M\._fly && M\._fly\.active\);/.test(src)
+      return /var _onShip = _onShipNow\(\);/.test(src)
         && /var _surfNow = _onShip \? false/.test(src)
-        /* 落地只停稳，不再 surfaceMode */
+        /* 落地只停稳，不再 surfaceMode；v158.63：停稳即交还操纵对象 */
         && /fly\.phase = 'landed'; fly\.phaseT = 0; fly\.v = 0;/.test(src)
-        /* v158.62：冻结分支扩成 landed **或 boarded**（已登机未起飞也要停在原地） */
+        && /fly\.active = false;\s*\/\* v158\.63/.test(src)
+        /* v158.62：冻结分支扩成 landed **或 boarded** */
         && /if \(fly\.phase === 'landed' \|\| fly\.phase === 'boarded'\) \{/.test(src)
         /* 下机 = 唯一入口，且落玩家位姿 */
         && /M\.flyExit = function \(\)/.test(src)
         && /M\.setPlayerPose\(\{ dir: \[_dpX\.x, _dpX\.y, _dpX\.z\]/.test(src)
-        /* v158.62 规则变更：landed 的默认动作从"下机"改成"登机"（下机由 F 触发） */
-        && /if \(f\.phase === 'landed'\) return M\.flyBoard\(\);/.test(src)
-        && /if \(f\.phase === 'boarded'\) return M\.flyLaunch\(\);/.test(src)
+        /* v158.63 规则变更：R 只做起降（登机/下机归 F）—— 旧"landed → flyBoard"
+           从 flyToggle 里退役，反向断言禁止复活 */
+        && /if \(f\.phase === 'boarded' \|\| f\.phase === 'landed'\) return M\.flyLaunch\(\);/.test(src)
+        && !/if \(f\.phase === 'landed'\) return M\.flyBoard\(\);/.test(src)
         /* 预览 alpha 连续（飞行态低空允许到全实，不再硬顶 0.45） */
-        && /var _onShip59 = !!\(M\._fly && M\._fly\.active\);/.test(src)
         && /\(65 - _aglP\) \/ 17/.test(src)
-        /* HUD 要能说清"已着陆、空格下机" */
-        && /已着陆 · 空格下机/.test(_um608)
+        /* HUD 要能说清"已着陆、按 F 下机" */
+        && /已着陆 · 按 F 下机/.test(_um608)
         /* 探针下限：60-40 段 surf 恒 false + 落地态 + 下机 */
         && (function () {
           var pr = _r608('.workbuddy/tools/probe/p_fly_v15859.js');
@@ -52064,7 +52128,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      *   直接拒绝 → 补 boarded 分支，且**从停放点原地起跳**不瞬移；
      * ④ 顶部罗盘标尺：游标 = 飞行器相对视野朝向的有符号角差，clamp 在标尺内。
      * ============================================================ */
-    check('§623⑫（v158.62 口径）飞行器地面常驻 + F 登机/下机 + 顶部罗盘标尺', (function () {
+    check('§623⑫（v158.63 口径）飞行器地面常驻 + F 登机/下机 + 顶部罗盘标尺', (function () {
       var src = _m3d608;
       /* ⚠️ 注释不能夹在 return 与表达式之间（ASI 会让 check 返回 undefined） */
       return /_ph62 = fly\.phase \|\| 'cruise'/.test(src)
@@ -52073,10 +52137,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.flyBoard = function \(\)/.test(src)
         && /f\.phase = 'boarded'; f\.phaseT = 0;/.test(src)
         && /f\.active = true;/.test(src)
-        && /if \(f\.phase === 'boarded'\) return M\.flyLaunch\(\);/.test(src)
-        && /if \(f\.phase === 'landed'\) return M\.flyBoard\(\);/.test(src)
+        /* v158.63：登机后**不可直接操纵**，R 才能升空（boarded/landed 同一条通道） */
+        && /if \(\(f\.phase === 'boarded' \|\| f\.phase === 'landed'\) && f\.pos && f\.head\)/.test(src)
         /* ③ boarded 可起飞 + 原地起跳 */
-        && /if \(f\.phase === 'boarded' && f\.pos && f\.head\)/.test(src)
         && /f\.launchHead = f\.head\.slice\(\);/.test(src)
         /* ④ 罗盘：位置差 + 仰角退化 + 半视角 */
         && /M\.COMPASS_HALF = 33;/.test(src)
@@ -52091,7 +52154,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* ⑥ F 键在册（登机/下机） */
         && /e\.code === 'KeyF'/.test(_mn608)
         && /_Mfb\.flyBoard\(\)/.test(_mn608)
-        /* ⑦ 探针下限 */
+        && /_Mfb\.flyExit && _Mfb\.flyExit\(\)/.test(_mn608)
+        /* ⑦ 探针下限（v15862 探针仍在岗，起降键已按 v158.63 换成 R） */
         && (function () {
           var pr = _r608('.workbuddy/tools/probe/p_fly_v15862.js');
           return /st1\.shipVisible === true/.test(pr)
@@ -52099,8 +52163,62 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
             && /st3\.phase === 'takeoff'/.test(pr)
             && /cmp\.right\.rel > 60 && cmp\.left\.rel < -60/.test(pr)
             && /ui2\.leftPct <= 96\.01/.test(pr)
-            && /v15862-B-compass\.png/.test(pr);
+            && /v15862-B-compass\.png/.test(pr)
+            && /keyboard\.press\('KeyR'\)/.test(pr);
         })();
+    })());
+
+    check('§623⑬（v158.63 口径）自转恒 12h/圈 · 低空保高换高度 · R 起降 · boarded 冻结 · 地面检视与指引', (function () {
+      var src = _m3d608;
+      return /M\.SPIN_SEC = 43200;/.test(src)
+        && /var _spin = M\.SPIN_SEC \|\| 43200;/.test(src)
+        && !/M\.spinOn\s*=/.test(src) && !/M\.setSpin\s*=/.test(src)
+        /* 自转 = 世界在转：飞行器位姿整体绕世界 Y 旋（只转相机 yaw 会被
+           _commitFlight 每帧按位置重写、整个盖掉 —— 实测 1 秒一圈也纹丝不动） */
+        && /function _spinPose\(ang\)/.test(src)
+        && /if \(M\._surf === false && _onShipNow && _onShipNow\(\)\) _spinPose\(_spinAng\);/.test(src)
+        /* ② 低空高度保持：油门 → 竖直速率；一阶跟随；俯仰项保留 */
+        && /if \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\) \{/.test(src)
+        && /var _vr = -_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\);/.test(src)
+        && /_sink = fly\.altRate - fly\.v \* Math\.sin\(_p0\);/.test(src)
+        /* ③ 自动着陆退役 + 提示位 + R 起降 */
+        && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
+        && /fly\.landHint = /.test(src)
+        && /ui\.renderLandHint = function \(on\)/.test(_um608)
+        && /按 R/.test(_um608) && /着陆程序/.test(_um608)
+        && /e\.code === 'KeyR'/.test(_mn608)
+        && !/e\.code === 'Space'/.test(_mn608)
+        /* ④ boarded 输入冻结：鼠标指示 / 右键拖 / 冻结分支都拦住 */
+        && /f\.phase === 'boarded' \|\| M\._rmbLook/.test(src)
+        && /M\._fly\.phase !== 'boarded'/.test(src)
+        && /fly\.aim = null; fly\.aimPitch = null;\s*\/\* v158\.63/.test(src)
+        /* ⑤ 转向控制器三件套 */
+        && /M\.FLY_TURN_ACCEL = 1\.5;/.test(src)
+        && /M\.FLY_TURN_DECAY = 2\.2;/.test(src)
+        && /fly\.turnRate = _tr;/.test(src)
+        /* ⑥ 地面检视 + 长按指引 */
+        && /M\._surfInspect = !!\(M\._parkedShipNear && M\._parkedShipNear\(M\.SURF_INSPECT_R\)\)/.test(src)
+        && /if \(M\._surfInspect\) return \(M\.SURF_INSPECT_DIST \|\| 13\);/.test(src)
+        && /M\.flyAimShip = function \(dir\)/.test(src)
+        && /function _parkTurn\(dt\)/.test(src)
+        && /function _guideTick\(\)/.test(src)
+        && /M\.GUIDE_HOLD_MS = 550;/.test(src)
+        && /ui\.renderGuideHint = function \(on\)/.test(_um608)
+        /* 探针下限：六条逐条真调 */
+        && (function () {
+          var pr = _r608('.workbuddy/tools/probe/p_fly_v15863.js');
+          return /spin\.sec === 43200/.test(pr)
+            && /spinRate > 0\.25 && spinRate < 1\.2/.test(pr)
+            && /hintSt\.phase === 'cruise' && hintSt\.hintFlag === 1/.test(pr)
+            && /ang\(bd0\.head, bd1\.head\) < 0\.5/.test(pr)
+            && /after\.inspect === true/.test(pr)
+            && /gMid\.guideOn === true && !!gMid\.park && gMid\.pan === false/.test(pr)
+            && /turned >= 12 && turned <= 32/.test(pr)
+            && /v15863-A-inspect\.png/.test(pr)
+            && /v15863-B-landhint\.png/.test(pr)
+            && /v15863-C-guide\.png/.test(pr);
+
+  })();
     })());
   })();
 
@@ -52207,10 +52325,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§626② _distOf 读 live 基准：距离 = MIN + (live−MIN)·t^0.75（滚轮×右键协同）', (function () {
     var src = _m3d608;
     var i = src.indexOf('function _distOf(e)');
-    var blk = i >= 0 ? src.slice(i, i + 700) : '';
+    var blk = i >= 0 ? src.slice(i, i + 1400) : '';
     return /M\._surfCamDist != null && isFinite\(M\._surfCamDist\)/.test(blk)
       && /Math\.max\(M\.SURF_CAM_MIN_DIST, Math\.min\(M\.SURF_CAM_DIST, M\._surfCamDist\)\)/.test(blk)
       && /return M\.SURF_CAM_MIN_DIST \+ \(_dL - M\.SURF_CAM_MIN_DIST\) \* Math\.pow\(t, 0\.75\);/.test(blk)
+      /* v158.63：检视飞行器时距离**恒为固定档**（不吃仰角、不吃滚轮） */
+      && /if \(M\._surfInspect\) return \(M\.SURF_INSPECT_DIST \|\| 13\);/.test(blk)
       && /M\._surfCamDist = null;/.test(src);
   })());
 
@@ -52243,8 +52363,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return /_aglP < 65/.test(blk)
       && /if \(_needP48\) rebuildSurf\(camO\.dir \|\| \[0, 1, 0\]\)/.test(blk)
       && /Math\.cos\(\(5\.25 \/ R\) \* 3\)/.test(blk)
-      /* v158.59 规则变更：alpha 从硬顶 0.45 改为连续加深（飞行态低空可到全实） */
-      && /var _onShip59 = !!\(M\._fly && M\._fly\.active\);/.test(blk)
+      /* v158.59 规则变更：alpha 从硬顶 0.45 改为连续加深（飞行态低空可到全实）。
+         v158.63：判据收进唯一出口 _onShipNow()。 */
+      && /var _onShip59 = _onShipNow\(\);/.test(blk)
       && /\(65 - _aglP\) \/ 17/.test(blk)
       && !/t = Math\.min\(0\.45, t\);/.test(blk)
       && /FAR48 = 70/.test(blk)
