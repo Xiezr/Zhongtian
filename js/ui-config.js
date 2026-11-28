@@ -421,18 +421,39 @@ import './ui.js';
           })
         }) + '</div>' +
       '</div>' +
-      /* v158.43（老板「把 WSAD 之类操作方式说明放到设置中，别占屏幕」）：
-         完整键位一览放设置页备查。v158.46b：游戏内 HUD 直接印键位，
-         不再出现"见设置页"这类指向 —— 本卡是查漏的说明书，不是必经之路。 */
-      '<div class="set-card">' +
-        '<div class="res-line"><span class="lbl">🕹️ 操作说明</span><span class="val">大世界 · 键位一览</span></div>' +
-        '<div class="ui-sub" style="line-height:2;">' +
-          '<b>地面</b>：<b>W A S D</b> 或 <b>↑↓←→</b> 走动　·　<b>左键</b> 点哪走哪　·　<b>左键长按拖动</b> 平移镜头　·　<b>右键长按拖动</b> 转动视角<br>' +
-          '<b>交互</b>：走到目标旁按 <b>E</b> 查看 / 上车 / 对话　·　<b>滚轮</b> 升降视野高度<br>' +
-          '<b>建造</b>：切「建造」模式后，左键点地块 = 勘探 / 放置　·　<b>R</b> 旋转手持物<br>' +
-          '<b>高空</b>：<b>E</b> 加速 / <b>Q</b> 减速（空天飞机惯性滑行）　·　<b>W S</b> 俯仰　·　<b>A D</b> 转向　·　松方向键自动调平　·　<b>右键</b> 转头（双击回正）　·　<b>滚轮</b> 缩放　·　<b>左键</b> 停止飞行' +
-        '</div>' +
-      '</div>' +
+      /* ============================================================
+       * v158.64（老板「梳理快捷键，避免冲突，利于操作」）
+       * ------------------------------------------------------------
+       * 这张卡从此**只从 GAME.KEYMAP 渲染** —— 不再手写文案。
+       * 病根：手写的那段停在 v158.43（「E 加速 / Q 减速 · W S 俯仰 · 右键转头」），
+       *   而游戏里早换成「W/S ↑↓ ←→ 加减速 · 鼠标航向 · R 起降 · F 上下机」，
+       *   底栏与 HUD 印的是新键位、设置页印的是旧键位，同屏两套说法。
+       * 现在改键位只改表（main.js 顶部），文案自动跟上；smoke §628 还会
+       *   反向校验"表里每个键在代码里真的有人判"。
+       * ⛔ 退役：v158.43 手写的四行（地面/交互/建造/高空）。
+       * ============================================================ */
+      (function () {
+        var km = GAME.KEYMAP || [];
+        var order = ['通用', '地面', '空中', '建造', '城区 · 战场'];
+        var h = '<div class="set-card">'
+          + '<div class="res-line"><span class="lbl">🕹️ 操作说明</span>'
+          + '<span class="val">键位一览 · 与游戏内提示同源</span></div>'
+          + '<div class="ui-sub" style="line-height:1.95;">';
+        for (var oi = 0; oi < order.length; oi++) {
+          var rows = [];
+          for (var ri = 0; ri < km.length; ri++) if (km[ri].s === order[oi]) rows.push(km[ri]);
+          if (!rows.length) continue;
+          h += '<div style="margin-top:6px;"><b style="color:var(--gold-light,#f5e6b8);">'
+            + U.escape(order[oi]) + '</b>　';
+          for (var rj = 0; rj < rows.length; rj++) {
+            h += '<span style="display:inline-block;margin:0 12px 3px 0;white-space:nowrap;">'
+              + '<b>' + U.escape(rows[rj].k) + '</b> ' + U.escape(rows[rj].t) + '</span>';
+          }
+          h += '</div>';
+        }
+        h += '</div></div>';
+        return h;
+      })() +
       /* v151（老板：「打一场仗要盯 3~5 分钟，设置里还找不到开关」）：
          战斗节奏 = 两枚就地点选（观战 / 每回合读秒）。默认 10 秒。 */
       '<div class="set-card">' +

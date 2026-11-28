@@ -32947,7 +32947,7 @@
       /* 手上有东西时给一个"收工" —— 成熟建造游戏都有一键放下的出口，
          不能只靠"再点一次同一件"（玩家记不住）。 */
       if (curP || ui._plantTool) {
-        h2 += '<button class="bb-slot" data-action="place-rot-hand" title="旋转 45°（快捷键 R）">↻<i>转'
+        h2 += '<button class="bb-slot" data-action="place-rot-hand" title="旋转 45°（快捷键 T）">↻<i>转'
           + (M.PLACE_YAW ? (' ' + M.PLACE_YAW + '°') : '') + '</i></button>';
         h2 += '<button class="bb-slot warn" data-action="place-cancel" title="放下手上的东西">✋<i>收工</i></button>';
       }
@@ -35244,7 +35244,9 @@ ui.openDuel = function (fid, moveId) {
         /* v158.63（规则变更）：左键长按不再是"平移镜头"，而是**给飞行器指引航向**；
            右键在地面是"绕着飞行器看"（检视机位）。地面平移仍可用左键直接拖
            （按住即拖 = 平移，按住不动 550ms = 指引），这里分开写清楚。 */
-        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 给飞行器指引航向　·　右键 绕飞行器查看　·　WASD/方向键 走动　·　E 交互　·　滚轮 升空</span></span>';
+        /* v158.64：补上 F（上下机）—— 地面能做的事里最常被忘的一个键；
+           与 GAME.KEYMAP「地面」段逐条对应（设置页同源）。 */
+        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 指引航向　·　右键 绕机查看　·　WASD/方向键 走动　·　E 交互　·　F 上下机　·　滚轮 升空</span></span>';
       root.appendChild(el);
     }
     if (!on) { el.style.display = 'none'; return el; }
@@ -39786,18 +39788,39 @@ ui.openDuel = function (fid, moveId) {
           })
         }) + '</div>' +
       '</div>' +
-      /* v158.43（老板「把 WSAD 之类操作方式说明放到设置中，别占屏幕」）：
-         完整键位一览放设置页备查。v158.46b：游戏内 HUD 直接印键位，
-         不再出现"见设置页"这类指向 —— 本卡是查漏的说明书，不是必经之路。 */
-      '<div class="set-card">' +
-        '<div class="res-line"><span class="lbl">🕹️ 操作说明</span><span class="val">大世界 · 键位一览</span></div>' +
-        '<div class="ui-sub" style="line-height:2;">' +
-          '<b>地面</b>：<b>W A S D</b> 或 <b>↑↓←→</b> 走动　·　<b>左键</b> 点哪走哪　·　<b>左键长按拖动</b> 平移镜头　·　<b>右键长按拖动</b> 转动视角<br>' +
-          '<b>交互</b>：走到目标旁按 <b>E</b> 查看 / 上车 / 对话　·　<b>滚轮</b> 升降视野高度<br>' +
-          '<b>建造</b>：切「建造」模式后，左键点地块 = 勘探 / 放置　·　<b>R</b> 旋转手持物<br>' +
-          '<b>高空</b>：<b>E</b> 加速 / <b>Q</b> 减速（空天飞机惯性滑行）　·　<b>W S</b> 俯仰　·　<b>A D</b> 转向　·　松方向键自动调平　·　<b>右键</b> 转头（双击回正）　·　<b>滚轮</b> 缩放　·　<b>左键</b> 停止飞行' +
-        '</div>' +
-      '</div>' +
+      /* ============================================================
+       * v158.64（老板「梳理快捷键，避免冲突，利于操作」）
+       * ------------------------------------------------------------
+       * 这张卡从此**只从 GAME.KEYMAP 渲染** —— 不再手写文案。
+       * 病根：手写的那段停在 v158.43（「E 加速 / Q 减速 · W S 俯仰 · 右键转头」），
+       *   而游戏里早换成「W/S ↑↓ ←→ 加减速 · 鼠标航向 · R 起降 · F 上下机」，
+       *   底栏与 HUD 印的是新键位、设置页印的是旧键位，同屏两套说法。
+       * 现在改键位只改表（main.js 顶部），文案自动跟上；smoke §628 还会
+       *   反向校验"表里每个键在代码里真的有人判"。
+       * ⛔ 退役：v158.43 手写的四行（地面/交互/建造/高空）。
+       * ============================================================ */
+      (function () {
+        var km = GAME.KEYMAP || [];
+        var order = ['通用', '地面', '空中', '建造', '城区 · 战场'];
+        var h = '<div class="set-card">'
+          + '<div class="res-line"><span class="lbl">🕹️ 操作说明</span>'
+          + '<span class="val">键位一览 · 与游戏内提示同源</span></div>'
+          + '<div class="ui-sub" style="line-height:1.95;">';
+        for (var oi = 0; oi < order.length; oi++) {
+          var rows = [];
+          for (var ri = 0; ri < km.length; ri++) if (km[ri].s === order[oi]) rows.push(km[ri]);
+          if (!rows.length) continue;
+          h += '<div style="margin-top:6px;"><b style="color:var(--gold-light,#f5e6b8);">'
+            + U.escape(order[oi]) + '</b>　';
+          for (var rj = 0; rj < rows.length; rj++) {
+            h += '<span style="display:inline-block;margin:0 12px 3px 0;white-space:nowrap;">'
+              + '<b>' + U.escape(rows[rj].k) + '</b> ' + U.escape(rows[rj].t) + '</span>';
+          }
+          h += '</div>';
+        }
+        h += '</div></div>';
+        return h;
+      })() +
       /* v151（老板：「打一场仗要盯 3~5 分钟，设置里还找不到开关」）：
          战斗节奏 = 两枚就地点选（观战 / 每回合读秒）。默认 10 秒。 */
       '<div class="set-card">' +
@@ -46042,6 +46065,53 @@ ui.openDuel = function (fid, moveId) {
        城内旧场景（scene3d）本来就是「WASD / 方向键」同义，星球人物态却只认
        Key[WASD] —— 玩家凭直觉按方向键毫无反应，等于没有走动入口。 */
     var AV_KEY_ALIAS = { ArrowUp: 'w', ArrowDown: 's', ArrowLeft: 'a', ArrowRight: 'd' };
+    /* ============================================================
+     * v158.64（老板「梳理快捷键，避免冲突，利于操作」）
+     * ------------------------------------------------------------
+     * **键位表的唯一来源**。以前键位散在三处（main.js 的 handler、
+     * map3d 的鼠标语义、设置页那一段手写文案），互相对不上：
+     *   · 设置页还写着 v158.43 的「E 加速 / Q 减速 · W S 俯仰」；
+     *   · 底栏印的是 v158.63 的新键位 —— 同屏两套说法；
+     *   · R 同时是"建造旋转"和"起降"，1–9 同时是"切页签"和"建造槽位编号"。
+     * 现在：所有可见键位只从这张表渲染（设置页 + 断言都读它），
+     *   `c` 是**代码里真正判定的键名**（e.code，布局无关），用于：
+     *     ① 同一 scope 内不许同一个键出现两次（冲突自检，见 smoke §628②）；
+     *     ② 表里写了、代码里没判 → 说明文案又在骗人（§628③）。
+     * scope 之间允许同名（数字键在"通用"切页签、在"建造"选槽位 —— 状态互斥）。
+     * ============================================================ */
+    GAME.KEYMAP = [
+      { s: '通用', k: 'Esc', c: ['Escape'], t: '关弹窗 / 取消「移动地块」' },
+      { s: '通用', k: '1 – 9', c: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5',
+        'Digit6', 'Digit7', 'Digit8', 'Digit9'], t: '切页签（城/外/图/将/军/任/商/包/藏）· 建造模式下改为 1–8 选槽位' },
+      { s: '通用', k: 'Shift + 1 – 3', c: ['Shift+Digit1', 'Shift+Digit2', 'Shift+Digit3'], t: '公文 / 自动 / 设置' },
+      { s: '通用', k: 'Tab / Enter', c: [], t: '弹窗内切焦点 / 确认' },
+      { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
+      { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
+        'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
+      { s: '地面', k: '左键', c: [], t: '点哪走哪；按住拖动 = 平移镜头' },
+      { s: '地面', k: '左键按住 ≥0.55 秒', c: [], t: '给飞行器指引航向（松手确认，机体缓慢转向）' },
+      { s: '地面', k: '右键拖动', c: [], t: '绕飞行器观察（机在近旁）/ 环顾四周；双击回正' },
+      { s: '地面', k: '滚轮', c: [], t: '升降视野高度' },
+      { s: '地面', k: 'E', c: ['KeyE'], t: '交互：开地块 / 上车 / 对话' },
+      { s: '地面', k: 'F', c: ['KeyF'], t: '登机 / 下机（切换操纵对象）' },
+      { s: '地面', k: 'Q', c: ['KeyQ'], t: '退出街区（街区态）' },
+      { s: '空中', k: '鼠标移动', c: [], t: '指示航向（机头缓慢追过去）' },
+      { s: '空中', k: '右键拖动', c: [], t: '改目标航向（可累计）；双击回正平飞' },
+      { s: '空中', k: 'W S · ↑ ↓ · ← →', c: ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown',
+        'ArrowLeft', 'ArrowRight'], t: '加减速（近地面时同时是爬升 / 下降）' },
+      { s: '空中', k: 'A D', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
+      { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
+      { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
+      { s: '建造', k: '左键', c: [], t: '放置手持物 / 拖刷整平' },
+      { s: '建造', k: '右键', c: [], t: '放下手持物' },
+      { s: '建造', k: 'T', c: ['KeyT'], t: '旋转 45°（手上的东西）' },
+      { s: '建造', k: '1 – 8', c: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5',
+        'Digit6', 'Digit7', 'Digit8'], t: '选当前页签的第 N 个槽位' },
+      /* 城内/战场是**另一层**（scene3d 自己的 keydown + stopPropagation），
+         与大世界互斥；列在这里是为了"一处查全"，不是因为会同时生效。 */
+      { s: '城区 · 战场', k: 'W A S D · Shift · E · Esc', c: [],
+        t: '走 / 跑（Shift）/ 交互（E 或 Enter）/ 退出 3D 场景' }
+    ];
     /* Esc 关闭当前弹窗（与右上角 × / 底部「关闭」等价）；顺带取消「移动地块」的待选状态 */
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' || e.keyCode === 27) {
@@ -46256,8 +46326,15 @@ ui.openDuel = function (fid, moveId) {
         e.preventDefault();
         return;
       }
-      /* v157.22：R = 旋转手上的东西（成熟建造游戏的通用键位） */
-      if ((e.key === 'r' || e.key === 'R') && !e.shiftKey) {
+      /* ============================================================
+       * v158.64（老板「梳理快捷键，避免冲突，利于操作」）· **R 的冲突拆开**
+       * ------------------------------------------------------------
+       * 旧：R = 建造旋转（v157.22）+ R = 起降（v158.63）—— 两个语义压在一个键上。
+       * 老板本轮点名要 R 做"按 R 进入着陆程序 / 按 R 升空"，起降优先，
+       * 建造旋转让位到 **T**（Turn）。建造栏那颗「↻ 转」按钮的提示同步改 T。
+       * 判定用 e.code（布局无关），与本文件其余新键位一致。
+       * ============================================================ */
+      if (e.code === 'KeyT' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         var _M22 = GAME.map3d;
         if (_M22 && ui._placeItem && _M22.mode === _M22.MODE_BUILD) {
           _M22.PLACE_YAW = ((_M22.PLACE_YAW || 0) + 45) % 360;
@@ -46267,6 +46344,27 @@ ui.openDuel = function (fid, moveId) {
           e.preventDefault();
           return;
         }
+      }
+      /* ============================================================
+       * v158.64：**建造模式下 1–8 = 选槽位**，不再切页签
+       * ------------------------------------------------------------
+       * 建造栏（物品/建筑/工具页签）的槽位本来就印着 1..8，按下去却把人
+       * 甩到别的视图 —— 边建造边被数字键踢走，是最烦的一类冲突。
+       * 这里直接 `click()` 槽位按钮，复用**它自己的** data-action 派发：
+       * 不新开一套选中逻辑，按钮怎么点、键盘就怎么选。
+       * 非建造模式仍走下面的"1–9 切页签"（两条互斥，不打架）。
+       * ============================================================ */
+      var _Mkey = GAME.map3d;
+      if (_Mkey && _Mkey.mode === _Mkey.MODE_BUILD && /^Digit[1-9]$/.test(e.code || '')) {
+        var _nKey = Number((e.code || '').slice(5));
+        if (_nKey <= 8) {
+          var _slotEl = document.querySelector('#bb-slots .bb-slot:nth-child(' + _nKey + ')');
+          if (_slotEl) _slotEl.click();
+        }
+        /* 建造模式下 1–9 **一律不外泄**给"切页签"：槽位只有 8 个，9 号什么都不做，
+           但绝不能因为"没这个槽"就把人甩到收藏页（那是同一类冲突的翻版）。 */
+        e.preventDefault();
+        return;
       }
       var _n207 = parseInt(e.key, 10);
       if (e.key && e.key.length === 1 && _n207 >= 1 && _n207 <= 9) {

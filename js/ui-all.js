@@ -14697,7 +14697,7 @@ import './ui.js';
       /* 手上有东西时给一个"收工" —— 成熟建造游戏都有一键放下的出口，
          不能只靠"再点一次同一件"（玩家记不住）。 */
       if (curP || ui._plantTool) {
-        h2 += '<button class="bb-slot" data-action="place-rot-hand" title="旋转 45°（快捷键 R）">↻<i>转'
+        h2 += '<button class="bb-slot" data-action="place-rot-hand" title="旋转 45°（快捷键 T）">↻<i>转'
           + (M.PLACE_YAW ? (' ' + M.PLACE_YAW + '°') : '') + '</i></button>';
         h2 += '<button class="bb-slot warn" data-action="place-cancel" title="放下手上的东西">✋<i>收工</i></button>';
       }
@@ -16992,7 +16992,9 @@ import './ui.js';
         /* v158.63（规则变更）：左键长按不再是"平移镜头"，而是**给飞行器指引航向**；
            右键在地面是"绕着飞行器看"（检视机位）。地面平移仍可用左键直接拖
            （按住即拖 = 平移，按住不动 550ms = 指引），这里分开写清楚。 */
-        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 给飞行器指引航向　·　右键 绕飞行器查看　·　WASD/方向键 走动　·　E 交互　·　滚轮 升空</span></span>';
+        /* v158.64：补上 F（上下机）—— 地面能做的事里最常被忘的一个键；
+           与 GAME.KEYMAP「地面」段逐条对应（设置页同源）。 */
+        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 指引航向　·　右键 绕机查看　·　WASD/方向键 走动　·　E 交互　·　F 上下机　·　滚轮 升空</span></span>';
       root.appendChild(el);
     }
     if (!on) { el.style.display = 'none'; return el; }
@@ -21531,18 +21533,39 @@ import './ui.js';
           })
         }) + '</div>' +
       '</div>' +
-      /* v158.43（老板「把 WSAD 之类操作方式说明放到设置中，别占屏幕」）：
-         完整键位一览放设置页备查。v158.46b：游戏内 HUD 直接印键位，
-         不再出现"见设置页"这类指向 —— 本卡是查漏的说明书，不是必经之路。 */
-      '<div class="set-card">' +
-        '<div class="res-line"><span class="lbl">🕹️ 操作说明</span><span class="val">大世界 · 键位一览</span></div>' +
-        '<div class="ui-sub" style="line-height:2;">' +
-          '<b>地面</b>：<b>W A S D</b> 或 <b>↑↓←→</b> 走动　·　<b>左键</b> 点哪走哪　·　<b>左键长按拖动</b> 平移镜头　·　<b>右键长按拖动</b> 转动视角<br>' +
-          '<b>交互</b>：走到目标旁按 <b>E</b> 查看 / 上车 / 对话　·　<b>滚轮</b> 升降视野高度<br>' +
-          '<b>建造</b>：切「建造」模式后，左键点地块 = 勘探 / 放置　·　<b>R</b> 旋转手持物<br>' +
-          '<b>高空</b>：<b>E</b> 加速 / <b>Q</b> 减速（空天飞机惯性滑行）　·　<b>W S</b> 俯仰　·　<b>A D</b> 转向　·　松方向键自动调平　·　<b>右键</b> 转头（双击回正）　·　<b>滚轮</b> 缩放　·　<b>左键</b> 停止飞行' +
-        '</div>' +
-      '</div>' +
+      /* ============================================================
+       * v158.64（老板「梳理快捷键，避免冲突，利于操作」）
+       * ------------------------------------------------------------
+       * 这张卡从此**只从 GAME.KEYMAP 渲染** —— 不再手写文案。
+       * 病根：手写的那段停在 v158.43（「E 加速 / Q 减速 · W S 俯仰 · 右键转头」），
+       *   而游戏里早换成「W/S ↑↓ ←→ 加减速 · 鼠标航向 · R 起降 · F 上下机」，
+       *   底栏与 HUD 印的是新键位、设置页印的是旧键位，同屏两套说法。
+       * 现在改键位只改表（main.js 顶部），文案自动跟上；smoke §628 还会
+       *   反向校验"表里每个键在代码里真的有人判"。
+       * ⛔ 退役：v158.43 手写的四行（地面/交互/建造/高空）。
+       * ============================================================ */
+      (function () {
+        var km = GAME.KEYMAP || [];
+        var order = ['通用', '地面', '空中', '建造', '城区 · 战场'];
+        var h = '<div class="set-card">'
+          + '<div class="res-line"><span class="lbl">🕹️ 操作说明</span>'
+          + '<span class="val">键位一览 · 与游戏内提示同源</span></div>'
+          + '<div class="ui-sub" style="line-height:1.95;">';
+        for (var oi = 0; oi < order.length; oi++) {
+          var rows = [];
+          for (var ri = 0; ri < km.length; ri++) if (km[ri].s === order[oi]) rows.push(km[ri]);
+          if (!rows.length) continue;
+          h += '<div style="margin-top:6px;"><b style="color:var(--gold-light,#f5e6b8);">'
+            + U.escape(order[oi]) + '</b>　';
+          for (var rj = 0; rj < rows.length; rj++) {
+            h += '<span style="display:inline-block;margin:0 12px 3px 0;white-space:nowrap;">'
+              + '<b>' + U.escape(rows[rj].k) + '</b> ' + U.escape(rows[rj].t) + '</span>';
+          }
+          h += '</div>';
+        }
+        h += '</div></div>';
+        return h;
+      })() +
       /* v151（老板：「打一场仗要盯 3~5 分钟，设置里还找不到开关」）：
          战斗节奏 = 两枚就地点选（观战 / 每回合读秒）。默认 10 秒。 */
       '<div class="set-card">' +

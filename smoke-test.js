@@ -52395,6 +52395,87 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && t48 > 0.44 && t48 <= 0.45;
   })());
 
+/* ============================================================
+ * §628 v158.64（老板「梳理快捷键，避免冲突，利于操作」）
+ * ------------------------------------------------------------
+ * 规则：
+ *   ① 键位表的**唯一来源** = `GAME.KEYMAP`（main.js）。设置页只从它渲染，
+ *      不再手写键位文案（旧文案停在 v158.43：E 加速/Q 减速/W S 俯仰 —— 全错）。
+ *   ② 同一 scope 内同一个键不许出现两次（冲突自检）；
+ *      scope 之间允许同名（数字键：通用=切页签 / 建造=选槽位，状态互斥）。
+ *   ③ 表里写到的键，代码里必须真的有人在判（防文案再次漂移）；
+ *      例外只有 WASD（走正则 `/^Key[WASD]$/`）与数字键（走 `Digit`）。
+ *   ④ R = 起降（空中）、T = 建造旋转 —— 旧「R 旋转手持物」整条退役。
+ * ============================================================ */
+(function () {
+  check('§628① 键位表在册：四段（通用/地面/空中/建造）+ R=起降 / T=建造旋转，旧 R 旋转退役', (function () {
+    var src = _mn608;
+    return /GAME\.KEYMAP = \[/.test(src)
+      && /\{ s: '通用', k: 'Esc'/.test(src)
+      && /\{ s: '地面', k: 'W A S D/.test(src)
+      && /\{ s: '空中', k: 'R', c: \['KeyR'\]/.test(src)
+      && /\{ s: '建造', k: 'T', c: \['KeyT'\]/.test(src)
+      && /\{ s: '建造', k: '1 – 8'/.test(src)
+      /* 反向断言：旧的两条 R 语义不许复活 */
+      && !/v157\.22：R = 旋转手上的东西/.test(src)
+      && /if \(e\.code === 'KeyT' && !e\.shiftKey/.test(src)
+      && /if \(e\.code === 'KeyR' && !e\.repeat\)/.test(src)
+      /* 建造模式下数字键选槽位（不再切页签） */
+      /* v158.64：建造模式下 1–9 **一律不外泄**（槽位只有 8 个，9 号什么都不做，
+         但绝不能因为"没这个槽"就把人甩到收藏页）—— 判据随之取 [1-9]。 */
+      && /_Mkey\.mode === _Mkey\.MODE_BUILD && \/\^Digit\[1-9\]\$\/\.test/.test(src)
+      && /#bb-slots \.bb-slot:nth-child/.test(src)
+      && /建造模式下 1–9 \*\*一律不外泄\*\*/.test(src)
+      /* 设置页只认表（⚠️ 是 ui-config.js，不是 ui-mapui.js —— 首版写错文件，红了一次） */
+      && /var km = GAME\.KEYMAP \|\| \[\];/.test(_r608('js/ui-config.js'))
+      && !/E<\/b> 加速 \/ <b>Q<\/b> 减速/.test(_r608('js/ui-config.js'));
+  })());
+
+  check('§628② 同 scope 内无重复键（真跑 GAME.KEYMAP，带下限防空表平凡解）', (function () {
+    var km = GAME.KEYMAP || [];
+    if (km.length < 18) return false;
+    var seen = {}, dup = [];
+    for (var i = 0; i < km.length; i++) {
+      var c = km[i].c || [];
+      for (var j = 0; j < c.length; j++) {
+        var kk = km[i].s + '|' + c[j];
+        if (seen[kk]) dup.push(kk);
+        seen[kk] = 1;
+      }
+    }
+    return dup.length === 0;
+  })(), (function () {
+    var km = GAME.KEYMAP || [];
+    var n = 0;
+    for (var i = 0; i < km.length; i++) n += (km[i].c || []).length;
+    return km.length + ' 条 · ' + n + ' 个键位';
+  })());
+
+  check('§628③ 表里每个键代码里都有人在判（防"说明书又编了一套"）', (function () {
+    var km = GAME.KEYMAP || [];
+    if (!km.length) return false;
+    var src = _mn608 + _m3d608;
+    var miss = [];
+    var has = function (key) {
+      if (/^Key[WASD]$/.test(key)) return /Key\[WASD\]/.test(src);
+      if (/^Arrow/.test(key)) return src.indexOf(key) >= 0;
+      if (/^Digit/.test(key)) return src.indexOf('Digit') >= 0;
+      if (key.indexOf('Shift+') === 0) return /e\.shiftKey && \/\^Digit\(\[1-3\]\)\$\/\.test/.test(src);
+      return src.indexOf("'" + key + "'") >= 0;
+    };
+    for (var i = 0; i < km.length; i++) {
+      var c = km[i].c || [];
+      for (var j = 0; j < c.length; j++) if (!has(c[j])) miss.push(c[j]);
+    }
+    return miss.length === 0;
+  })(), (function () {
+    var km = GAME.KEYMAP || [];
+    var s2 = [];
+    for (var i = 0; i < km.length; i++) if ((km[i].c || []).length) s2.push(km[i].s + ':' + km[i].c.join('/'));
+    return s2.join(' · ').slice(0, 120);
+  })());
+})();
+
 console.log('结果：' + PASS + ' 通过 / ' + FAIL + ' 失败'
   + (WARN ? (' / ' + WARN + ' 待修（实现类·不阻断）') : '')
   + (SKIP ? (' / ' + SKIP + ' 跳过（未执行判据）') : ''));

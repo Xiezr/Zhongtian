@@ -919,7 +919,7 @@ import './ui.js';
       /* 手上有东西时给一个"收工" —— 成熟建造游戏都有一键放下的出口，
          不能只靠"再点一次同一件"（玩家记不住）。 */
       if (curP || ui._plantTool) {
-        h2 += '<button class="bb-slot" data-action="place-rot-hand" title="旋转 45°（快捷键 R）">↻<i>转'
+        h2 += '<button class="bb-slot" data-action="place-rot-hand" title="旋转 45°（快捷键 T）">↻<i>转'
           + (M.PLACE_YAW ? (' ' + M.PLACE_YAW + '°') : '') + '</i></button>';
         h2 += '<button class="bb-slot warn" data-action="place-cancel" title="放下手上的东西">✋<i>收工</i></button>';
       }
