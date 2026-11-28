@@ -4171,6 +4171,32 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
        * 程序期间由 map3d._tickProgram 接管位姿，玩家输入不打断。
        * 弹窗/输入框已在上面 return；按钮/链接聚焦时不吃空格（保留原生激活）。
        * ============================================================ */
+      /* ============================================================
+       * v158.62（老板「设置 F 作为登入飞行器的按键」）
+       * ------------------------------------------------------------
+       * F = 登机 / 下机（切换**操纵对象**）；空格只管起降。
+       *   地面（人在外面）→ F 登机 → 操纵对象变成飞行器
+       *   已登机（还没起飞）→ F 下机 → 操纵对象变回人物
+       * 输入焦点在按钮/输入框时不抢（避免打字触发）。
+       * ============================================================ */
+      if (e.code === 'KeyF' && !e.repeat) {
+        var _Mfb = GAME.map3d;
+        var _tnF = (e.target && e.target.tagName) || '';
+        if (_Mfb && _Mfb.flyBoard
+            && _tnF !== 'BUTTON' && _tnF !== 'A' && _tnF !== 'INPUT' && _tnF !== 'TEXTAREA') {
+          var _fst = _Mfb._fly || {};
+          var _did = false;
+          /* 人在地面（不在机上）→ 登机；已登机未起飞 → 下机。
+             ⚠️ 不按 landed/dock 细分：_tickFlight 在 _surf 时会把 phase 归一成
+             dock，把两个名字都列上反而容易漏（v158.62 探针③踩过）。 */
+          if (!_fst.active) {
+            _did = !!_Mfb.flyBoard();            /* 登机 */
+          } else if (_fst.phase === 'boarded') {
+            _did = !!(_Mfb.flyExit && _Mfb.flyExit());   /* 下机 */
+          }
+          if (_did) { e.preventDefault(); return; }
+        }
+      }
       if ((e.code === 'Space' || e.key === ' ') && !e.repeat) {
         var _Mft56 = GAME.map3d;
         var _tnSp = (e.target && e.target.tagName) || '';

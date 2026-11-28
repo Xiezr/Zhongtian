@@ -7149,6 +7149,63 @@
    *   bank     机体横滚角（_bankAngle 快照）
    * 只算不改状态；HUD 与探针共用同一出口，避免"显示的和测的不是一回事"。
    * ============================================================ */
+  /* ============================================================
+   * v158.62（老板「顶面设置一行标尺，做一个游标，在标尺正中为当前视野
+   *   朝向，游标显示飞行器现在位置」）
+   * ------------------------------------------------------------
+   * 只读出口：给出**飞行器相对当前视野朝向**的有符号角差（度）。
+   *   rel > 0 = 在视野右侧，rel < 0 = 左侧，|rel| 越小越正对。
+   * 计算口径：
+   *   ① 相机位置方向 c（球面径向）；
+   *   ② 视线前方 fwd = 相机 −Z 轴投到 c 的切平面（地表/驾驶都用同一个相机）；
+   *   ③ right = fwd × c（右手系：上=c 时 fwd×up 才是右，反过来会左右翻转）；
+   *   ④ 飞行器方向 p 投到切平面后，与 fwd、right 求 atan2。
+   * 正上方/正下方（投影退化）直接返回 rel=0 并标记 `degenerate`，
+   *   由 UI 显示"正下方"而不是乱跳的游标。
+   * ============================================================ */
+  M.COMPASS_HALF = 33;            /* 标尺半宽对应的角度（度）：≈ 屏幕水平半视角 */
+  M.compassState = function () {
+    var f = M._fly;
+    if (!f || !f.pos || !f.head) return null;
+    var cam = M._cam;
+    if (!cam || !cam.position || !cam.quaternion) return null;
+    var C = cam.position.clone();                     /* 相机世界位置 */
+    var c = C.clone().normalize();                    /* 相机所在处的"上"（径向） */
+    var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    fwd.addScaledVector(c, -fwd.dot(c));
+    if (fwd.lengthSq() < 1e-8) fwd.crossVectors(c, new THREE.Vector3(0, 1, 0));
+    if (fwd.lengthSq() < 1e-8) fwd.set(1, 0, 0);
+    fwd.normalize();
+    var right = new THREE.Vector3().crossVectors(fwd, c);
+    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+    right.normalize();
+    /* ⚠️ 必须用**位置差** P−C，不能用方向向量 p·c：
+       玩家与飞行器同在地面、相距 25m 时，两者的单位方向夹角只有 4.8°，
+       p·c≈0.9965 → asin 出来 85°，会被误判成"在正上方"。 */
+    var P = _flyVec(f.pos);
+    var d = P.clone().sub(C);
+    var dist = d.length();
+    var out = {
+      rel: 0, dist: +dist.toFixed(1),
+      phase: f.phase || 'cruise', active: !!f.active,
+      degenerate: false, elev: 0
+    };
+    if (dist < 1e-4) { out.degenerate = true; return out; }
+    var dn = d.clone().multiplyScalar(1 / dist);
+    out.elev = Math.asin(Math.max(-1, Math.min(1, dn.dot(c)))) * 180 / Math.PI;
+    /* 切平面投影：水平方位角（视野右侧为正）+ 高度角 */
+    var v = dn.clone().addScaledVector(c, -dn.dot(c));
+    /* 仰角 |elev|>75° 或投影退化 → 方位没有意义（左右会乱跳），交给 UI 直说 */
+    if (v.lengthSq() < 1e-8 || Math.abs(out.elev) > 75) {
+      out.degenerate = true;
+      out.rel = 0;
+      return out;
+    }
+    v.normalize();
+    out.rel = Math.atan2(v.dot(right), v.dot(fwd)) * 180 / Math.PI;
+    return out;
+  };
+
   M._flyNavState = function () {
     var f = M._fly;
     if (!f || !f.active || !f.pos || !f.head) return null;
@@ -7205,7 +7262,17 @@
   function _paintShip() {
     var fly = M._fly;
     if (!fly || !M._shipMesh) return;
-    var show = !!(fly.active && !M._surf && fly.pos && fly.head);
+    /* ============================================================
+     * v158.62（老板「飞行器应在地面保持存在」）
+     * ------------------------------------------------------------
+     * 旧判据 `active && !_surf` 会在**下机的那一刻**把飞行器隐藏掉 ——
+     *   落地后 player 一下来，机就消失了，于是"再登机"无从谈起。
+     * 现在只要**有停放位姿**就画：巡航/起降/已着陆/已下机/已登机，
+     *   全部保留机体；只有从未飞过（pos 为 null）才不画。
+     * ============================================================ */
+    var _ph62 = fly.phase || 'cruise';
+    var show = !!(fly.pos && fly.head
+      && (fly.active || _ph62 === 'landed' || _ph62 === 'dock' || _ph62 === 'boarded'));
     M._shipMesh.visible = M._shipEngine.visible = show;
     if (!show) return;
     try {
@@ -7433,8 +7500,10 @@
       return _tickProgram(dt);
     }
     /* v158.59：已着陆 = 停在原地（不推进、不下沉、不响应方向键），
-       等玩家下机或再次起飞。相机仍在机尾，画面不动。 */
-    if (fly.phase === 'landed') {
+       等玩家下机或再次起飞。相机仍在机尾，画面不动。
+       v158.62：**已登机但未起飞（boarded）同样冻结** —— 人在机上，但机还在
+       地面上，不该被 W/S 推着滑、也不该受引力下沉；起降只走空格。 */
+    if (fly.phase === 'landed' || fly.phase === 'boarded') {
       fly.v = 0; fly.sink = 0;
       var _lp2 = _flyVec(fly.pos), _lh2 = _flyVec(fly.head).normalize();
       var _lb2 = fly.up ? _flyVec(fly.up).normalize() : _lp2.clone().normalize();
@@ -7681,6 +7750,23 @@
   M.flyLaunch = function () {
     var f = M._fly;
     if (!f || !cam || !cam.quaternion) return false;
+    /* ============================================================
+     * v158.62：「已登机但未起飞」(boarded) 必须是可起飞的 ——
+     *   旧守卫 `active && !_surf` 会把它当成"已经在飞"直接拒绝，
+     *   于是 F 登机后按空格什么都不会发生（探针④实测停在 boarded）。
+     * 且 boarded 起飞要**从停放点原地起跳**，不能像地面起飞那样把
+     *   飞行器瞬移到 camO.dir 上方 8.5m —— 那会让停好的机凭空挪走。
+     * ============================================================ */
+    if (f.phase === 'boarded' && f.pos && f.head) {
+      f.phase = 'takeoff'; f.phaseT = 0; f.v = 0; f.sink = 0;
+      f.aim = null; f.aimPitch = null;
+      f.launchHead = f.head.slice();
+      f.landR0 = null;
+      f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+      try { M._surf = false; } catch (eB62) { }
+      try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 起飞程序启动'); } catch (eB62b) { }
+      return true;
+    }
     if (f.active && !M._surf) return false;               /* 已经在飞，不重复起飞 */
     var _dir = (camO.dir && camO.dir.length === 3) ? camO.dir.slice() : [0, 1, 0];
     var _rad = new THREE.Vector3(_dir[0], _dir[1], _dir[2]);
@@ -7751,7 +7837,8 @@
    * ============================================================ */
   M.flyExit = function () {
     var f = M._fly;
-    if (!f || f.phase !== 'landed') return false;
+    /* v158.62：允许从 landed（落地后人没上来）**或 boarded（已登机但还没起飞）**下机 */
+    if (!f || (f.phase !== 'landed' && f.phase !== 'boarded')) return false;
     f.phase = 'dock'; f.phaseT = 0;
     /* ============================================================
      * v158.59：下机时的**相机朝向**必须主动给。
@@ -7809,11 +7896,54 @@
     return true;
   };
 
+  /* ============================================================
+   * v158.62（老板「设置 F 作为登入飞行器的按键。当人物登上飞行器时，
+   *   操纵对象改为飞行器」）
+   * ------------------------------------------------------------
+   * 地面状态机补一个中间态 `boarded`（已登机、还没起飞）：
+   *   landed（机停着、人在外面）--F--> boarded（人在机上、可操纵）
+   *   boarded --空格--> takeoff（起飞）
+   *   boarded --F--> 下机（回 landed/dock，人出现）
+   * 为什么不能"登机即起飞"：老板把「登机」和「起飞」当两件事，
+   *   而且"操纵对象改为飞行器"要能在**地面**上先成立。
+   * ============================================================ */
+  M.flyBoard = function () {
+    var f = M._fly;
+    if (!f || !f.pos || !f.head) return false;
+    if (f.active) return false;                      /* 已经在机上 */
+    /* landed（刚落稳）与 dock（已下机）都是"机停在地上、人在外面" */
+    if (f.phase !== 'landed' && f.phase !== 'dock') return false;
+    f.phase = 'boarded'; f.phaseT = 0;
+    f.v = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
+    f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+    f.active = true;                                 /* ← 操纵对象切换成飞行器 */
+    /* 退出地表态：`_onShip` 一旦为真，placeCamera 就不会再派生地表；
+       surfaceMode(false) 把相机推离地面，随后飞行机位接管（同一帧内完成）。 */
+    try { M._surf = false; M.surfaceMode(false); } catch (eB1) { }
+    /* 人物位姿收到飞行器所在点（再下机时人从这里出来） */
+    try {
+      var _bd = _flyVec(f.pos).normalize();
+      var _bh = M._groundAtUnit([_bd.x, _bd.y, _bd.z]) || 0;
+      M.setPlayerPose({ dir: [_bd.x, _bd.y, _bd.z], h: _bh, yaw: 0, v: [0, 0, 0], ci: null });
+    } catch (eB2) { }
+    f.camTail = (function () {
+      var h = _flyVec(f.head).normalize().negate();
+      return [h.x, h.y, h.z];
+    })();
+    _paintShip();
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🧑‍✈️ 已登机 · 空格起飞'); } catch (eB3) { }
+    return true;
+  };
+
   M.flyToggle = function () {
     var f = M._fly;
     if (!f) return false;
-    /* 已着陆 → 下机（不是直接起飞，先让"人"出现） */
-    if (f.phase === 'landed') return M.flyExit();
+    /* v158.62：空格只负责"起降"，F 负责"登上/下来"。
+       · 已登机（boarded）→ 空格起飞
+       · 已着陆（landed）→ 空格先登机（兼容旧习惯，下一步再起飞）
+       · 巡航中 → 空格降落 */
+    if (f.phase === 'boarded') return M.flyLaunch();
+    if (f.phase === 'landed') return M.flyBoard();
     if (f.active && !M._surf) return M.flyLand();
     return M.flyLaunch();
   };
@@ -8573,6 +8703,30 @@
     placeCamera();
     /* v158.44：人物屏占比固定缩放 —— 在 placeCamera 之后用本帧机位算距离 */
     try { _figScaleTick(); } catch (eFS1) { if (!M._fsErr1) { M._fsErr1 = String(eFS1 && eFS1.message); } }
+    /* ============================================================
+     * v158.62：**地面罗盘标尺**（老板「顶面设置一行标尺，做一个游标……
+     *   游标显示飞行器现在位置」）
+     * 只在"人在地面/已登机未起飞"时显示 —— 飞行态有专门的飞行 HUD，
+     * 两条都挂会打架。
+     * 80ms 节流：标尺是参照物，不需要 60fps；省下每帧 4 次 Vector3 分配。
+     * ============================================================ */
+    try {
+      var _nowC62 = Date.now();
+      if (_nowC62 - (M._compassAt || 0) > 80) {
+        M._compassAt = _nowC62;
+        if (GAME.ui && GAME.ui.renderCompass) {
+          var _f62 = M._fly;
+          var _showC62 = !!(_f62 && _f62.pos && _f62.head
+            && (!_f62.active || _f62.phase === 'boarded'));
+          var _cs62 = _showC62 ? M.compassState() : null;
+          if (_cs62) {
+            _cs62.half = M.COMPASS_HALF;
+            _cs62.onShip = (_f62.phase === 'boarded');
+          }
+          GAME.ui.renderCompass(_cs62);
+        }
+      }
+    } catch (eC62) { if (!M._compassErr) M._compassErr = String(eC62 && eC62.message); }
     /* v158.43 → v158.53（规则变更）：飞行 HUD 从"有速度才闪一下"改为
        飞行态**常驻仪表** —— 星球方位/横滚/海拔是参照系，静止时同样要看得见
        （老板：「完全没有一个坐标原点……玩家完全不知道自己在哪里」）。
@@ -34695,6 +34849,81 @@ ui.openDuel = function (fid, moveId) {
      nav 由 map3d 的 M._flyNavState() 单一出口提供（-bearing=星球在左、
      elev=星球在机体上/下方），这里只做呈现，绝不另算一套方位。
      罗盘里 ▲=机头（恒朝上，因为画面跟着机头转）、●=星球实时方位。 */
+  /* ============================================================
+   * v158.62（老板「在地面界面上顶面设置一行标尺，做一个游标，在标尺正中为
+   *   当前视野朝向，游标显示飞行器现在位置，当飞行器位置不在当前朝向时，
+   *   位于标尺左右端（根据朝向，游标最大位移不超出标尺），如果在当前朝向，
+   *   根据方向，实时调整位置」）
+   * ------------------------------------------------------------
+   * 一条顶部罗盘标尺：
+   *   · 正中竖线 = **当前视野朝向**（游标正中即"正对着它"）；
+   *   · 游标横向位置 = 飞行器方位与视野的有符号角差 / 半视角，clamp 在标尺内；
+   *   · 超出视野（|rel| > 半视角）时**贴端**并显示 ◀/▶ 提示在左/右；
+   *   · 正上/正下方（投影退化）时游标归中并标注"正下方/正上方"。
+   * 去重：sig 取整到 1°，distance 取整到 1m —— 否则每帧 innerHTML 会吃掉 rAF。
+   * ============================================================ */
+  ui.renderCompass = function (st) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('ship-compass');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'ship-compass';
+      /* 顶部一行：宽度 520px、居中；顶部工具条在 0~30px，所以下移到 34px */
+      /* 顶部第二行：工具条占 0~30px，标尺压到 38px 并加高到 30px ——
+         首版 top:34/高 26 紧贴工具条，看着像工具条的一部分（实机图对照）。 */
+      el.style.cssText = 'position:absolute;left:50%;top:38px;transform:translateX(-50%);'
+        + 'width:560px;height:30px;z-index:1903;pointer-events:none;display:none;'
+        + 'background:rgba(10,16,24,.86);border:1px solid rgba(90,160,220,.55);'
+        + 'border-radius:15px;box-shadow:0 6px 18px rgba(0,0,0,.5);overflow:hidden;';
+      root.appendChild(el);
+    }
+    if (!st || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none';
+      return el;
+    }
+    var half = (st.half && st.half > 5) ? st.half : 33;
+    var rel = isFinite(st.rel) ? st.rel : 0;
+    var k = Math.max(-1, Math.min(1, rel / half));
+    /* 4%~96%：留出圆角与边框，游标不越界 */
+    var pct = 50 + k * 46;
+    var outOfView = Math.abs(rel) > half;
+    var sig = [Math.round(pct * 2), outOfView ? (rel > 0 ? 'R' : 'L') : '-',
+      Math.round(st.dist || 0), st.degenerate ? 'D' : '-',
+      st.phase || '', st.onShip ? 1 : 0].join('|');
+    if (sig === el._sig) return el;
+    el._sig = sig;
+    var tick = '<div style="position:absolute;left:0;right:0;bottom:0;height:1px;'
+      + 'background:rgba(90,160,220,.5);"></div>';
+    for (var t = -half; t <= half; t += half / 4) {
+      var tp = 50 + (t / half) * 46;
+      var big = Math.abs(t) < 0.01;
+      tick += '<div style="position:absolute;left:' + tp.toFixed(2) + '%;bottom:1px;'
+        + 'width:1px;height:' + (big ? 16 : 9) + 'px;'
+        + 'background:' + (big ? 'rgba(143,216,255,.95)' : 'rgba(143,216,255,.42)') + ';"></div>';
+    }
+    /* 中央"正前方"标记 */
+    tick += '<div style="position:absolute;left:50%;top:2px;transform:translateX(-50%);'
+      + 'color:rgba(143,216,255,.62);font-size:10px;line-height:11px;font-weight:700;">视野</div>';
+    var markColor = st.onShip ? '#8dffb0' : '#ffd479';
+    var mark = '<div style="position:absolute;left:' + pct.toFixed(2) + '%;top:13px;'
+      + 'transform:translateX(-50%);width:0;height:0;'
+      + 'border-left:7px solid transparent;border-right:7px solid transparent;'
+      + 'border-top:11px solid ' + markColor + ';'
+      + 'filter:drop-shadow(0 0 3px rgba(0,0,0,.8));'
+      + (outOfView ? 'opacity:.95;' : '') + '"></div>';
+    var label = '🚀 ' + (st.dist >= 1000 ? (st.dist / 1000).toFixed(1) + 'km'
+      : Math.round(st.dist) + 'm');
+    if (st.degenerate) label += ' · 正' + (st.elev > 0 ? '上方' : '下方');
+    else if (outOfView) label += rel > 0 ? ' · 右侧' : ' · 左侧';
+    var tag = '<div style="position:absolute;right:8px;top:4px;font-size:11px;'
+      + 'font-weight:700;color:' + markColor + ';opacity:.92;">'
+      + U.escape(label) + '</div>';
+    el.innerHTML = tick + mark + tag;
+    el.style.display = 'block';
+    return el;
+  };
+
   ui.renderFlyHud = function (v, nav) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
@@ -45320,6 +45549,32 @@ ui.openDuel = function (fid, moveId) {
        * 程序期间由 map3d._tickProgram 接管位姿，玩家输入不打断。
        * 弹窗/输入框已在上面 return；按钮/链接聚焦时不吃空格（保留原生激活）。
        * ============================================================ */
+      /* ============================================================
+       * v158.62（老板「设置 F 作为登入飞行器的按键」）
+       * ------------------------------------------------------------
+       * F = 登机 / 下机（切换**操纵对象**）；空格只管起降。
+       *   地面（人在外面）→ F 登机 → 操纵对象变成飞行器
+       *   已登机（还没起飞）→ F 下机 → 操纵对象变回人物
+       * 输入焦点在按钮/输入框时不抢（避免打字触发）。
+       * ============================================================ */
+      if (e.code === 'KeyF' && !e.repeat) {
+        var _Mfb = GAME.map3d;
+        var _tnF = (e.target && e.target.tagName) || '';
+        if (_Mfb && _Mfb.flyBoard
+            && _tnF !== 'BUTTON' && _tnF !== 'A' && _tnF !== 'INPUT' && _tnF !== 'TEXTAREA') {
+          var _fst = _Mfb._fly || {};
+          var _did = false;
+          /* 人在地面（不在机上）→ 登机；已登机未起飞 → 下机。
+             ⚠️ 不按 landed/dock 细分：_tickFlight 在 _surf 时会把 phase 归一成
+             dock，把两个名字都列上反而容易漏（v158.62 探针③踩过）。 */
+          if (!_fst.active) {
+            _did = !!_Mfb.flyBoard();            /* 登机 */
+          } else if (_fst.phase === 'boarded') {
+            _did = !!(_Mfb.flyExit && _Mfb.flyExit());   /* 下机 */
+          }
+          if (_did) { e.preventDefault(); return; }
+        }
+      }
       if ((e.code === 'Space' || e.key === ' ') && !e.repeat) {
         var _Mft56 = GAME.map3d;
         var _tnSp = (e.target && e.target.tagName) || '';

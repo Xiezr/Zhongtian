@@ -1312,6 +1312,81 @@ import './ui.js';
      nav 由 map3d 的 M._flyNavState() 单一出口提供（-bearing=星球在左、
      elev=星球在机体上/下方），这里只做呈现，绝不另算一套方位。
      罗盘里 ▲=机头（恒朝上，因为画面跟着机头转）、●=星球实时方位。 */
+  /* ============================================================
+   * v158.62（老板「在地面界面上顶面设置一行标尺，做一个游标，在标尺正中为
+   *   当前视野朝向，游标显示飞行器现在位置，当飞行器位置不在当前朝向时，
+   *   位于标尺左右端（根据朝向，游标最大位移不超出标尺），如果在当前朝向，
+   *   根据方向，实时调整位置」）
+   * ------------------------------------------------------------
+   * 一条顶部罗盘标尺：
+   *   · 正中竖线 = **当前视野朝向**（游标正中即"正对着它"）；
+   *   · 游标横向位置 = 飞行器方位与视野的有符号角差 / 半视角，clamp 在标尺内；
+   *   · 超出视野（|rel| > 半视角）时**贴端**并显示 ◀/▶ 提示在左/右；
+   *   · 正上/正下方（投影退化）时游标归中并标注"正下方/正上方"。
+   * 去重：sig 取整到 1°，distance 取整到 1m —— 否则每帧 innerHTML 会吃掉 rAF。
+   * ============================================================ */
+  ui.renderCompass = function (st) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('ship-compass');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'ship-compass';
+      /* 顶部一行：宽度 520px、居中；顶部工具条在 0~30px，所以下移到 34px */
+      /* 顶部第二行：工具条占 0~30px，标尺压到 38px 并加高到 30px ——
+         首版 top:34/高 26 紧贴工具条，看着像工具条的一部分（实机图对照）。 */
+      el.style.cssText = 'position:absolute;left:50%;top:38px;transform:translateX(-50%);'
+        + 'width:560px;height:30px;z-index:1903;pointer-events:none;display:none;'
+        + 'background:rgba(10,16,24,.86);border:1px solid rgba(90,160,220,.55);'
+        + 'border-radius:15px;box-shadow:0 6px 18px rgba(0,0,0,.5);overflow:hidden;';
+      root.appendChild(el);
+    }
+    if (!st || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none';
+      return el;
+    }
+    var half = (st.half && st.half > 5) ? st.half : 33;
+    var rel = isFinite(st.rel) ? st.rel : 0;
+    var k = Math.max(-1, Math.min(1, rel / half));
+    /* 4%~96%：留出圆角与边框，游标不越界 */
+    var pct = 50 + k * 46;
+    var outOfView = Math.abs(rel) > half;
+    var sig = [Math.round(pct * 2), outOfView ? (rel > 0 ? 'R' : 'L') : '-',
+      Math.round(st.dist || 0), st.degenerate ? 'D' : '-',
+      st.phase || '', st.onShip ? 1 : 0].join('|');
+    if (sig === el._sig) return el;
+    el._sig = sig;
+    var tick = '<div style="position:absolute;left:0;right:0;bottom:0;height:1px;'
+      + 'background:rgba(90,160,220,.5);"></div>';
+    for (var t = -half; t <= half; t += half / 4) {
+      var tp = 50 + (t / half) * 46;
+      var big = Math.abs(t) < 0.01;
+      tick += '<div style="position:absolute;left:' + tp.toFixed(2) + '%;bottom:1px;'
+        + 'width:1px;height:' + (big ? 16 : 9) + 'px;'
+        + 'background:' + (big ? 'rgba(143,216,255,.95)' : 'rgba(143,216,255,.42)') + ';"></div>';
+    }
+    /* 中央"正前方"标记 */
+    tick += '<div style="position:absolute;left:50%;top:2px;transform:translateX(-50%);'
+      + 'color:rgba(143,216,255,.62);font-size:10px;line-height:11px;font-weight:700;">视野</div>';
+    var markColor = st.onShip ? '#8dffb0' : '#ffd479';
+    var mark = '<div style="position:absolute;left:' + pct.toFixed(2) + '%;top:13px;'
+      + 'transform:translateX(-50%);width:0;height:0;'
+      + 'border-left:7px solid transparent;border-right:7px solid transparent;'
+      + 'border-top:11px solid ' + markColor + ';'
+      + 'filter:drop-shadow(0 0 3px rgba(0,0,0,.8));'
+      + (outOfView ? 'opacity:.95;' : '') + '"></div>';
+    var label = '🚀 ' + (st.dist >= 1000 ? (st.dist / 1000).toFixed(1) + 'km'
+      : Math.round(st.dist) + 'm');
+    if (st.degenerate) label += ' · 正' + (st.elev > 0 ? '上方' : '下方');
+    else if (outOfView) label += rel > 0 ? ' · 右侧' : ' · 左侧';
+    var tag = '<div style="position:absolute;right:8px;top:4px;font-size:11px;'
+      + 'font-weight:700;color:' + markColor + ';opacity:.92;">'
+      + U.escape(label) + '</div>';
+    el.innerHTML = tick + mark + tag;
+    el.style.display = 'block';
+    return el;
+  };
+
   ui.renderFlyHud = function (v, nav) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;

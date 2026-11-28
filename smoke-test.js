@@ -51929,11 +51929,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /var _surfNow = _onShip \? false/.test(src)
         /* 落地只停稳，不再 surfaceMode */
         && /fly\.phase = 'landed'; fly\.phaseT = 0; fly\.v = 0;/.test(src)
-        && /if \(fly\.phase === 'landed'\) \{/.test(src)
+        /* v158.62：冻结分支扩成 landed **或 boarded**（已登机未起飞也要停在原地） */
+        && /if \(fly\.phase === 'landed' \|\| fly\.phase === 'boarded'\) \{/.test(src)
         /* 下机 = 唯一入口，且落玩家位姿 */
         && /M\.flyExit = function \(\)/.test(src)
         && /M\.setPlayerPose\(\{ dir: \[_dpX\.x, _dpX\.y, _dpX\.z\]/.test(src)
-        && /if \(f\.phase === 'landed'\) return M\.flyExit\(\);/.test(src)
+        /* v158.62 规则变更：landed 的默认动作从"下机"改成"登机"（下机由 F 触发） */
+        && /if \(f\.phase === 'landed'\) return M\.flyBoard\(\);/.test(src)
+        && /if \(f\.phase === 'boarded'\) return M\.flyLaunch\(\);/.test(src)
         /* 预览 alpha 连续（飞行态低空允许到全实，不再硬顶 0.45） */
         && /var _onShip59 = !!\(M\._fly && M\._fly\.active\);/.test(src)
         && /\(65 - _aglP\) \/ 17/.test(src)
@@ -52046,6 +52049,57 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
             && /num\.uvCount === num\.posCount && num\.uvBad === 0/.test(pr)
             && /cs\.distToFoot <= 0\.3/.test(pr)
             && /v15861-A-ground-near\.png/.test(pr);
+        })();
+    })());
+
+    /* ============================================================
+     * §623⑫ v158.62（老板「飞行器应在地面保持存在。当人物登上飞行器时，
+     *   操纵对象改为飞行器，当人物下飞行器时，操纵对象改为人物。设置 F 作为
+     *   登入飞行器的按键。在地面界面上顶面设置一行标尺，做一个游标……」）
+     * ------------------------------------------------------------
+     * ① 下机即隐藏的旧判据 `active && !_surf` 让飞行器"一落地就消失"，
+     *   再登机无从谈起 → 改成按**停放位姿**判（landed/dock/boarded 都保留）；
+     * ② F = 登机/下机（换操纵对象），空格只管起降；新增中间态 `boarded`；
+     * ③ `flyLaunch` 旧守卫 `active && !_surf` 会把 boarded 当成"已经在飞"
+     *   直接拒绝 → 补 boarded 分支，且**从停放点原地起跳**不瞬移；
+     * ④ 顶部罗盘标尺：游标 = 飞行器相对视野朝向的有符号角差，clamp 在标尺内。
+     * ============================================================ */
+    check('§623⑫（v158.62 口径）飞行器地面常驻 + F 登机/下机 + 顶部罗盘标尺', (function () {
+      var src = _m3d608;
+      /* ⚠️ 注释不能夹在 return 与表达式之间（ASI 会让 check 返回 undefined） */
+      return /_ph62 = fly\.phase \|\| 'cruise'/.test(src)
+        && /_ph62 === 'landed' \|\| _ph62 === 'dock' \|\| _ph62 === 'boarded'/.test(src)
+        /* ② 登机出口 + 中间态 */
+        && /M\.flyBoard = function \(\)/.test(src)
+        && /f\.phase = 'boarded'; f\.phaseT = 0;/.test(src)
+        && /f\.active = true;/.test(src)
+        && /if \(f\.phase === 'boarded'\) return M\.flyLaunch\(\);/.test(src)
+        && /if \(f\.phase === 'landed'\) return M\.flyBoard\(\);/.test(src)
+        /* ③ boarded 可起飞 + 原地起跳 */
+        && /if \(f\.phase === 'boarded' && f\.pos && f\.head\)/.test(src)
+        && /f\.launchHead = f\.head\.slice\(\);/.test(src)
+        /* ④ 罗盘：位置差 + 仰角退化 + 半视角 */
+        && /M\.COMPASS_HALF = 33;/.test(src)
+        && /M\.compassState = function \(\)/.test(src)
+        && /var d = P\.clone\(\)\.sub\(C\);/.test(src)
+        && /Math\.abs\(out\.elev\) > 75/.test(src)
+        && /out\.rel = Math\.atan2\(v\.dot\(right\), v\.dot\(fwd\)\)/.test(src)
+        /* ⑤ UI：标尺 + 游标 clamp 46% */
+        && /ui\.renderCompass = function \(st\)/.test(_um608)
+        && /var pct = 50 \+ k \* 46;/.test(_um608)
+        && /Math\.abs\(rel\) > half/.test(_um608)
+        /* ⑥ F 键在册（登机/下机） */
+        && /e\.code === 'KeyF'/.test(_mn608)
+        && /_Mfb\.flyBoard\(\)/.test(_mn608)
+        /* ⑦ 探针下限 */
+        && (function () {
+          var pr = _r608('.workbuddy/tools/probe/p_fly_v15862.js');
+          return /st1\.shipVisible === true/.test(pr)
+            && /st2\.phase === 'boarded' && st2\.active === true/.test(pr)
+            && /st3\.phase === 'takeoff'/.test(pr)
+            && /cmp\.right\.rel > 60 && cmp\.left\.rel < -60/.test(pr)
+            && /ui2\.leftPct <= 96\.01/.test(pr)
+            && /v15862-B-compass\.png/.test(pr);
         })();
     })());
   })();

@@ -34,7 +34,9 @@ function ok(name, cond, detail) {
     ['landed 状态存在', /fly\.phase = 'landed'/.test(src)],
     ['着陆不再 surfaceMode', !/fly\.phase = 'dock'; fly\.phaseT = 0; fly\.v = 0;\s*\n\s*_commitFlight\(fly, pos, head, bank, dt\);/.test(src)],
     ['flyExit 是唯一入口', /M\.flyExit = function \(\)/.test(src)],
-    ['flyToggle 先下机', /if \(f\.phase === 'landed'\) return M\.flyExit\(\);/.test(src)],
+    /* v158.62 规则变更：landed 时空格先**登机**（下机改由 F 触发、空格只管起降） */
+    ['flyToggle 先登机', /if \(f\.phase === 'boarded'\) return M\.flyLaunch\(\);/.test(src)
+      && /if \(f\.phase === 'landed'\) return M\.flyBoard\(\);/.test(src)],
     ['预览 alpha 连续', /_capP59 = _onShip59/.test(src) && /\(65 - _aglP\) \/ 17/.test(src)],
     ['登机提示', /登机 · 🚀 起飞程序启动/.test(src)],
     ['launch→landed 全链', /'takeoff'/.test(src) && /'landing'/.test(src) && /'landed'/.test(src)]
@@ -156,9 +158,11 @@ function ok(name, cond, detail) {
     phase: GAME.map3d._fly.phase,
     ship: !!(GAME.map3d._shipMesh && GAME.map3d._shipMesh.visible)
   }));
-  ok('④下机（flyExit）后才进地表：_surf true、飞行器收起、phase=dock',
+  /* v158.62 规则变更：飞行器**在地面保持存在**（老板「飞行器应在地面保持存在」）——
+     下机后不再收起，判据从"飞行器收起"改为"飞行器仍可见"。 */
+  ok('④下机（flyExit）后才进地表：_surf true、飞行器**仍留在地面**、phase=dock',
     ex === true && beforeExit.surf === false && afterExit.surf === true
-      && afterExit.active === false && afterExit.phase === 'dock' && afterExit.ship === false,
+      && afterExit.active === false && afterExit.phase === 'dock' && afterExit.ship === true,
     'exit=' + ex + ' surf ' + beforeExit.surf + '→' + afterExit.surf
       + ' active=' + afterExit.active + ' phase=' + afterExit.phase + ' 飞行器=' + afterExit.ship);
 
