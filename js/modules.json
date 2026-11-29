@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "d9fd490d616343c1",
+ "sourceHash": "252355bd82265a6d",
  "layout": {
   "order": [
    "core",
@@ -555,7 +555,7 @@
   {
    "name": "data",
    "file": "js/data.js",
-   "lines": 7353,
+   "lines": 7396,
    "bundle": "core",
    "duty": "data.js  静态配置数据 —— 真实我在废土有座城数值版（v2）",
    "deps": [
@@ -891,7 +891,7 @@
   {
    "name": "main",
    "file": "js/main.js",
-   "lines": 4788,
+   "lines": 4822,
    "bundle": "ui",
    "duty": "main.js  启动入口、事件委托、动作分发、游戏主循环（真实数值版）",
    "deps": [
@@ -910,10 +910,10 @@
     "systems",
     "ui-battle",
     "ui",
+    "ui-config",
     "ui-city",
     "map",
     "ui-report",
-    "ui-config",
     "data",
     "ui-delve",
     "ui-shell",
@@ -968,22 +968,22 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 14226,
+   "lines": 14420,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
     "sphere",
     "ui",
     "map",
-    "domain",
     "state",
+    "domain",
     "ui-space",
-    "ui-mapui",
     "ui-fx",
+    "ui-mapui",
     "gltf",
     "fog",
-    "placement",
     "data",
+    "placement",
     "village",
     "atmo",
     "camp",
@@ -1581,7 +1581,7 @@
   {
    "name": "ui-config",
    "file": "js/ui-config.js",
-   "lines": 1631,
+   "lines": 1672,
    "bundle": "ui",
    "duty": "ui-config.js　设置与自动化 · 存档 / 自动出征 / 自动采购 / 奇观 / 战力评估",
    "deps": [
@@ -1596,9 +1596,9 @@
     "ui-view",
     "ui-shell",
     "ui-planet",
+    "main",
     "ui-battle",
     "ui-fx",
-    "main",
     "ui-craft"
    ]
   },

@@ -1017,14 +1017,57 @@ window.GAME = window.GAME || {};
   DATA.EXT_BUILDINGS = {
     /* v89.155（老板 5）：补 `desc` —— 空地选建悬停原读 `eb.desc`（字段不存在）→ 悬停开头显示
       "undefined｜耗…"（老板报「悬停显示不对」的真身）。desc = 一句话产地说明。 */
-    farm:   { id: 'farm', name: '净化厂', icon: '💧', desc: '滤污洁水，净水产地', res: 'grain', prod: PROD_H, cost: FARM_COST,
+    /* ============================================================
+     * v158.73（老板「地面建造资源建筑后，该地块上并没有出现建筑，
+     *   增加资源建筑的 3D 建模」）—— 四种产地各给一套**程序化造型**。
+     * ------------------------------------------------------------
+     * 为什么造型写在数据层（这里）而不是渲染层：
+     *   · 已有的 `makeProp(item)` 就是吃 `geo.parts` 的（野外放置物同一套），
+     *     写在数据里 = 自动获得 ghost / 实体 / 缩放三种形态，零额外代码；
+     *   · 以后加第五种产地，只加一条数据 + 一段 parts，不用碰 map3d。
+     * 造型原则（远看能分、近看不糊）：
+     *   净化厂 = 方池 + 两个水罐（圆）；温室 = 半球穹顶 + 四柱；
+     *   发电站 = 立柱 + 三块斜板；熔炉 = 方炉 + 锥顶 + 细烟囱。
+     * ⚠️ 坐标是**米**（与 makeProp 一致），基座落在 y=0。
+     * ============================================================ */
+    farm:   { id: 'farm', name: '净化厂', icon: '💧', desc: '滤污洁水，净水产地', res: 'grain', prod: PROD_H,
+              cost: FARM_COST,
+              geo: { parts: [
+                { k: 'box', w: 2.00, h: 0.24, d: 2.00, y: 0.12, c: 0x7f8a93 },
+                { k: 'cyl', r: 0.52, h: 1.15, x: -0.48, y: 0.80, c: 0x6fa8c9 },
+                { k: 'cyl', r: 0.52, h: 1.15, x: 0.48, y: 0.80, c: 0x6fa8c9 },
+                { k: 'cyl', r: 0.10, h: 1.50, x: 0.00, y: 0.75, z: 0.55, c: 0x9aa4ad },
+                { k: 'box', w: 0.62, h: 0.12, d: 0.12, x: 0.00, y: 1.36, z: 0.55, c: 0x9aa4ad }
+              ] },
               costBias: function (r) { return [r[0], r[1], r[2], r[3], r[4]]; } },
     forest: { id: 'forest', name: '水培温室', icon: '🌱', desc: '无土栽培，生物质产地', res: 'wood', prod: PROD_H,
-              cost: FARM_COST.map(function (r) { return [Math.round(r[0]*1), Math.round(r[1]*1.5), Math.round(r[2]*0.6), Math.round(r[3]*0.5), r[4]]; }) },
+              cost: FARM_COST.map(function (r) { return [Math.round(r[0]*1), Math.round(r[1]*1.5), Math.round(r[2]*0.6), Math.round(r[3]*0.5), r[4]]; }),
+              geo: { parts: [
+                { k: 'box', w: 1.90, h: 0.18, d: 1.90, y: 0.09, c: 0x8d9481 },
+                { k: 'sphere', r: 0.86, y: 0.18, c: 0x8fd6b4 },
+                { k: 'cyl', r: 0.07, h: 1.10, x: -0.78, z: -0.78, y: 0.55, c: 0x7d8472 },
+                { k: 'cyl', r: 0.07, h: 1.10, x: 0.78, z: 0.78, y: 0.55, c: 0x7d8472 },
+                { k: 'cyl', r: 0.07, h: 1.10, x: -0.78, z: 0.78, y: 0.55, c: 0x7d8472 },
+                { k: 'cyl', r: 0.07, h: 1.10, x: 0.78, z: -0.78, y: 0.55, c: 0x7d8472 }
+              ] } },
     quarry: { id: 'quarry', name: '发电站', icon: '⚡', desc: '依山蓄能，电能产地', res: 'stone', prod: PROD_H,
-              cost: FARM_COST.map(function (r) { return [Math.round(r[0]*0.8), Math.round(r[1]*0.5), Math.round(r[2]*1.6), Math.round(r[3]*0.5), r[4]]; }) },
+              cost: FARM_COST.map(function (r) { return [Math.round(r[0]*0.8), Math.round(r[1]*0.5), Math.round(r[2]*1.6), Math.round(r[3]*0.5), r[4]]; }),
+              geo: { parts: [
+                { k: 'cyl', r: 0.16, h: 1.60, y: 0.80, c: 0x8a8f96 },
+                { k: 'box', w: 1.10, h: 0.06, d: 0.72, x: -0.62, y: 1.44, c: 0x3f5f8a, rx: -26 },
+                { k: 'box', w: 1.10, h: 0.06, d: 0.72, x: 0.62, y: 1.44, c: 0x3f5f8a, rx: -26 },
+                { k: 'box', w: 1.10, h: 0.06, d: 0.72, x: 0.00, y: 1.64, z: -0.52, c: 0x3f5f8a, rx: -26 },
+                { k: 'box', w: 0.30, h: 0.36, d: 0.30, y: 0.18, c: 0x6f757c }
+              ] } },
     mine:   { id: 'mine', name: '电弧熔炉', icon: '🔥', desc: '电弧重熔，废钢产地', res: 'iron', prod: PROD_H,
-              cost: FARM_COST.map(function (r) { return [Math.round(r[0]*0.8), Math.round(r[1]*0.5), Math.round(r[2]*0.5), Math.round(r[3]*1.6), r[4]]; }) },
+              cost: FARM_COST.map(function (r) { return [Math.round(r[0]*0.8), Math.round(r[1]*0.5), Math.round(r[2]*0.5), Math.round(r[3]*1.6), r[4]]; }),
+              geo: { parts: [
+                { k: 'box', w: 1.55, h: 1.05, d: 1.55, y: 0.53, c: 0x7a6a5e },
+                { k: 'cone', r: 0.92, h: 0.62, y: 1.36, c: 0x8d5a44 },
+                { k: 'cyl', r: 0.20, h: 1.30, x: 0.52, z: 0.52, y: 1.75, c: 0x6b5f56 },
+                { k: 'box', w: 0.46, h: 0.34, d: 0.10, y: 0.30, z: 0.80, c: 0xff9a3c },
+                { k: 'box', w: 0.20, h: 0.20, d: 0.90, x: -0.86, y: 0.42, c: 0x5c534b }
+              ] } },
   };
   DATA.EXT_BUILD_ORDER = ['farm', 'forest', 'quarry', 'mine'];
 

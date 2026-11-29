@@ -52325,7 +52325,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_TURN_DECAY = 2\.2;/.test(src)
         && /fly\.turnRate = fly\.rateYaw;/.test(src)
         /* ⑥ 地面检视 + 长按指引 */
-        && /M\._surfInspect = !!\(M\._parkedShipNear && M\._parkedShipNear\(M\.SURF_INSPECT_R\)\)/.test(src)
+        /* v158.73 规则变更（老板「人物视角右键转视角时总会跳变回飞机的视角」）：
+           检视从"机在近旁就进"改成**双条件**（还要鼠标指着机体）——
+           旧写法（只判距离）反向禁止复活。 */
+        && /M\._surfInspect = !!\(M\._parkedShipNear && M\._parkedShipNear\(M\.SURF_INSPECT_R\)/.test(src)
+        && /M\._shipUnderPoint\(e\.clientX, e\.clientY\)\)/.test(src)
         && /if \(M\._surfInspect\) return \(M\.SURF_INSPECT_DIST \|\| 13\);/.test(src)
         && /M\.flyAimShip = function \(dir\)/.test(src)
         && /function _parkTurn\(dt\)/.test(src)
@@ -52875,7 +52879,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /function _plateTopAt\(u\)/.test(m)        /* 格内双线性：脚踩砖面不是踩 fBm */
       && /if \(di \* di \+ dj \* dj <= rg \* rg\)/.test(m)  /* 砖范围内才抬 0.4 */
       /* 人物落位必须走新出口；旧写法（sphElev + 0.02 直接落位）不许复活 */
-      && /var rr = \(M\.surfTopAt\(u\) \|\| \(R \+ Math\.max\(0, sphElev\(u\)\) \* HSC\)\) \+ 0\.02;/.test(m)
+      /* v158.73：落位算式尾部多一个"+ 跳跃/飞行包的离地偏移"（第 4 参数 airH）——
+         语义不变：脚底仍按 surfTopAt 落，airH 只是渲染偏移。 */
+      && /var rr = \(M\.surfTopAt\(u\) \|\| \(R \+ Math\.max\(0, sphElev\(u\)\) \* HSC\)\) \+ 0\.02 \+ \(\+airH \|\| 0\);/.test(m)
       && !/var rr = R \+ Math\.max\(0, sphElev\(u\)\) \* HSC \+ 0\.02;/.test(m)
       /* 地表相机锚点同口径（差 0.4m 会把过肩机位一起压低） */
       && /var _cdR = M\.surfTopAt\(_cd0\)/.test(m)
@@ -53038,6 +53044,68 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), 'p_v15872 · 21 项');
 
   /* ============================================================
+   * §636 v158.73 三条（右键状态切换 / 资源建筑实体 / 人物动作）
+   * 判据一律用 indexOf（这段之前的复杂正则曾把文件写成语法错，宁可笨一点）
+   * ============================================================ */
+  check('§636① 地面右键：检视双条件（机在近旁 + 鼠标指着机体），不再一拖就跳飞机视角', (function () {
+    var m = _m3d608;
+    return m.indexOf('M.SURF_INSPECT_PX = 56;') >= 0
+      && m.indexOf('M._shipUnderPoint = function (px, py)') >= 0
+      && m.indexOf('M._shipScreenXY = function ()') >= 0
+      && m.indexOf('vc.z > -0.5') >= 0
+      && m.indexOf('&& M._shipUnderPoint(e.clientX, e.clientY)') >= 0;
+  })(), '_shipScreenXY · _shipUnderPoint · 双条件');
+
+  check('§636② 资源建筑：四种产地有 3D 造型 + 地表实体 + 建筑自己整地', (function () {
+    var d = _r608('js/data.js');
+    var m = _m3d608;
+    var a0 = d.indexOf('DATA.EXT_BUILDINGS');
+    var a1 = d.indexOf('DATA.EXT_BUILD_ORDER', a0);
+    var ext = (a0 >= 0 && a1 > a0) ? d.slice(a0, a1) : '';
+    var nGeo = ext.split('geo: { parts: [').length - 1;
+    return nGeo >= 4
+      && m.indexOf('function buildPlants(force)') >= 0
+      && m.indexOf('M._plantGeoOf = plantGeoOf;') >= 0
+      && m.indexOf('_plantLeveled[c.e.ci]') >= 0
+      && m.indexOf('M.autoLevelAround(gp.i, gp.j, 1);') >= 0
+      && m.indexOf('dot < 0.985') >= 0
+      && m.indexOf('multiplyScalar(0.45)') >= 0;
+  })(), 'EXT_BUILDINGS.geo x4 · buildPlants · autoLevelAround · emissive');
+
+  check('§636③ 人物动作：空格跳 / 双击空格飞行包 / Shift 疾跑 + 设置里的操作提醒', (function () {
+    var m = _m3d608;
+    var mn = _mn608;
+    var uc = _r608('js/ui-config.js');
+    return m.indexOf('M.SURF_JUMP_V = 4.4;') >= 0
+      && m.indexOf('M.SURF_GRAV = 15;') >= 0
+      && m.indexOf('M.SURF_JET_T = 1.1;') >= 0
+      && m.indexOf('M.SURF_RUN_K = 1.7;') >= 0
+      && m.indexOf('M.jumpPress = function ()') >= 0
+      && m.indexOf('function placeFigureAtDir(g, d, yawDeg, airH)') >= 0
+      && m.indexOf('+ (+airH || 0);') >= 0
+      && m.indexOf('M._airH || 0);') >= 0
+      && mn.indexOf('_mkAv.jumpPress()') >= 0
+      && mn.indexOf('GAME._keys.shift = 1;') >= 0
+      && mn.indexOf('GAME._keys.shift = 0;') >= 0
+      && uc.indexOf('data-action="controls-hint"') >= 0
+      && uc.indexOf('ui.openControlsHint = function (full)') >= 0
+      && mn.indexOf("case 'controls-hint':") >= 0;
+  })(), 'JUMP/GRAV/JET/RUN · jumpPress · airH · 空格/Shift · 弹窗');
+
+  check('§636④ 三条验收探针在册（右键不跳 / 产地立起来 / 跳与飞行包与疾跑）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_v15873.js');
+    return pr.indexOf('人物右键拖动（鼠标远离机体）') >= 0
+      && pr.indexOf('指着机体') >= 0
+      && pr.indexOf('四种资源建筑都有程序化造型') >= 0
+      && pr.indexOf('已建产地在地表立起实体') >= 0
+      && pr.indexOf('空格跳跃') >= 0
+      && pr.indexOf('双击空格飞行包') >= 0
+      && pr.indexOf('Shift 疾跑') >= 0
+      && pr.indexOf('操作提醒弹窗') >= 0
+      && pr.indexOf('v15873-B-plant.png') >= 0;
+  })(), 'p_v15873 · 10 项');
+
+  /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）
    * ------------------------------------------------------------
    *   ① 左键点地不再选方向，位移唯一来源 = WASD；
@@ -53062,8 +53130,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _m3d608;
     /* v158.71 规则变更（老板「人沉进地面」）：落位从 sphElev（自然地形）改成
        M.surfTopAt（可站立表面 = 砖顶）—— 实测脚底比砖面低 0.278m。 */
-    return /var rr = \(M\.surfTopAt\(u\) \|\| \(R \+ Math\.max\(0, sphElev\(u\)\) \* HSC\)\) \+ 0\.02;/.test(m)
-      && /placeFigureAtDir\(fg, p\.dir, 180 - \(p\.yaw \|\| 0\) \* 180 \/ Math\.PI\);/.test(m)
+    return /var rr = \(M\.surfTopAt\(u\) \|\| \(R \+ Math\.max\(0, sphElev\(u\)\) \* HSC\)\) \+ 0\.02 \+ \(\+airH \|\| 0\);/.test(m)
+      /* v158.73：第 4 参数 = 跳跃/飞行包的离地偏移（只有玩家自己会被传） */
+      && /placeFigureAtDir\(fg, p\.dir, 180 - \(p\.yaw \|\| 0\) \* 180 \/ Math\.PI, M\._airH \|\| 0\);/.test(m)
       && /_figureProbe = function \(key\)/.test(m);
   })(), 'feet +0.02 · yaw 180−θ');
 

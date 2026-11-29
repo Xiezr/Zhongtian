@@ -10252,6 +10252,15 @@
        改：把各城的 **id + 坐标** 拼进版本号，任一城移动即触发重建（色块与连线随城走）。 */
     var _mkVer = M._mkVerOf();
     if (_mkVer !== M._mkVer) { M._mkVer = _mkVer; buildMarkers(); buildTowns(); }
+    /* v158.73：资源建筑实体（只在地表画；sig 变了才重建，400ms 节流） */
+    try {
+      if (M._surf) {
+        var _nowP = Date.now();
+        if (_nowP - (M._plantAt || 0) > 400) { M._plantAt = _nowP; buildPlants(false); }
+      } else if (plantRoot) {
+        scene.remove(plantRoot); disposeTree(plantRoot); plantRoot = null; _plantSig = '';
+      }
+    } catch (eP3) { }
     /* v153：地表上的 3D 小人（君主 / 当前城 / 指认格）—— 每帧同步，换格只挪不重建 */
     try { syncFigures(); } catch (eFig) { if (typeof console !== 'undefined' && console.warn) console.warn('[figures]', eFig && eFig.message); }
     /* ============================================================
@@ -10891,12 +10900,18 @@
              不再依赖那个会被中键残留污染的全局 `moved`。 */
           M._rmbP0 = { x: e.clientX, y: e.clientY };
           /* ============================================================
-           * v158.63（老板「地面时右键怎么把飞行器方向转了，调整相机观察
-           *   飞行器的视角」）—— 机在近旁（≤ SURF_INSPECT_R）时，右键改
-           *   **绕着机体看**：锚点换成飞行器（见 _surfAvatarCam），机体钉在
-           *   画面中央，转的是观察角度，不是它的朝向。
+           * v158.73（老板「在地面人物视角右键转动视角时，总会跳变回飞机的视角。
+           *   注意状态切换，飞行模式和人物模式」）
+           * ------------------------------------------------------------
+           * 病根：v158.63 的判据是"机在 14m 内**就**进检视"——于是玩家只是想
+           *   环顾四周，只要机停在旁边，每一次右键都被拽到机体锚点上，
+           *   画面直接跳到飞机视角。
+           * 现在要求**第二个条件**：鼠标此刻确实**指着机体**（屏幕距离 ≤ 56px）。
+           *   想绕机看 → 把鼠标放到机上再右键；想环顾 → 随便拖。
+           * 飞行模式的右键完全不受影响（走上面 `else` 的转机头）。
            * ============================================================ */
-          M._surfInspect = !!(M._parkedShipNear && M._parkedShipNear(M.SURF_INSPECT_R));
+          M._surfInspect = !!(M._parkedShipNear && M._parkedShipNear(M.SURF_INSPECT_R)
+            && M._shipUnderPoint && M._shipUnderPoint(e.clientX, e.clientY));
           /* 不 return —— 继续落下去初始化为"抓球拖拽"（与左键同一条路） */
         } else {
           /* v158.53（无人深空）：高空右键 = **转机头**（看哪飞哪）。
@@ -12220,7 +12235,7 @@
   /* v158.0（P0）：placeFigure 的**连续 dir 版兄弟**。
      ⚠️ 不能每帧调 teleportTo / buildFigures —— 那会整组 dispose+重建小人；
      这里只挪不重建，姿态仍走 applyQuad（+Y 对齐格法线），与旧落座口径逐位一致。 */
-  function placeFigureAtDir(g, d, yawDeg) {
+  function placeFigureAtDir(g, d, yawDeg, airH) {
     if (!g || !Array.isArray(d) || d.length < 3) return false;
     var L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) || 1;
     var u = [d[0] / L, d[1] / L, d[2] / L];
@@ -12232,7 +12247,8 @@
        旧代码按 `sphElev`（自然地形）落位，而玩家踩的是**地砖顶面**
        （+SURF_PLIFT）。实测脚底比砖面低 0.278m，整个人陷进地里半条腿。
        现在统一走 M.surfTopAt（可站立表面唯一出口），+0.02 只做 z-fight 余量。 */
-    var rr = (M.surfTopAt(u) || (R + Math.max(0, sphElev(u)) * HSC)) + 0.02;
+    /* v158.73：第 4 参数 = 跳跃/飞行包的离地高度（只有玩家自己会被传） */
+    var rr = (M.surfTopAt(u) || (R + Math.max(0, sphElev(u)) * HSC)) + 0.02 + (+airH || 0);
     g.position.set(u[0] * rr, u[1] * rr, u[2] * rr);
     applyQuad(g.quaternion, u, yawDeg || 0);
     if (g.userData.baseQ) g.userData.baseQ.copy(g.quaternion);
@@ -12366,6 +12382,47 @@
      13m 外占屏约 1/6，既不贴脸也看得清轮廓），滚轮不参与。 */
   M.SURF_INSPECT_DIST = 13;
   M.SURF_INSPECT_R = 14;       /* 人在 14m 内右键才算"看机"，再远是正常环顾 */
+  M.SURF_INSPECT_PX = 56;      /* v158.73：还要鼠标**指着机体**（屏幕像素半径） */
+  /* ============================================================
+   * v158.73：机体在屏幕上的位置（检视判定用）
+   * ------------------------------------------------------------
+   * 用屏幕距离而不是射线：机体是 4m 长的锥体，14m 外投射到屏幕上只有几十像素，
+   *   射线在边缘很容易打空；而"鼠标离它多少像素"正是玩家的直觉。
+   * 返回 {x, y, vis}；vis=false 表示机体不在场/在相机背后（此时一律不检视）。
+   * ============================================================ */
+  M._shipScreenXY = function () {
+    var f = M._fly;
+    if (!f || !f.pos || !f.head || !cam || !cam.position) return null;
+    var ph = f.phase || 'cruise';
+    if (!(f.active || ph === 'landed' || ph === 'dock' || ph === 'boarded')) return null;
+    /* 先转到相机空间判"在不在前面"：THREE 的 project() 对**相机背后**的点
+       会给出翻转的 NDC（实测 y≈10398），只判 z>1 拦不住。
+       相机看向 -Z，所以 vc.z 必须 < -near。
+       ⚠️ 必须**自己刷** matrixWorldInverse：它只在 renderer.render 内部更新，
+       鼠标事件里读到的可能是上一帧/未初始化（实测恒等矩阵 → 投影爆到 10399）。 */
+    try {
+      cam.updateMatrixWorld();
+      cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    } catch (eMW) { }
+    var wp = _flyVec(f.pos);
+    var vc = wp.clone().applyMatrix4(cam.matrixWorldInverse);
+    if (!isFinite(vc.z) || vc.z > -0.5) return null;
+    var v = wp.clone().project(cam);
+    if (!isFinite(v.x) || !isFinite(v.y) || v.z < -1 || v.z > 1) return null;
+    /* 画布就是 R3.domElement（ensure() 里创建的那张）——直接用它的 CSS 尺寸，
+       缩放到面板里时 clientWidth 才是"屏幕上真实多大"。 */
+    var el = (R3 && R3.domElement) || null;
+    var W = (el && el.clientWidth) || 1280, H = (el && el.clientHeight) || 800;
+    var ox = (el && el.getBoundingClientRect) ? el.getBoundingClientRect().left : 0;
+    var oy = (el && el.getBoundingClientRect) ? el.getBoundingClientRect().top : 0;
+    return { x: ox + (v.x * 0.5 + 0.5) * W, y: oy + (-v.y * 0.5 + 0.5) * H };
+  };
+  M._shipUnderPoint = function (px, py) {
+    var s = M._shipScreenXY();
+    if (!s) return false;
+    var r = (M.SURF_INSPECT_PX || 56);
+    return (px - s.x) * (px - s.x) + (py - s.y) * (py - s.y) <= r * r;
+  };
   /* v158.63：地面长按左键 → 指引航向的判定时长（毫秒）。短于它是点击/拖动。 */
   M.GUIDE_HOLD_MS = 550;
   /* v158.39（老板「向上看时……相机与人的距离缩短，最终在眼睛与地面之间」）：
@@ -13013,6 +13070,44 @@
   M.CAPSULE_R = 0.3;
   M.WALK_SPEED = 4.5;
   /* ============================================================
+   * v158.73（老板「增加人物动作：空格跳跃；双击空格飞行包（短暂飞行并缓慢
+   *   降落，结合前后左右则向特定方向快速突进一段距离）；Shift+方向 加速跑」）
+   * ------------------------------------------------------------
+   * 为什么"垂直"单独成一条状态（_vy/_airH）而不是改位姿 h：
+   *   位姿 h 是**地面高度**（setPlayerPose 的唯一口径），往里加跳跃会在每帧
+   *   `p.h = _groundAtUnit(p.dir)` 时被抹平。所以起跳高度是**渲染层偏移**，
+   *   地面判据（陡坡、放置、相机锚点）永远看地面。
+   * 手感参数：起跳 4.4 m/s + 重力 15 → 顶点约 0.65m、滞空 0.59s（人能过小坎）；
+   *   飞行包推力期 1.1s、重力 ×0.35 → "短暂飞起 + 缓慢降落"。
+   * ============================================================ */
+  M.SURF_JUMP_V = 4.4;      /* 起跳初速（m/s） */
+  M.SURF_GRAV = 15;         /* 重力（m/s²，游戏化，不是 9.8） */
+  M.SURF_JET_T = 1.1;       /* 飞行包推力时长（s） */
+  M.SURF_JET_V = 7.0;       /* 飞行包初始上推（m/s） */
+  M.SURF_JET_G = 0.35;      /* 飞行包期间的重力系数（缓降） */
+  M.SURF_RUN_K = 1.7;       /* Shift 疾跑倍率 */
+  M.SURF_JET_RUN_K = 1.9;   /* 飞行包期间的水平突进倍率（叠加） */
+  M.SURF_DBL_MS = 320;      /* 双击空格判定窗口（ms） */
+  M._airH = 0; M._vy = 0; M._jetT = 0; M._lastJumpAt = 0;
+  /* 空格按下沿的唯一入口（main.js 的 keydown 非 repeat 调用） */
+  M.jumpPress = function () {
+    var now = Date.now();
+    var dbl = (now - (M._lastJumpAt || 0)) < (M.SURF_DBL_MS || 320);
+    M._lastJumpAt = now;
+    if (dbl) {
+      M._jetT = M.SURF_JET_T;
+      M._vy = Math.max(M._vy || 0, M.SURF_JET_V);
+      try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 飞行包 · 短暂飞行（前后左右可突进）'); } catch (eJ) { }
+      return { ok: true, jet: true };
+    }
+    if ((M._airH || 0) <= 0.02) {
+      M._vy = M.SURF_JUMP_V;
+      return { ok: true, jet: false };
+    }
+    return { ok: false, jet: false, air: M._airH };
+  };
+  M.airOf = function () { return +(M._airH || 0).toFixed(3); };
+  /* ============================================================
    * v158.32（老板「我只是想要人物操纵感」）
    * ------------------------------------------------------------
    * 病根不是键位，是**人是个开关**：`step = move * WALK_SPEED * dt` 一帧满速、
@@ -13106,8 +13201,24 @@
         M._lastWd = _wd;
       }
     }
+    /* ============================================================
+     * v158.73：垂直通道（跳跃 / 飞行包）与疾跑
+     * ------------------------------------------------------------
+     * 垂直只影响**渲染偏移** `_airH`（见 placeFigureAtDir 第 4 参数），
+     *   地面判据一律不看它 —— 否则坡道判定/放置/相机锚点会被"人在空中"搞乱。
+     * 飞行包期间重力 ×0.35 → 上冲后缓慢下降；此时水平速度再乘突进倍率。
+     * ============================================================ */
+    var _jetOn = (M._jetT || 0) > 0;
+    if (_jetOn) M._jetT = Math.max(0, M._jetT - dt);
+    M._vy = (M._vy || 0) - (M.SURF_GRAV || 15) * (_jetOn ? (M.SURF_JET_G || 0.35) : 1) * dt;
+    M._airH = (M._airH || 0) + M._vy * dt;
+    if (M._airH <= 0) { M._airH = 0; M._vy = 0; }
+    out.air = +M._airH.toFixed(3);
+    out.jet = _jetOn ? 1 : 0;
+    var _runK = (keys && keys.shift) ? (M.SURF_RUN_K || 1.7) : 1;
+    if (_jetOn) _runK *= (M.SURF_JET_RUN_K || 1.9);
     /* ---- 速度是一阶状态（有起步/刹车），但**八个方向同速** ---- */
-    var _tgtSpd = _hasIn ? M.WALK_SPEED : 0;
+    var _tgtSpd = _hasIn ? M.WALK_SPEED * _runK : 0;
     if (M._spd == null || !isFinite(M._spd)) M._spd = 0;
     var _dv = _tgtSpd - M._spd;
     var _rate = (_tgtSpd > M._spd) ? M.WALK_ACCEL : M.WALK_BRAKE;
@@ -13299,7 +13410,7 @@
        实测：按 W 走时模型的 +X（肩膀那条宽轴）与移动方向只差 19.9° —— 等于
        侧着身子走。换算关系：+Z(φ) = south·cosφ + east·sinφ，令它对齐 fwd(yaw)
        得 φ = 180° − yaw。 */
-    placeFigureAtDir(fg, p.dir, 180 - (p.yaw || 0) * 180 / Math.PI);
+    placeFigureAtDir(fg, p.dir, 180 - (p.yaw || 0) * 180 / Math.PI, M._airH || 0);
     var _mv = !!(avOut && avOut.moved);
     M._figMoving = _mv;                            /* v158.19：figureOf().walking 读它 */
     /* v158.33：相位跟**真实速度**（v158.32 加了起步/刹车，慢走腿要慢、刹车腿要收） */
@@ -13509,7 +13620,15 @@
         ? new THREE.MeshBasicMaterial({ color: 0xff5a5a, transparent: true, opacity: 0.40, depthWrite: false })
         : ghost === 'ok'
           ? new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthWrite: false })
-          : new THREE.MeshLambertMaterial({ color: col });
+          /* v158.73：加一层**自发光**（基础色的 45%）。
+             病根：地表其他东西（地砖/树/草）都是 unlit BasicMaterial，
+             只有放置物是 Lambert —— 夜里光照一弱，房子/机器**整块漆黑**，
+             看上去像一块剪影（v15873-B 实机图抓出"发电站的板子是黑的"）。
+             emissive 让它在任何光照下都保留形体与颜色，又不至于像发光体。 */
+          : new THREE.MeshLambertMaterial({
+            color: col,
+            emissive: new THREE.Color(col).multiplyScalar(0.45)
+          });
       var m = new THREE.Mesh(geo, mat);
       m.position.set(p.x || 0, p.y || 0, p.z || 0);
       if (p.rx) m.rotation.x = p.rx * Math.PI / 180;
@@ -13584,6 +13703,81 @@
     scene.add(plRoot);
   }
   M.buildPlacements = buildPlacements;
+
+  /* ============================================================
+   * v158.73（老板「地面建造资源建筑后，该地块上并没有出现建筑，
+   *   增加资源建筑的 3D 建模」）
+   * ------------------------------------------------------------
+   * 资源建筑在 v158.13 之后已经活在**星球地块**上（`state.resources[pid][ci].plant`），
+   * 但地表只有地块颜色变化，没有实体 —— 玩家"建了厂却看不见厂"。
+   * 这里按类型生成实体（造型在 DATA.EXT_BUILDINGS[type].geo，复用 makeProp）：
+   *   · 只画**脚下这一片**（与地标同一个 dot > 0.985 ≈ 52m 的早退闸）；
+   *   · **首次见到某格**的产地时，顺手把 3×3 整平（`autoLevelAround`）——
+   *     建筑自己把地基推开，这比"从地形生成端逐格匹配"普适（老板原话的疑问，
+   *     行业做法也是"建筑带地基"：底座 + 平整，而不是让地形知道每栋楼在哪）；
+   *   · sig = ci:type:lv 串 —— 建/升级/拆都会变，变了才重建。
+   * ============================================================ */
+  var plantRoot = null, _plantSig = '';
+  var _plantLeveled = {};                 /* ci → 1：这一格已经整平过（幂等） */
+  var PLANT_MAX = 20;
+  function plantGeoOf(type) {
+    var eb = (GAME.DATA && GAME.DATA.EXT_BUILDINGS) ? GAME.DATA.EXT_BUILDINGS[type] : null;
+    if (!eb || !eb.geo) return null;
+    return eb.geo;
+  }
+  function buildPlants(force) {
+    var RS = GAME.resource;
+    if (!RS || !RS.plantsOf) return 0;
+    var pid = (GAME.state && GAME.state.mapPlanetId != null) ? GAME.state.mapPlanetId : null;
+    var list = [];
+    try { list = RS.plantsOf(null, pid) || []; } catch (eP0) { list = []; }
+    var cdir = camO.dir || [0, 1, 0];
+    var cand = [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!e || e.ci == null || !SP || !SP.cells || !SP.cells[e.ci]) continue;
+      var d = SP.cells[e.ci].dir;
+      if (!d) continue;
+      var dot = d[0] * cdir[0] + d[1] * cdir[1] + d[2] * cdir[2];
+      if (dot < 0.985) continue;             /* 这一片之外的不算（同地标） */
+      cand.push({ e: e, d: d, dot: dot });
+    }
+    var sig = (M._surf ? 's' : 'o') + cand.map(function (c) {
+      return c.e.ci + ':' + c.e.type + ':' + (c.e.lv | 0);
+    }).join(',');
+    if (!force && sig === _plantSig && plantRoot) return cand.length;
+    _plantSig = sig;
+    if (plantRoot) { scene.remove(plantRoot); disposeTree(plantRoot); plantRoot = null; }
+    if (!cand.length) return 0;
+    cand.sort(function (a, b) { return b.dot - a.dot; });
+    var grp = new THREE.Group(); grp.name = 'surfPlants';
+    var sc = Math.max(0.8, Math.min(2.2, propScale() * 0.32));
+    var made = 0;
+    for (var k = 0; k < cand.length && made < PLANT_MAX; k++) {
+      var c = cand[k];
+      var geo = plantGeoOf(c.e.type);
+      if (!geo) continue;
+      var g = makeProp({ geo: geo }, null);
+      var gp = null;
+      try { gp = M.gridCellOf([c.d[0], c.d[1], c.d[2]]); } catch (eP1) { gp = null; }
+      if (!gp) { disposeTree(g); continue; }
+      /* 建筑自己整地：首次见到才做（写 terrain 层，幂等） */
+      if (!_plantLeveled[c.e.ci]) {
+        _plantLeveled[c.e.ci] = 1;
+        try { M.autoLevelAround(gp.i, gp.j, 1); } catch (eP2) { }
+      }
+      if (!seatProp(g, gp.i, gp.j, 0)) { disposeTree(g); continue; }
+      g.scale.setScalar(sc);
+      g.userData.ci = c.e.ci; g.userData.plant = c.e.type;
+      grp.add(g);
+      made++;
+    }
+    plantRoot = grp;
+    scene.add(plantRoot);
+    return made;
+  }
+  M.buildPlants = function () { return buildPlants(true); };
+  M._plantGeoOf = plantGeoOf;
 
   /* ============================================================
    * v157.47（P1 · 探索实体化）：遗迹 / 村社 / 营地 在地表上是**实物**
@@ -41238,6 +41432,16 @@ ui.openDuel = function (fid, moveId) {
           })
         }) + '</div>' +
       '</div>' +
+      /* v158.73（老板「在设置里给一个按钮+弹窗，进行操纵提醒和设置」）：
+         一个按钮 → 一屏大字操作提醒（只放最常用的 12 条，不搬整张键位表）。 */
+      '<div class="set-card">' +
+        '<div class="res-line"><span class="lbl">🎮 操作提醒</span>'
+        + '<span class="val">走动 / 跳 / 飞行包 / 疾跑 / 飞行</span></div>' +
+        '<div class="auto-line">' +
+          '<button class="btn sm gold" data-action="controls-hint">打开操作提醒</button> ' +
+          '<button class="btn sm" data-action="controls-hint-full">全部键位</button>' +
+        '</div>' +
+      '</div>' +
       /* ============================================================
        * v158.64（老板「梳理快捷键，避免冲突，利于操作」）
        * ------------------------------------------------------------
@@ -42444,6 +42648,37 @@ ui.openDuel = function (fid, moveId) {
      文字游戏阅读器（#story-fx / SG_KIND / SG_MURAL / openStory / sgDefer /
      sgTryTrigger / sgTryAct / sgPendingHTML / sgReadPending / sgDropPending /
      sgRender / sgHTML / sgPick / sgClose）整条退役；内容层 story/ 已删。 */
+  /* ============================================================
+   * v158.73：操作提醒弹窗（老板「给一个按钮+弹窗，进行操纵提醒和设置」）
+   * ------------------------------------------------------------
+   * 两个档：常用 12 条（大字）/ 全部键位（KEYMAP 全表）。
+   * 数据只来自 GAME.KEYMAP —— 手写第二份文案必然和代码走散（v158.64 的教训）。
+   * ============================================================ */
+  ui.openControlsHint = function (full) {
+    var km = GAME.KEYMAP || [];
+    /* 常用档：按"键名列里含这些词"挑，不做全等（全等会被"W A S D · ↑ ↓ ← →"
+       这种带后缀的写法漏掉 —— 首版就是这么漏成空表的）。 */
+    var COMMON = ['空格', '双击空格', 'Shift + 方向', 'W A S D', '右键单击', '右键拖动',
+      'Q / E', 'W S', 'A D', 'R', 'F', 'E'];
+    var pick = full ? km : km.filter(function (r) {
+      var k = String(r.k || '');
+      for (var i2 = 0; i2 < COMMON.length; i2++) if (k.indexOf(COMMON[i2]) === 0) return true;
+      return false;
+    });
+    var h = '<div class="ui-page">';
+    h += '<div class="gold-heading">🎮 ' + (full ? '全部键位' : '常用操作') + '</div>';
+    for (var i = 0; i < pick.length; i++) {
+      var r = pick[i];
+      h += '<div class="res-line" style="margin:6px 0;">'
+        + '<span class="lbl" style="min-width:150px;display:inline-block;color:#9fe8ff;font-weight:700;">'
+        + U.escape(r.s + ' · ' + r.k) + '</span>'
+        + '<span class="val" style="white-space:normal;">' + U.escape(r.t) + '</span></div>';
+    }
+    h += '<div style="opacity:.65;font-size:12px;margin-top:10px;">'
+      + '提示：地面右键**单击**开地块菜单、**拖动**才转视角；飞行中 W/S 是机头朝向，不是电梯。'
+      + '</div></div>';
+    ui.openModal(h, { size: 'sm', sameAs: 'controls-hint' });
+  };
 })();
 
 /* ---- agenda.js ---- */
@@ -45463,6 +45698,9 @@ ui.openDuel = function (fid, moveId) {
       case 'rep-filter': ui.setRepFilter(el.dataset.v); break;
       case 'rep-fav': ui.toggleRepFav(Number(el.dataset.rid)); break;      /* v89.120：身份 rid */
       case 'close-modal': if (ui._provokeTimer) { clearTimeout(ui._provokeTimer); ui._provokeTimer = null; } ui.closeModal(); break;
+      /* v158.73：操作提醒 / 全部键位（设置页两个按钮） */
+      case 'controls-hint': if (ui.openControlsHint) ui.openControlsHint(false); break;
+      case 'controls-hint-full': if (ui.openControlsHint) ui.openControlsHint(true); break;
       /* ============================================================
        * v158.12（S3）· 资源地块勘探
        * ------------------------------------------------------------
@@ -47539,9 +47777,14 @@ ui.openDuel = function (fid, moveId) {
       { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
       { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
         'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
+      /* v158.73（老板「增加人物动作：空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」） */
+      { s: '地面', k: '空格', c: ['Space'], t: '跳跃' },
+      { s: '地面', k: '双击空格', c: [], t: '飞行包：短暂飞起 + 缓慢降落；此时按方向键可**快速突进**' },
+      { s: '地面', k: 'Shift + 方向', c: ['ShiftLeft', 'ShiftRight'], t: '疾跑（×1.7）；飞行包期间再乘 ×1.9' },
       { s: '地面', k: '左键', c: [], t: '拖动 = 平移镜头（点地不再走路）' },
       { s: '地面', k: '左键按住 ≥0.55 秒', c: [], t: '给飞行器指引航向（松手确认，机体缓慢转向）' },
-      { s: '地面', k: '右键拖动', c: [], t: '绕飞行器观察（机在近旁）/ 环顾四周；双击回正' },
+      { s: '地面', k: '右键单击', c: [], t: '打开该地块菜单（与左键点格同一个面板）' },
+      { s: '地面', k: '右键拖动', c: [], t: '环顾四周；**鼠标指着飞行器**时改绕机体观察；双击回正' },
       { s: '地面', k: '滚轮', c: [], t: '升降视野高度' },
       { s: '地面', k: 'E', c: ['KeyE'], t: '交互：开地块 / 上车 / 对话' },
       { s: '地面', k: 'F', c: ['KeyF'], t: '登机 / 下机（切换操纵对象）' },
@@ -47552,10 +47795,12 @@ ui.openDuel = function (fid, moveId) {
          "翻滚"这一行不再列出，避免说明书编一套、代码跑另一套。 */
       /* v158.70（老板「将加减速和 WS 区分开：Q 加速、E 减速」）：
          油门与方向各占一组键，**不许重叠**。W/S/方向键在飞行态不响应。 */
-      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '加速 / 减速（档位脉冲 1/2/3/5）；速度决定高度' },
-      { s: '空中', k: 'A D', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
-      { s: '空中', k: 'W S · ↑ ↓ ← →', c: [], t: '飞行中不响应（速度归 Q/E，方向归 A/D）' },
-      { s: '空中', k: '姿态', c: [], t: '近地面自动贴合地形走势；干预后 3s 静置、2s 内回平行' },
+      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '加速 / 减速（档位脉冲 1/2/3/5）' },
+      { s: '空中', k: 'A D · ← →', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
+      /* v158.73 规则变更（老板「WS 是上下……不是高度上下，而是飞行方向朝向」）：
+         W/S 从"不响应"改成**机头俯仰**通道 —— 抬头就爬升、低头就俯冲。 */
+      { s: '空中', k: 'W S · ↑ ↓', c: [], t: '抬头 / 低头（改机头朝向，高度随之升降）；松手 1.6s 缓慢回平' },
+      { s: '空中', k: '姿态', c: [], t: '近地面自动贴合地形走势；速度稳定后进入**定高定速巡航**' },
       { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
       { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
       { s: '建造', k: '左键', c: [], t: '放置手持物 / 拖刷整平' },
@@ -47725,6 +47970,28 @@ ui.openDuel = function (fid, moveId) {
           e.preventDefault();
           return;
         }
+        /* ============================================================
+         * v158.73（老板「空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」）
+         * ------------------------------------------------------------
+         * 空格在 v158.63 之后**没有任何飞行语义**（起降归 R），所以整组空闲。
+         * 这里只给地面/跟随态：跳跃走 map3d.jumpPress() 的**按下沿**（keydown
+         * 非 repeat），双击判定在 map3d 里做（那里有统一的时间基准）。
+         * Shift 写 GAME._keys.shift —— stepAvatar 读它乘疾跑倍率。
+         * 街区/载具两级不接（各自有局部键状态，接了会串线）。
+         * ============================================================ */
+        if ((_mkAv.FOLLOW || _mkAv._surf)
+            && (_avCode === 'Space' || _avCode === 'ShiftLeft' || _avCode === 'ShiftRight')
+            && !(_mkAv.DISTRICT && GAME.district && GAME.district.active)
+            && !(GAME.vehicle && GAME.vehicle.mounted)) {
+          if (_avCode === 'Space') {
+            if (!e.repeat && _mkAv.jumpPress) _mkAv.jumpPress();
+          } else {
+            if (!GAME._keys) GAME._keys = {};
+            GAME._keys.shift = 1;
+          }
+          e.preventDefault();
+          return;
+        }
         if ((_mkAv.FOLLOW || _mkAv._surf) && (/^Key[WASD]$/.test(_avCode) || AV_KEY_ALIAS[_avCode])) {
           /* v158.14：方向键归一化成同一个 w/a/s/d 状态位（三级共用，不新开状态）。
              旧行为只认 Key[WASD]，方向键落空 → 玩家以为"没有移动功能"。 */
@@ -47856,6 +48123,8 @@ ui.openDuel = function (fid, moveId) {
       var _c0 = e.code || '';
       var _c = AV_KEY_ALIAS[_c0] ? ('Key' + AV_KEY_ALIAS[_c0].toUpperCase()) : _c0;
       if (/^Key[WASD]$/.test(_c) && GAME._keys) GAME._keys[_c.charAt(3).toLowerCase()] = 0;
+      /* v158.73：Shift 松开要清疾跑位（否则松手还在跑） */
+      if ((_c0 === 'ShiftLeft' || _c0 === 'ShiftRight') && GAME._keys) GAME._keys.shift = 0;
       /* v158.2（P2）：街区态按键独立清，不借 GAME._keys —— 两级开关键状态互不串线 */
       if (/^Key[WASD]$/.test(_c) && GAME.district && GAME.district.keys) {
         GAME.district.keys[_c.charAt(3).toLowerCase()] = 0;

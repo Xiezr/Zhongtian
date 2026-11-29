@@ -2082,6 +2082,9 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       case 'rep-filter': ui.setRepFilter(el.dataset.v); break;
       case 'rep-fav': ui.toggleRepFav(Number(el.dataset.rid)); break;      /* v89.120：身份 rid */
       case 'close-modal': if (ui._provokeTimer) { clearTimeout(ui._provokeTimer); ui._provokeTimer = null; } ui.closeModal(); break;
+      /* v158.73：操作提醒 / 全部键位（设置页两个按钮） */
+      case 'controls-hint': if (ui.openControlsHint) ui.openControlsHint(false); break;
+      case 'controls-hint-full': if (ui.openControlsHint) ui.openControlsHint(true); break;
       /* ============================================================
        * v158.12（S3）· 资源地块勘探
        * ------------------------------------------------------------
@@ -4158,9 +4161,14 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
       { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
         'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
+      /* v158.73（老板「增加人物动作：空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」） */
+      { s: '地面', k: '空格', c: ['Space'], t: '跳跃' },
+      { s: '地面', k: '双击空格', c: [], t: '飞行包：短暂飞起 + 缓慢降落；此时按方向键可**快速突进**' },
+      { s: '地面', k: 'Shift + 方向', c: ['ShiftLeft', 'ShiftRight'], t: '疾跑（×1.7）；飞行包期间再乘 ×1.9' },
       { s: '地面', k: '左键', c: [], t: '拖动 = 平移镜头（点地不再走路）' },
       { s: '地面', k: '左键按住 ≥0.55 秒', c: [], t: '给飞行器指引航向（松手确认，机体缓慢转向）' },
-      { s: '地面', k: '右键拖动', c: [], t: '绕飞行器观察（机在近旁）/ 环顾四周；双击回正' },
+      { s: '地面', k: '右键单击', c: [], t: '打开该地块菜单（与左键点格同一个面板）' },
+      { s: '地面', k: '右键拖动', c: [], t: '环顾四周；**鼠标指着飞行器**时改绕机体观察；双击回正' },
       { s: '地面', k: '滚轮', c: [], t: '升降视野高度' },
       { s: '地面', k: 'E', c: ['KeyE'], t: '交互：开地块 / 上车 / 对话' },
       { s: '地面', k: 'F', c: ['KeyF'], t: '登机 / 下机（切换操纵对象）' },
@@ -4171,10 +4179,12 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
          "翻滚"这一行不再列出，避免说明书编一套、代码跑另一套。 */
       /* v158.70（老板「将加减速和 WS 区分开：Q 加速、E 减速」）：
          油门与方向各占一组键，**不许重叠**。W/S/方向键在飞行态不响应。 */
-      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '加速 / 减速（档位脉冲 1/2/3/5）；速度决定高度' },
-      { s: '空中', k: 'A D', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
-      { s: '空中', k: 'W S · ↑ ↓ ← →', c: [], t: '飞行中不响应（速度归 Q/E，方向归 A/D）' },
-      { s: '空中', k: '姿态', c: [], t: '近地面自动贴合地形走势；干预后 3s 静置、2s 内回平行' },
+      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '加速 / 减速（档位脉冲 1/2/3/5）' },
+      { s: '空中', k: 'A D · ← →', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
+      /* v158.73 规则变更（老板「WS 是上下……不是高度上下，而是飞行方向朝向」）：
+         W/S 从"不响应"改成**机头俯仰**通道 —— 抬头就爬升、低头就俯冲。 */
+      { s: '空中', k: 'W S · ↑ ↓', c: [], t: '抬头 / 低头（改机头朝向，高度随之升降）；松手 1.6s 缓慢回平' },
+      { s: '空中', k: '姿态', c: [], t: '近地面自动贴合地形走势；速度稳定后进入**定高定速巡航**' },
       { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
       { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
       { s: '建造', k: '左键', c: [], t: '放置手持物 / 拖刷整平' },
@@ -4344,6 +4354,28 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
           e.preventDefault();
           return;
         }
+        /* ============================================================
+         * v158.73（老板「空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」）
+         * ------------------------------------------------------------
+         * 空格在 v158.63 之后**没有任何飞行语义**（起降归 R），所以整组空闲。
+         * 这里只给地面/跟随态：跳跃走 map3d.jumpPress() 的**按下沿**（keydown
+         * 非 repeat），双击判定在 map3d 里做（那里有统一的时间基准）。
+         * Shift 写 GAME._keys.shift —— stepAvatar 读它乘疾跑倍率。
+         * 街区/载具两级不接（各自有局部键状态，接了会串线）。
+         * ============================================================ */
+        if ((_mkAv.FOLLOW || _mkAv._surf)
+            && (_avCode === 'Space' || _avCode === 'ShiftLeft' || _avCode === 'ShiftRight')
+            && !(_mkAv.DISTRICT && GAME.district && GAME.district.active)
+            && !(GAME.vehicle && GAME.vehicle.mounted)) {
+          if (_avCode === 'Space') {
+            if (!e.repeat && _mkAv.jumpPress) _mkAv.jumpPress();
+          } else {
+            if (!GAME._keys) GAME._keys = {};
+            GAME._keys.shift = 1;
+          }
+          e.preventDefault();
+          return;
+        }
         if ((_mkAv.FOLLOW || _mkAv._surf) && (/^Key[WASD]$/.test(_avCode) || AV_KEY_ALIAS[_avCode])) {
           /* v158.14：方向键归一化成同一个 w/a/s/d 状态位（三级共用，不新开状态）。
              旧行为只认 Key[WASD]，方向键落空 → 玩家以为"没有移动功能"。 */
@@ -4475,6 +4507,8 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       var _c0 = e.code || '';
       var _c = AV_KEY_ALIAS[_c0] ? ('Key' + AV_KEY_ALIAS[_c0].toUpperCase()) : _c0;
       if (/^Key[WASD]$/.test(_c) && GAME._keys) GAME._keys[_c.charAt(3).toLowerCase()] = 0;
+      /* v158.73：Shift 松开要清疾跑位（否则松手还在跑） */
+      if ((_c0 === 'ShiftLeft' || _c0 === 'ShiftRight') && GAME._keys) GAME._keys.shift = 0;
       /* v158.2（P2）：街区态按键独立清，不借 GAME._keys —— 两级开关键状态互不串线 */
       if (/^Key[WASD]$/.test(_c) && GAME.district && GAME.district.keys) {
         GAME.district.keys[_c.charAt(3).toLowerCase()] = 0;

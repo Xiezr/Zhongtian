@@ -421,6 +421,16 @@ import './ui.js';
           })
         }) + '</div>' +
       '</div>' +
+      /* v158.73（老板「在设置里给一个按钮+弹窗，进行操纵提醒和设置」）：
+         一个按钮 → 一屏大字操作提醒（只放最常用的 12 条，不搬整张键位表）。 */
+      '<div class="set-card">' +
+        '<div class="res-line"><span class="lbl">🎮 操作提醒</span>'
+        + '<span class="val">走动 / 跳 / 飞行包 / 疾跑 / 飞行</span></div>' +
+        '<div class="auto-line">' +
+          '<button class="btn sm gold" data-action="controls-hint">打开操作提醒</button> ' +
+          '<button class="btn sm" data-action="controls-hint-full">全部键位</button>' +
+        '</div>' +
+      '</div>' +
       /* ============================================================
        * v158.64（老板「梳理快捷键，避免冲突，利于操作」）
        * ------------------------------------------------------------
@@ -1627,4 +1637,35 @@ import './ui.js';
      文字游戏阅读器（#story-fx / SG_KIND / SG_MURAL / openStory / sgDefer /
      sgTryTrigger / sgTryAct / sgPendingHTML / sgReadPending / sgDropPending /
      sgRender / sgHTML / sgPick / sgClose）整条退役；内容层 story/ 已删。 */
+  /* ============================================================
+   * v158.73：操作提醒弹窗（老板「给一个按钮+弹窗，进行操纵提醒和设置」）
+   * ------------------------------------------------------------
+   * 两个档：常用 12 条（大字）/ 全部键位（KEYMAP 全表）。
+   * 数据只来自 GAME.KEYMAP —— 手写第二份文案必然和代码走散（v158.64 的教训）。
+   * ============================================================ */
+  ui.openControlsHint = function (full) {
+    var km = GAME.KEYMAP || [];
+    /* 常用档：按"键名列里含这些词"挑，不做全等（全等会被"W A S D · ↑ ↓ ← →"
+       这种带后缀的写法漏掉 —— 首版就是这么漏成空表的）。 */
+    var COMMON = ['空格', '双击空格', 'Shift + 方向', 'W A S D', '右键单击', '右键拖动',
+      'Q / E', 'W S', 'A D', 'R', 'F', 'E'];
+    var pick = full ? km : km.filter(function (r) {
+      var k = String(r.k || '');
+      for (var i2 = 0; i2 < COMMON.length; i2++) if (k.indexOf(COMMON[i2]) === 0) return true;
+      return false;
+    });
+    var h = '<div class="ui-page">';
+    h += '<div class="gold-heading">🎮 ' + (full ? '全部键位' : '常用操作') + '</div>';
+    for (var i = 0; i < pick.length; i++) {
+      var r = pick[i];
+      h += '<div class="res-line" style="margin:6px 0;">'
+        + '<span class="lbl" style="min-width:150px;display:inline-block;color:#9fe8ff;font-weight:700;">'
+        + U.escape(r.s + ' · ' + r.k) + '</span>'
+        + '<span class="val" style="white-space:normal;">' + U.escape(r.t) + '</span></div>';
+    }
+    h += '<div style="opacity:.65;font-size:12px;margin-top:10px;">'
+      + '提示：地面右键**单击**开地块菜单、**拖动**才转视角；飞行中 W/S 是机头朝向，不是电梯。'
+      + '</div></div>';
+    ui.openModal(h, { size: 'sm', sameAs: 'controls-hint' });
+  };
 })();
