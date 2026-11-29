@@ -1452,6 +1452,58 @@ import './ui.js';
     return el;
   };
 
+  /* ============================================================
+   * v158.68（老板第 7 条「在屏幕边缘提示星球目前位置，一个游移的图标」）
+   * ------------------------------------------------------------
+   * 太空区专用：把罗盘算出来的 rel（水平 ±180°）/ elev（垂直 ±90°）
+   * 压到一个椭圆边框上 —— 星球的方位指向屏幕哪一边，图标就贴在那一侧。
+   * 归一化用 max(|nx|,|ny|)：于是图标永远落在**边框**上（不是中间乱飘），
+   * 只有方位变化时沿着边框游移，这才是"边缘指示"。
+   * ⚠️ 退化（星球在正上/正下方）时 rel 无意义，固定摆到顶部/底部。
+   * ============================================================ */
+  ui.renderPlanetMark = function (st) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('planet-mark');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'planet-mark';
+      el.style.cssText = 'position:absolute;z-index:1901;pointer-events:none;display:none;'
+        + 'transform:translate(-50%,-50%);font-size:12px;font-weight:800;color:#9fe8ff;'
+        + 'text-shadow:0 0 8px rgba(30,120,180,.95);white-space:nowrap;'
+        + 'background:rgba(10,18,28,.62);border:1px solid rgba(90,170,230,.5);'
+        + 'border-radius:12px;padding:3px 9px;';
+      root.appendChild(el);
+    }
+    if (!st || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none';
+      return el;
+    }
+    var nx = st.degenerate ? 0 : (st.rel / 90);
+    var ny = -(st.elev / 60);
+    if (!isFinite(nx)) nx = 0;
+    if (!isFinite(ny)) ny = 0;
+    nx = Math.max(-1, Math.min(1, nx));
+    ny = Math.max(-1, Math.min(1, ny));
+    var m = Math.max(Math.abs(nx), Math.abs(ny));
+    if (m > 1e-6) { nx /= m; ny /= m; }
+    el.style.left = (50 + nx * 45).toFixed(1) + '%';
+    el.style.top = (50 + ny * 40).toFixed(1) + '%';
+    /* v158.68：距离用**球心距**（那是"星球有多远"），不是相机到机体的距离；
+       高度角单列（太空里"星球在前方 37° 下方"比"正前"信息量大得多）。 */
+    var lab = (st.range != null && isFinite(st.range)) ? (Math.round(st.range) + 'm') : '';
+    var dirTxt = st.degenerate
+      ? (st.elev > 0 ? '正上方' : '正下方')
+      : (Math.abs(st.rel) < 3 ? '正前' : (st.rel > 0 ? '右 ' + Math.round(st.rel) + '°' : '左 ' + Math.round(-st.rel) + '°'));
+    var elevTxt = st.degenerate ? '' : (' · ' + (st.elev >= 0 ? '上方 ' : '下方 ') + Math.round(Math.abs(st.elev)) + '°');
+    el.innerHTML = '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;'
+      + 'background:#5fd8ff;box-shadow:0 0 10px #2fa8e0;margin-right:5px;'
+      + 'vertical-align:middle;"></span>🌍 ' + U.escape(dirTxt) + U.escape(elevTxt)
+      + (lab ? ' · ' + U.escape(lab) : '');
+    el.style.display = 'block';
+    return el;
+  };
+
   ui.renderFlyHud = function (v, nav) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
@@ -1525,8 +1577,25 @@ import './ui.js';
               ? ' · <span style="color:#8dffb0;">已着陆 · 按 F 下机</span>' : ''))))
       + '</div>'
       + _navHtml
+      /* v158.68：分区（近地/太空）+ 当前速度对应的目标高度 —— 玩家能看懂
+         "为什么它在自动升降"（速度决定高度），而不是以为高度坏了。 */
+      + (function () {
+        var f = (GAME.map3d && GAME.map3d._fly) || {};
+        var z = f.zone || 'ground';
+        if (z === 'space') {
+          return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度持续攀升'
+            + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
+            + '</div>';
+        }
+        var wa = (f.wantAgl || 0);
+        return '<div style="margin-top:4px;color:#8dffb0;">🌍 近地区 · 目标高度 '
+          + Math.round(wa) + ' m'
+          + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
+          + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
+          + '</div>';
+      })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + '鼠标 航向（压满可翻筋斗） · W/S ↑↓ 加减速 · A/D 转向 · Q/E 翻滚 · R 起降 · F 上下机</div>';
+      + 'W/S 加减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };

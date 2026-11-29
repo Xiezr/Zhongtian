@@ -53,7 +53,8 @@ const ok = (n, c, i) => { if (c) { pass++; console.log('✅ ' + n + (i ? ' · ' 
     if (!isFinite(M._surfRight.x)) M._surfRight.set(1, 0, 0);
     M._surfCamE1 = null; M._surfTilt = null;
     M._surfCamDist = 5.5; M.SURF_CAM_EL = 0.42; M._surfOrbitYaw = 0;
-    /* 造一个"停在旁边"的飞行器（离玩家 14m，正前方） */
+    /* 造一个"停在旁边"的飞行器（离玩家 **4m**，正前方）
+       v158.68：登机有 6m 距离限制（老板第 4 条），摆 14m 会被 flyBoard 正确拒绝 */
     const fwd = M._surfFwdW ? new THREE.Vector3(M._surfFwdW[0], M._surfFwdW[1], M._surfFwdW[2])
       : new THREE.Vector3(u[0], u[1], u[2]);
     const rad = new THREE.Vector3(u[0], u[1], u[2]);
@@ -61,7 +62,7 @@ const ok = (n, c, i) => { if (c) { pass++; console.log('✅ ' + n + (i ? ' · ' 
     if (fw.lengthSq() < 1e-8) fw.set(1, 0, 0);
     fw.normalize();
     const ship = new THREE.Vector3(u[0], u[1], u[2]).multiplyScalar(M.R + gh)
-      .addScaledVector(fw, 14).normalize();
+      .addScaledVector(fw, 4).normalize();
     const sgh = M._groundAtUnit([ship.x, ship.y, ship.z]) || 0;
     const sr = M.R + sgh + 1.2;
     M._fly.pos = [ship.x * sr, ship.y * sr, ship.z * sr];

@@ -180,29 +180,40 @@ const ang = (a, b) => {
   ok('③松手 1.5s 后相机追上机尾（残差 <12°）',
     catchDeg < 12, '残差=' + catchDeg.toFixed(1) + '°');
 
-  /* ---------- ④ A/D 接管时清掉鼠标指示 ---------- */
+  /* ---------- ④ v158.68 规则变更：鼠标不再产生任何飞行输入 ---------- */
   await setLevel(0, 200);
   await p.mouse.move(CX, CY); await p.waitForTimeout(120);
-  await p.mouse.move(CX + 280, CY - 120);   /* 产生 aim */
-  await p.waitForTimeout(300);
+  await p.mouse.move(CX + 280, CY - 120);
+  await p.waitForTimeout(400);
   const aimBefore = await p.evaluate(() => {
-    const f = GAME.map3d._fly; return { nx: Math.abs(f.nx || 0), r: f.rateYaw || 0 };
+    const f = GAME.map3d._fly;
+    const h0 = new THREE.Vector3(f.head[0], f.head[1], f.head[2]);
+    return { nx: Math.abs(f.nx || 0), ny: Math.abs(f.ny || 0),
+      aim: !!f.aim, r: f.rateYaw || 0, head: [h0.x, h0.y, h0.z] };
   });
+  await p.waitForTimeout(600);
+  const aimHold = await p.evaluate(() => {
+    const f = GAME.map3d._fly;
+    const h0 = new THREE.Vector3(f.head[0], f.head[1], f.head[2]);
+    return { nx: Math.abs(f.nx || 0), aim: !!f.aim, head: [h0.x, h0.y, h0.z] };
+  });
+  /* 鼠标在右上角停 1 秒：杆量恒 0、aim 恒空、机头几乎不动 */
+  const dHead = Math.acos(Math.max(-1, Math.min(1,
+    aimBefore.head[0] * aimHold.head[0] + aimBefore.head[1] * aimHold.head[1]
+    + aimBefore.head[2] * aimHold.head[2]))) * 180 / Math.PI;
+  ok('④鼠标不参与飞行：停在屏幕右上 1s，杆量=0、aim=null、机头变化 <3°（旧版是操纵杆）',
+    aimBefore.nx === 0 && aimHold.nx === 0 && aimBefore.aim === false
+      && aimHold.aim === false && dHead < 3,
+    '杆量=' + aimHold.nx.toFixed(2) + ' aim=' + aimHold.aim + ' Δ机头=' + dHead.toFixed(2) + '°');
+
+  /* A/D 仍独立工作：按住 0.6s 偏航率 >0.1 rad/s */
+  await p.mouse.move(CX, CY);
   await p.keyboard.down('a');
-  await p.waitForTimeout(320);
-  const aimAfter = await p.evaluate(() => {
-    const f = GAME.map3d._fly; return { nx: Math.abs(f.nx || 0), r: f.rateYaw || 0 };
-  });
+  await p.waitForTimeout(600);
+  const aOnly = await p.evaluate(() => ({ r: GAME.map3d._fly.rateYaw || 0 }));
   await p.keyboard.up('a');
-  /* v158.66 规则变更：姿态自由后鼠标是**操纵杆**（杆量 nx/ny 常驻），
-     A/D 与它可叠加 —— 旧版"A/D 清 aim"是为了防绝对指示把机头拉回去，
-     现在没有绝对指示了，清杆量反而等于抢玩家的手。 */
-  /* 鼠标在右侧 → 偏航率本来是负的；按住 A 之后必须**翻成正的**（A=左转叠加），
-     同时杆量不被清。这就是"可叠加"的可测形态（比 abs 大小更可靠）。 */
-  ok('④A/D 与鼠标可叠加：杆量不被清，偏航率被 A 从"右转"翻成"左转"',
-    aimBefore.nx > 0.2 && aimAfter.nx > 0.2 && aimBefore.r < -0.1 && aimAfter.r > 0.05,
-    '杆量 ' + aimBefore.nx.toFixed(2) + ' → ' + aimAfter.nx.toFixed(2)
-      + '，偏航率 ' + aimBefore.r.toFixed(2) + ' → ' + aimAfter.r.toFixed(2));
+  ok('④b A/D 独立生效：不带鼠标也能起偏航率（>0.15 rad/s）',
+    aOnly.r > 0.15, 'rateYaw=' + aOnly.r.toFixed(2));
 
   /* ---------- ⑤ 相机落点没被打破 ---------- */
   await setLevel(60, 200);

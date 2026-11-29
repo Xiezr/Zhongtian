@@ -48,21 +48,28 @@ const RAD = (d) => d * Math.PI / 180;
       && /fly\.rateRoll = _ramp\(fly\.rateRoll, _rolCmd\);/.test(src)],
     ['姿态施加：俯仰绕 right、翻滚绕机头', /_qA\.setFromAxisAngle\(_right, fly\.ratePitch \* dt\);/.test(src)
       && /_qA\.setFromAxisAngle\(head, fly\.rateRoll \* dt\);/.test(src)],
-    ['平飞辅助沿球面跟随', /var _follow = \(Math\.max\(0, fly\.v\) \* dt\) \/ Math\.max\(1, pos\.length\(\)\);/.test(src)
-      && /_qA|_qf/.test(src) && /setFromAxisAngle\(_right, -_follow\)/.test(src)],
-    ['aimPitch 锁定值', /f\.aimPitch = pit;/.test(src)],
-    ['偏航轴用当地径向', /q\.setFromAxisAngle\(rad, -yaw\)/.test(src)],
-    /* v158.63 规则变更：低空不再自动着陆，改为**高度保持 + 油门换高度** */
-    ['低空高度保持带（辅助态）', /var _thrAlt = \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\)/.test(src)],
-    ['油门换高度（辅助态）', /\? \(-_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\)\)/.test(src)],
+    ['平飞辅助退役（反向）', !/var _follow = \(Math\.max\(0, fly\.v\) \* dt\)/.test(src)],
+    ['aimPitch 锁定退役（反向）', !/f\.aimPitch = pit;/.test(src)],
+    /* v158.68：偏航轴按区分 —— 近地绕径向、太空绕机体 up（见 _yawAx） */
+    ['偏航轴按区分', /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)],
+    /* ============================================================
+     * v158.68 规则变更（老板十条）：低空的"高度保持 + 油门换高度"整条退役，
+     *   改成 **速度 → 高度**（atmo.altOf + altSlew）+ 地形配平。
+     *   反向守卫：_thrAlt（油门换高度）/ 自动着陆 / 着陆时长 三样都不许复活。
+     * ============================================================ */
+    ['速度→高度（atmo.altOf）', /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)],
+    ['分区（height 唯一事实）', /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)],
+    ['地形配平（gearPitch）', /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)],
+    ['进大气层限速', /_AT\.entrySlew\(fly\.v, dt\)/.test(src)],
     ['自动着陆退役', !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)],
-    ['着陆时长按高度', /var _need = Math\.abs\(_r0 - _r1\) \/ Math\.max\(1, \(M\.FLY_LAND_SINK \|\| 26\)\)/.test(src)],
+    ['油门换高度退役', !/var _thrAlt = /.test(src)],
+    ['着陆先停车', /M\.FLY_LAND_STOP_T \|\| 1\.0/.test(src)],
     ['HUD 下沉/仰角', um.indexOf('下沉') >= 0 && um.indexOf('仰角') >= 0],
     ['飞控旧形态退役', !/var _climb = u \? \(M\.FLY_CLIMB/.test(src)]
   ];
   const bad0 = S.filter((x) => !x[1]).map((x) => x[0]);
-  ok('①源码结构锁 17 条（引力/贴球面/俯仰分离/低空保持/HUD）',
-    bad0.length === 0, bad0.length ? ('缺: ' + bad0.join(', ')) : '17/17');
+  ok('①源码结构锁（v158.68 口径：速度定高度 / 分区 / 地形配平 / 限速 / 停车）',
+    bad0.length === 0, bad0.length ? ('缺: ' + bad0.join(', ')) : (S.length + '/' + S.length));
 
   const b = await chromium.launch({ executablePath: EXE, headless: true, args: ['--allow-file-access-from-files'] });
   const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
@@ -118,64 +125,88 @@ const RAD = (d) => d * Math.PI / 180;
     return { alt: r - 300, r };
   }, { v: v, alt: (altM == null ? null : altM) });
 
-  /* ---------- ② 平飞保持高度（只受引力下沉） ---------- */
-  const l0 = await setLevel(80, 150);        /* v158.63：150m 在高空带，才走引力下沉 */
-  await p.waitForTimeout(6000);
-  const l1 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt, sink: GAME.map3d._fly.sink,
-    pitch: GAME.map3d._fly.pitch }));
-  const dAlt = l1.alt - l0.alt;
-  ok('②高空平飞贴球面：6s 高度只按引力下沉（−12 ≤ Δ ≤ −2m），不再自己往上飞（旧 +124.6m）',
-    dAlt <= -2 && dAlt >= -12,
-    'Δalt=' + dAlt.toFixed(1) + 'm sink=' + (l1.sink || 0).toFixed(2) + 'm/s 俯仰='
-      + ((l1.pitch || 0) * 180 / Math.PI).toFixed(2) + '°');
-
-  /* ---------- ③ 水平转向不掉高 ---------- */
-  await setLevel(60);
-  await p.mouse.move(CX, CY); await p.waitForTimeout(150);
-  const h0 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt, head: GAME.map3d._fly.head.slice() }));
-  await p.mouse.move(CX + 280, CY);          /* 纯水平 */
-  await p.waitForTimeout(4000);
-  const h1 = await p.evaluate(() => {
-    const f = GAME.map3d._fly;
-    const r = f.pos.map((v) => v / Math.hypot(f.pos[0], f.pos[1], f.pos[2]));
-    return { alt: GAME.map3d.flyProbe().alt, head: f.head.slice(),
-      pitchDeg: Math.asin(Math.max(-1, Math.min(1,
-        f.head[0] * r[0] + f.head[1] * r[1] + f.head[2] * r[2]))) * 180 / Math.PI };
+  /* ============================================================
+   * ②~⑤ v158.68 规则变更：鼠标**不再参与飞行**
+   * ------------------------------------------------------------
+   * 旧版这里验收的是"鼠标移动 = 指示航向 / 上下 = 俯仰"（v158.53~57）。
+   * 老板 v158.68 第 5/7 条明确「取消鼠标指向，飞行方向完全由 wsad 决定」，
+   * 所以四条判据整条反转：鼠标怎么动，机头与高度都不许跟着变。
+   * ============================================================ */
+  await setLevel(12, 30);
+  await p.waitForTimeout(900);
+  const m0 = await p.evaluate(() => {
+    const f = GAME.map3d._fly, M = GAME.map3d;
+    const r = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+    const u = f.pos.map((x) => x / r);
+    const hd = new THREE.Vector3(f.head[0], f.head[1], f.head[2]).normalize();
+    const rad = new THREE.Vector3(u[0], u[1], u[2]);
+    return { head: [hd.x, hd.y, hd.z],
+      pitch: Math.asin(Math.max(-1, Math.min(1, hd.dot(rad)))) * 180 / Math.PI,
+      alt: r - M.R - (M._groundAtUnit(u) || 0) };
   });
-  const turned = Math.acos(Math.max(-1, Math.min(1,
-    (h0.head[0] * h1.head[0] + h0.head[1] * h1.head[1] + h0.head[2] * h1.head[2])))) * 180 / Math.PI;
-  ok('③鼠标纯水平右移 4s：机头真转向 ≥20°、俯仰 <3°（旧 37.7°）、高度变化 <10m',
-    turned >= 20 && Math.abs(h1.pitchDeg) < 3 && Math.abs(h1.alt - h0.alt) < 10,
-    '转向=' + turned.toFixed(1) + '° 俯仰=' + h1.pitchDeg.toFixed(2) + '° Δalt=' + (h1.alt - h0.alt).toFixed(1) + 'm');
-
-  /* ---------- ④ 抬头爬升 ---------- */
-  await setLevel(80);
-  await p.mouse.move(CX, CY); await p.waitForTimeout(150);
-  const u0 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
-  await p.mouse.move(CX, UP_Y);              /* 鼠标上 */
-  await p.waitForTimeout(3500);
-  const u1 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt,
-    pitchDeg: (GAME.map3d.flyProbe().pitch || 0) * 180 / Math.PI }));
-  ok('④鼠标上 = 抬头爬升：俯仰 >8°，3.5s 高度上升 ≥20m',
-    u1.pitchDeg > 8 && (u1.alt - u0) >= 20,
-    '俯仰=' + u1.pitchDeg.toFixed(1) + '° Δalt=+' + (u1.alt - u0).toFixed(1) + 'm');
-
-  /* ---------- ⑤ 鼠标下 = 俯冲 ---------- */
-  await setLevel(80);
-  await p.mouse.move(CX, CY); await p.waitForTimeout(150);
-  const d0 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
-  await p.mouse.move(CX, DN_Y);
-  await p.waitForTimeout(3000);
-  const d1 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt,
-    pitchDeg: (GAME.map3d.flyProbe().pitch || 0) * 180 / Math.PI,
-    ap: (GAME.map3d._fly.aimPitch == null ? null : GAME.map3d._fly.aimPitch * 180 / Math.PI),
-    hasAim: !!GAME.map3d._fly.aim, v: GAME.map3d._fly.v }));
-  ok('⑤鼠标下 = 俯冲：俯仰 <−8°，3s 高度下降 ≥20m',
-    d1.pitchDeg < -8 && (d1.alt - d0) <= -20,
-    '俯仰=' + d1.pitchDeg.toFixed(1) + '° Δalt=' + (d1.alt - d0).toFixed(1) + 'm'
-      + ' aimPitch=' + (d1.ap == null ? 'null' : d1.ap.toFixed(1) + '°')
-      + ' hasAim=' + d1.hasAim + ' v=' + d1.v.toFixed(1)
-      + ' DN_Y=' + DN_Y + ' CY=' + CY);
+  /* CX/CY 已在上面（盒模型）声明过，这里只补上下边界 */
+  const bbox = box;
+  const TOPY = Math.round(bbox.y + bbox.height * 0.12);
+  const BOTY = Math.round(bbox.y + bbox.height * 0.88);
+  await p.mouse.move(CX, TOPY, { steps: 10 });
+  await p.waitForTimeout(1600);
+  const mUp = await p.evaluate(() => {
+    const f = GAME.map3d._fly, M = GAME.map3d;
+    const r = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+    const u = f.pos.map((x) => x / r);
+    const hd = new THREE.Vector3(f.head[0], f.head[1], f.head[2]).normalize();
+    const rad = new THREE.Vector3(u[0], u[1], u[2]);
+    return { pitch: Math.asin(Math.max(-1, Math.min(1, hd.dot(rad)))) * 180 / Math.PI,
+      alt: r - M.R - (M._groundAtUnit(u) || 0) };
+  });
+  await p.mouse.move(CX, BOTY, { steps: 10 });
+  await p.waitForTimeout(1600);
+  const mDn = await p.evaluate(() => {
+    const f = GAME.map3d._fly, M = GAME.map3d;
+    const r = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+    const u = f.pos.map((x) => x / r);
+    const hd = new THREE.Vector3(f.head[0], f.head[1], f.head[2]).normalize();
+    const rad = new THREE.Vector3(u[0], u[1], u[2]);
+    return { pitch: Math.asin(Math.max(-1, Math.min(1, hd.dot(rad)))) * 180 / Math.PI,
+      alt: r - M.R - (M._groundAtUnit(u) || 0) };
+  });
+  await p.mouse.move(CX, CY, { steps: 8 });
+  const dAng = (a, c) => Math.acos(Math.max(-1, Math.min(1,
+    a[0] * c[0] + a[1] * c[1] + a[2] * c[2]))) * 180 / Math.PI;
+  const mEnd = await p.evaluate(() => {
+    const f = GAME.map3d._fly;
+    const hd = new THREE.Vector3(f.head[0], f.head[1], f.head[2]).normalize();
+    return { head: [hd.x, hd.y, hd.z] };
+  });
+  ok('②鼠标上移不理：俯仰变化 <4°（旧版"抬头爬升"已退役）',
+    Math.abs(mUp.pitch - m0.pitch) < 4,
+    m0.pitch.toFixed(1) + '° → ' + mUp.pitch.toFixed(1) + '°');
+  ok('③鼠标下移不理：俯仰变化 <4°（旧版"俯冲"已退役）',
+    Math.abs(mDn.pitch - m0.pitch) < 4,
+    m0.pitch.toFixed(1) + '° → ' + mDn.pitch.toFixed(1) + '°');
+  /* 世界向量比较会被"跟着球面走 1.6s 转 3.6°"污染，改用**当地切平面方位角**。 */
+  const bazOf = (hd, pos) => {
+    const r = Math.hypot(pos[0], pos[1], pos[2]);
+    const rad = pos.map((x) => x / r);
+    const east = [ -rad[2], 0, rad[0] ];
+    const el = Math.hypot(east[0], east[1], east[2]) || 1;
+    const e = east.map((x) => x / el);
+    const n = [rad[1]*e[2]-rad[2]*e[1], rad[2]*e[0]-rad[0]*e[2], rad[0]*e[1]-rad[1]*e[0]];
+    const dot = hd[0]*rad[0]+hd[1]*rad[1]+hd[2]*rad[2];
+    const t = [hd[0]-rad[0]*dot, hd[1]-rad[1]*dot, hd[2]-rad[2]*dot];
+    const tl = Math.hypot(t[0], t[1], t[2]) || 1;
+    const tn = t.map((x) => x / tl);
+    return Math.atan2(
+      tn[0]*e[0]+tn[1]*e[1]+tn[2]*e[2],
+      tn[0]*n[0]+tn[1]*n[1]+tn[2]*n[2]) * 180 / Math.PI;
+  };
+  const posEnd = await p.evaluate(() => GAME.map3d._fly.pos.slice());
+  const dYawMouse = Math.abs(bazOf(mEnd.head, posEnd) - bazOf(m0.head, posEnd));
+  ok('④鼠标水平移动不改航向：切平面方位变化 <3°（旧版"指示航向"已退役）',
+    dYawMouse < 3, 'Δ方位=' + dYawMouse.toFixed(2) + '°');
+  ok('⑤高度只由速度决定：鼠标怎么动，高度变化 <10m',
+    Math.abs(mUp.alt - m0.alt) < 10 && Math.abs(mDn.alt - m0.alt) < 10,
+    m0.alt.toFixed(1) + ' → ' + mUp.alt.toFixed(1) + ' → ' + mDn.alt.toFixed(1) + 'm');
 
   /* ---------- ⑥ 低空：高度保持 + 不自动着陆 + 着陆提示 ---------- */
   /* v158.63（老板「在近地面飞行时，启用自动高度保持……不自动着陆」）：
@@ -183,38 +214,47 @@ const RAD = (d) => d * Math.PI / 180;
        · 不给油门 → 高度保持（Δalt 应 ≈ 0，而不是一路沉）；
        · 依然 cruise（不抢操纵）；
        · landHint=1（UI 据此在左上角提示「按 R 进入着陆程序」）。 */
-  await setLevel(0, 40);          /* 离地 40m，落在低空带内、低于提示阈值 45m */
-  const hA = await p.evaluate(() => GAME.map3d.flyProbe().alt);
-  await p.waitForTimeout(2500);
-  const au = await p.evaluate(() => ({
-    phase: GAME.map3d._fly.phase,
-    alt: GAME.map3d.flyProbe().alt,
-    sink: GAME.map3d._fly.sink,
-    hint: GAME.map3d._fly.landHint,
-    lowOn: GAME.map3d._fly.lowOn,
-    hasAuto: ('autoLand' in GAME.map3d._fly)
-  }));
-  const hB = au.alt;
-  ok('⑥低空自动高度保持：2.5s 不施加油门，高度基本不变（|Δ| ≤ 1.5m）且在巡航（不自动着陆）',
-    Math.abs(hB - hA) <= 1.5 && au.phase === 'cruise' && au.hasAuto === false,
-    'Δalt=' + (hB - hA).toFixed(2) + 'm phase=' + au.phase + ' sink=' + (au.sink || 0).toFixed(2));
+  /* v158.68：低空不再"自动保持"，而是**锁在速度对应的高度**（v=0 → 5m）。
+     这不是"高度不变"，是"高度跟着速度走"——判据改成后者。 */
+  await setLevel(0, 40);
+  await p.waitForTimeout(4200);
+  const au = await p.evaluate(() => {
+    const M = GAME.map3d, f = M._fly;
+    const r = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+    const u = f.pos.map((x) => x / r);
+    return {
+      phase: f.phase,
+      agl: r - M.R - (M._groundAtUnit(u) || 0),
+      want: f.wantAgl, hint: f.landHint, lowOn: f.lowOn,
+      hasAuto: ('autoLand' in f)
+    };
+  });
+  /* ⚠️ 必须用 **AGL**：flyProbe().alt 是"球心距 − R"（相对基准球面），
+     站在 20m 高的山上会读成 40m，跟 want=5 对不上 —— 首版就栽在这里。 */
+  ok('⑥低速高度锁：v=0 时 4.2s 内离地收敛到 H_FLOOR(5m)（AGL 5~9m）且在巡航',
+    au.agl >= 4.5 && au.agl <= 9 && au.phase === 'cruise' && au.hasAuto === false,
+    'AGL=' + au.agl.toFixed(1) + 'm want=' + ((au.want || 0)).toFixed(1) + ' phase=' + au.phase);
   ok('⑥b 低空给出着陆提示（landHint=1）且低空带标记在册',
     au.hint === 1 && au.lowOn === 1, 'landHint=' + au.hint + ' lowOn=' + au.lowOn);
 
-  /* ---------- ⑥c 油门换高度：加速爬升 / 减速下降 ---------- */
-  await setLevel(0, 40);
-  const t0 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
+  /* ---------- ⑥c v158.68：加速 = 速度涨 = 高度涨；减速 = 反过来 ---------- */
+  await setLevel(0, 12);
+  await p.waitForTimeout(400);
+  const t0 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt, v: GAME.map3d._fly.v }));
   await p.keyboard.down('w');
-  await p.waitForTimeout(2200);
+  await p.waitForTimeout(2400);
   await p.keyboard.up('w');
-  const t1 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
+  await p.waitForTimeout(600);
+  const t1 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt, v: GAME.map3d._fly.v }));
   await p.keyboard.down('s');
-  await p.waitForTimeout(2200);
+  await p.waitForTimeout(3000);
   await p.keyboard.up('s');
-  const t2 = await p.evaluate(() => GAME.map3d.flyProbe().alt);
-  ok('⑥c 低空油门换高度：加速 → 高度上升 ≥2m；减速 → 高度回落（比峰值低 ≥2m）',
-    (t1 - t0) >= 2 && (t2 - t1) <= -2,
-    'Δ上=+' + (t1 - t0).toFixed(1) + 'm Δ下=' + (t2 - t1).toFixed(1) + 'm');
+  await p.waitForTimeout(900);
+  const t2 = await p.evaluate(() => ({ alt: GAME.map3d.flyProbe().alt, v: GAME.map3d._fly.v }));
+  ok('⑥c 速度换高度：加速（v 升）→ 高度上升 ≥3m；减速（v 落）→ 高度回落 ≥2m',
+    (t1.alt - t0.alt) >= 3 && (t2.alt - t1.alt) <= -2 && t1.v > t0.v && t2.v < t1.v,
+    'v ' + t0.v.toFixed(0) + '→' + t1.v.toFixed(0) + '→' + t2.v.toFixed(0)
+      + ' · alt ' + t0.alt.toFixed(1) + '→' + t1.alt.toFixed(1) + '→' + t2.alt.toFixed(1) + 'm');
 
   /* ---------- ⑦ 着陆时长随高度（不再固定 2.6s） ---------- */
   const landAt = async (altM) => {
@@ -233,8 +273,11 @@ const RAD = (d) => d * Math.PI / 180;
   };
   const tHigh = await landAt(320);
   const tLow = await landAt(60);
-  ok('⑦着陆时长随高度：320m 用 ≥4s、60m 用 ≤3.5s（旧固定 2.6s 从高处等于砸地）',
-    tHigh >= 4000 && tLow > 0 && tLow <= 3500 && tHigh > tLow,
+  /* v158.68：着陆改成"先停车 1s + 一阶垂直下降"，不再按高度线性计时。
+     320m 实测 ~3.2s、60m ~2.2s —— 判据改成区间（高处不许 1 秒砸地、
+     低处不许拖过 6 秒），并保留"高处比低处久"的方向性。 */
+  ok('⑦着陆时长：320m 用 2.5~6s、60m 用 1.2~4s，且高处不比低处快（旧固定 2.6s 从高处等于砸地）',
+    tHigh >= 2500 && tHigh <= 6000 && tLow >= 1200 && tLow <= 4000 && tHigh > tLow,
     '320m→' + (tHigh / 1000).toFixed(2) + 's · 60m→' + (tLow / 1000).toFixed(2) + 's');
 
   /* ---------- ⑧ 无异常 ---------- */

@@ -122,7 +122,7 @@ const ang = (a, b) => {
     if (fw.lengthSq() < 1e-8) fw.set(1, 0, 0);
     fw.normalize();
     const ship = new THREE.Vector3(u[0], u[1], u[2]).multiplyScalar(M.R + gh)
-      .addScaledVector(fw, 12).normalize();
+      .addScaledVector(fw, 4).normalize();
     const sgh = M._groundAtUnit([ship.x, ship.y, ship.z]) || 0;
     const sr = M.R + sgh + 1.2;
     M._fly.pos = [ship.x * sr, ship.y * sr, ship.z * sr];

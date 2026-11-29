@@ -12814,7 +12814,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
     var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+      'atmo', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -51710,7 +51710,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_CAM_MIX = 0\.3;/.test(src)
         && /M\.FLY_TAKEOFF_T = 2\.4;/.test(src)
         && /M\.FLY_LAND_T = 2\.6;/.test(src)
-        && /M\.FLY_TAKEOFF_V = 62;/.test(src)
+        /* v158.68 规则变更：起飞结束速度 62→12（62 对应离地 231m，是从地面
+           起飞却直接冲出大气层）；改为落在近地巡航带里。 */
+        && /M\.FLY_TAKEOFF_V = 12;/.test(src)
         /* v158.63 规则变更：低空改"自动高度保持 + 油门换高度"，自动着陆退役 */
         && /M\.FLY_LOW_ALT = 90;/.test(src)
         && /M\.FLY_THR_ALT = 2\.2;/.test(src)
@@ -51727,7 +51729,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            v158.63：autoLand 随自动着陆退役，补 turnRate/altRate/lowOn/parkWant/landHint。 */
         && /aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,/.test(src)
         && /pitch: 0, sink: 0, holdR: null, camTail: null,/.test(src)
-        && /turnRate: 0, altRate: 0, lowOn: 0, parkWant: null, landHint: 0/.test(src)
+        && /takeoffR0: null, parkWant: null, turnRate: 0, altRate: 0, lowOn: 0,/.test(src)
+        /* v158.68：分区 / 档位 / 进入大气层窗口 / 地形配平 / 相机环绕 / 导航 */
+        && /zone: 'ground', thrT: 0, thrN: 0, entryT: 0, entryV0: null,/.test(src)
+        && /gearPitch: 0, levelMix: 1, levelAt: 0, wantAgl: 0,/.test(src)
+        && /camOrbit: 0, camPitchOff: 0, goto: null, gotoAt: 0,/.test(src)
+        /* v158.68 新出口：速度→高度模型 + 目标寻路 */
+        && /GAME\.atmo/.test(src)
+        && /M\.flyGoto = function \(dir\)/.test(src)
+        && /M\.flyGotoCity = function \(\)/.test(src)
         && !/autoLand: 0/.test(src)
         && /M\.flyLaunch = function \(/.test(src)
         && /M\.flyLand = function \(/.test(src)
@@ -51755,8 +51765,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     check('§623②（v158.63 口径）速度通道不变；转向走角加速度控制器（建立/回收/封顶）；右键拖只改目标', (function () {
       var src = _m3d608;
       var tick = src.slice(src.indexOf('function _tickFlight'), src.indexOf('M.flyTick = _tickFlight'));
-      return /if \(w \|\| u \|\| r\) fly\.v \+= \(M\.FLY_ACCEL \|\| 48\) \* dt/.test(src)
-        && /if \(s \|\| dn \|\| l\) fly\.v -= \(M\.FLY_ACCEL \|\| 48\) \* dt/.test(src)
+      /* v158.68 规则变更（老板「加减速太迅猛了」）：连续加速 FLY_ACCEL 退役，
+         改**档位脉冲** —— 按住每 0.14s 一档，增量 atmo.tier(第几次) = 1/2/3/5。 */
+      return /var _thrIn = \(w \|\| u \|\| r\) \? 1 : \(\(s \|\| dn \|\| l\) \? -1 : 0\);/.test(src)
+        && /var _tier = \(GAME\.atmo && GAME\.atmo\.tier\) \? GAME\.atmo\.tier\(fly\.thrN\) : 1;/.test(src)
+        && /fly\.thrT = 0; fly\.thrN = 0;/.test(src)
         /* 规则变更：无外力恒速，FLY_DECAY 不许回来 */
         && !/FLY_DECAY/.test(tick)
         /* 规则变更：↑↓ 电梯整条退役（旧的 _climb 半径改法不许复活） */
@@ -51767,8 +51780,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            改成**三轴角速度命令** —— A/D 偏航、鼠标横向偏航/纵向俯仰、Q/E 翻滚。 */
         && /if \(a && !d\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
         && /if \(d && !a\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /_yawCmd -= \(fly\.nx \|\| 0\) \* \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /_pitCmd -= \(fly\.ny \|\| 0\) \* \(M\.FLY_PITCH_RATE_MAX \|\| 1\.15\);/.test(src)
+        /* v158.68 规则变更（老板「取消鼠标指向，飞行方向完全由 wsad 决定」）：
+           鼠标杆量整条退役 —— 反向断言禁止复活。 */
+        && !/_yawCmd -= \(fly\.nx/.test(src)
+        && !/_pitCmd -= \(fly\.ny/.test(src)
+        && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
         && /if \(q && !e\) _rolCmd -= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
         /* ② 角加速度限幅：建立/回收各一条 —— "按下去"不等于"已经转到位" */
         && /var step = \(Math\.abs\(want\) < 1e-4 \? _dec : _acc\) \* dt;/.test(src)
@@ -51778,7 +51794,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /fly\.turnRate = fly\.rateYaw;/.test(src)
         /* ③ 只转切向（水平面内）；横滚跟**真实角速度**而不是按键 */
         /* 姿态施加：偏航绕机体 up、俯仰绕 right、翻滚绕机头（三条都是真转） */
-        && /_qA\.setFromAxisAngle\(_bank, fly\.rateYaw \* dt\);/.test(src)
+        /* v158.68：近地面偏航绕**径向**（纯水平，俯仰不被顺手改），太空绕机体 up */
+        && /_qA\.setFromAxisAngle\(_yawAx, fly\.rateYaw \* dt\);/.test(src)
         && /_qA\.setFromAxisAngle\(_right, fly\.ratePitch \* dt\);/.test(src)
         && /_qA\.setFromAxisAngle\(head, fly\.rateRoll \* dt\);/.test(src)
         /* 反向：旧的「只绕径向转切向」不许复活（那正是俯仰做不了的原因） */
@@ -51788,18 +51805,20 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && !/var _yawDir = a \? 1 : -1;/.test(src)
         && !/M\.FLY_AIM_RATE\s*=/.test(src)
         && !/head\.applyAxisAngle\(radial, _rollDir/.test(src)
-        /* 右键拖**只改目标航向**（1:1 拧机头已退役）；拖动从 aim 起累加 */
-        && /M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
+        /* v158.68 规则变更（老板「右键可以调整相机观察方向，但不影响飞行控制」）：
+           右键从"改目标航向"改成"只累加相机环绕偏移" —— 反向禁止再写航向。 */
+        && /_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(src)
+        && /_fly68\.camPitchOff = Math\.max\(-0\.9, Math\.min\(0\.9,/.test(src)
+        && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
-        && /var _fh = M\._fly\.aim \? _flyVec\(M\._fly\.aim\)\.normalize\(\)/.test(src)
         /* 速度瞬时对齐机头（唯一提交出口）+ 位置沿机头推进 */
         && /fly\.vel = \[head\.x, head\.y, head\.z\];/.test(src)
         && /pos\.addScaledVector\(head, fly\.v \* dt\)/.test(src)
         && /M\._bankAngle = Math\.acos/.test(src)
         && /M\._flyNav = M\._flyNavState\(\);/.test(src)
-        /* v158.55 的机体基拖动仍在岗：旧 radial 退化轴不许复活 */
-        && /var _fright = new THREE\.Vector3\(\)\.crossVectors\(_fh, _fu\)\.normalize\(\);/.test(src)
-        && /_qLook\.setFromAxisAngle\(_fright, -_dy \* _K\);/.test(src)
+        /* v158.68：右键不再拧机头（机体基拖动整条退役）—— 反向守两件事：
+           旧 radial 退化轴不许复活，且机油门/机头一律不由鼠标写。 */
+        && !/var _fright = new THREE\.Vector3\(\)\.crossVectors\(_fh, _fu\)\.normalize\(\);/.test(src)
         && !/crossVectors\(_frad, _fh\)/.test(src)
         && !/_fh\.applyAxisAngle\(_frad, -_dx/.test(src)
         /* 位置反算写回旧相机状态机（地表交班/探针唯一接口） */
@@ -51835,7 +51854,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\._flyAimAt = function \(px, py\)/.test(src)
         && /ui\.renderFlyCross = function \(/.test(_um608)
         /* v158.66：文案补 Q/E 翻滚与「压满可翻筋斗」（俯仰不再封顶） */
-        && /鼠标 航向（压满可翻筋斗） · W\/S ↑↓ 加减速 · A\/D 转向 · Q\/E 翻滚 · R 起降/.test(_um608)
+        /* v158.68：文案按新模型重写（速度定高度 / 右键只转相机 / G 导航） */
+        && /W\/S 加减速（速度定高度） · A\/D 转向 · 右键 转相机 · G 回本城 · R 起降/.test(_um608)
         /* 反向断言：空格不再有飞行语义 */
         && !/e\.code === 'Space'/.test(_mn608)
         && /e\.code === 'KeyR'/.test(_mn608)
@@ -51934,33 +51954,27 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_LAND_HINT_ALT = 45;/.test(src)
         && /M\.FLY_LAND_SINK = 26;/.test(src)
         && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
-        /* v158.66 规则变更：高度不再「一律贴球面」（那等于把俯仰锁死）——
-           只有**平飞辅助**（机头接近水平且没压杆）才沿球面跟随、保高；
-           压杆俯仰就完全交给机头（自由爬升/俯冲）。 */
-        && /M\.FLY_ASSIST = 1;/.test(src)
-        && /M\.FLY_ASSIST_LEVEL = 0\.30;/.test(src)
-        && /var _assist = !!\(M\.FLY_ASSIST\) && !_pitchCmdOn/.test(src)
-        && /var _follow = \(Math\.max\(0, fly\.v\) \* dt\) \/ Math\.max\(1, pos\.length\(\)\);/.test(src)
-        && /setFromAxisAngle\(_right, -_follow\)/.test(src)
-        && /_holdR -= fly\.altRate \* dt;/.test(src)
-        && /pos\.setLength\(_holdR\);/.test(src)
-        /* 低空辅助态：油门换高度（加速=负下沉=爬升），一阶跟随 */
-        && /var _thrAlt = \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\)/.test(src)
-        && /\? \(-_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\)\)/.test(src)
-        && /fly\.altRate = \(fly\.altRate \|\| 0\) \+ \(_thrAlt - \(fly\.altRate \|\| 0\)\)/.test(src)
-        /* 反向：「切向×cos + 径向×sin 重建机头」整条退役（俯仰封顶的元凶） */
-        && !/head\.copy\(_tanH\)/.test(src)
-        && !/var _sinkFree = /.test(src)
-        && /var _thrDir = \(w \|\| u \|\| r\) \? 1 : \(\(s \|\| dn \|\| l\) \? -1 : 0\);/.test(src)
-        /* v158.66 规则变更：俯仰不再"切向×cos + 径向×sin 重建机头"（那会封顶且
-           松手回正）。现在 head/up 自由正交，俯仰就是绕 right 轴转出来的 ——
-           这里改成反向证据：旧的重建式与 aimPitch 锁定都不许复活。 */
-        && !/multiplyScalar\(Math\.cos\(_p0\)\)/.test(src)
-        && !/var _aimPitch = \(fly\.aim && fly\.aimPitch != null\)/.test(src)
-        /* 偏航轴改当地径向（原来绕机体 up 会把机头带出切平面） */
-        && /q\.setFromAxisAngle\(rad, -yaw\)/.test(src)
-        /* 着陆时长随高度（R 触发的程序；自动触发已退役） */
-        && /var _need = Math\.abs\(_r0 - _r1\) \/ Math\.max\(1, \(M\.FLY_LAND_SINK \|\| 26\)\)/.test(src)
+        /* ============================================================
+         * v158.68 规则变更（老板十条）：高度不再由"平飞辅助/自由俯仰"决定，
+         *   改成 **速度 → 高度**（atmo.altOf）+ **地形贴合**（gearPitch/levelMix）。
+         *   反向三条：平飞辅助(_follow) / 油门换高度(_thrAlt) / 着陆时长(_need)
+         *   全部退役 —— 它们各自代表一个旧模型，留着就会跟新通道打架。
+         * ============================================================ */
+        && /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)
+        && /var _newAgl = _AT \? _AT\.altSlew\(_curAgl, _wantAgl, dt\)/.test(src)
+        && /_holdR = _terr \+ _newAgl;/.test(src)
+        && /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
+        && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
+        && /fly\.gearSmooth = \(_AT && _AT\.smooth\)/.test(src)
+        && /var _tgtP = _gear;/.test(src)
+        && /_AT\.levelMix\(_since\)/.test(src)
+        /* 反向：旧三条通道不许复活 */
+        && !/var _follow = \(Math\.max\(0, fly\.v\) \* dt\)/.test(src)
+        && !/var _thrAlt = /.test(src)
+        && !/var _need = Math\.abs\(_r0 - _r1\)/.test(src)
+        /* 进大气层限速窗口 */
+        && /fly\.entryT = M\.FLY_ENTRY_WIN \|\| 1\.6;/.test(src)
+        && /fly\.v = _AT \? _AT\.entrySlew\(fly\.v, dt\) : fly\.v;/.test(src)
         /* 不再自动抢操纵：tick 里没有任何自动 flyLand 调用 */
         && !/M\.flyLand\(\);\s*\n\s*\}\s*\n\s*_commitFlight/.test(src)
         && /fly\.landHint = / .test(src)
@@ -51971,20 +51985,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /下沉/.test(_um608) && /仰角/.test(_um608);
     })());
 
-    check('§623⑦（v158.63 口径）行为下限由 p_fly_v15857 承担：平飞/转向/爬升/俯冲/低空保持/油门换高度全带下限', (function () {
+    check('§623⑦ v158.68：行为下限由 p_fly_v15857 承担（鼠标不参与 / 速度定高度 / 着陆时长）', (function () {
       var pr = _r608('.workbuddy/tools/probe/p_fly_v15857.js');
-      var sh = _r608('.workbuddy/tools/probe/p_fly_v15857_shot.js');
-      return /dAlt <= -2 && dAlt >= -12/.test(pr)          /* 高空平飞：只按引力沉，不许飞涨 */
-        && /turned >= 20 && Math\.abs\(h1\.pitchDeg\) < 3/.test(pr) /* 水平转向不掉高 */
-        && /u1\.pitchDeg > 8 && \(u1\.alt - u0\) >= 20/.test(pr)     /* 抬头爬升 */
-        && /d1\.pitchDeg < -8 && \(d1\.alt - d0\) <= -20/.test(pr)   /* 俯冲 */
-        /* v158.63 规则变更：自动着陆退役 → 低空高度保持 + 提示 + 油门换高度 */
-        && /Math\.abs\(hB - hA\) <= 1\.5 && au\.phase === 'cruise' && au\.hasAuto === false/.test(pr)
-        && /au\.hint === 1 && au\.lowOn === 1/.test(pr)
-        && /\(t1 - t0\) >= 2 && \(t2 - t1\) <= -2/.test(pr)
-        && /tHigh >= 4000 && tLow > 0 && tLow <= 3500 && tHigh > tLow/.test(pr) /* 时长随高度 */
-        && (pr.match(/ok\('/g) || []).length >= 9
-        && /v15857-A-level-flight\.png/.test(sh);
+      /* v158.68 规则变更：v158.57 的"引力下沉 / 鼠标指示 / 油门换高度"全部退役，
+         判据整条改成新口径 —— 鼠标四向不响应 + 高度只由速度 + 着陆时长区间。 */
+      return /鼠标上移不理/.test(pr)
+        && /鼠标下移不理/.test(pr)
+        && /鼠标水平移动不改航向/.test(pr)
+        && /高度只由速度决定/.test(pr)
+        && /低速高度锁/.test(pr)
+        && /速度换高度/.test(pr)
+        && /tHigh >= 2500 && tHigh <= 6000/.test(pr)
+        && (pr.match(/ok\('/g) || []).length >= 9;
     })());
 
     /* ============================================================
@@ -52002,7 +52014,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
          由 turnRate 积分 —— 判据改成"输入 → 期望角速度"这一段。 */
       return /if \(a && !d\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
         && /if \(d && !a\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /_qA\.setFromAxisAngle\(_bank, fly\.rateYaw \* dt\);/.test(src)
+        /* v158.68：偏航轴按区分（近地绕径向、太空绕机体 up） */
+        && /_qA\.setFromAxisAngle\(_yawAx, fly\.rateYaw \* dt\);/.test(src)
         /* A/D 接管方向时清鼠标指示，否则 aim 下一帧把机头拉回 */
         /* v158.66 规则变更：A/D 不再清鼠标杆量（杆量与按键可叠加；
            清掉等于抢玩家的手）—— 反向断言禁止复活。 */
@@ -52024,9 +52037,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
             && /dSide > 0\.05/.test(pr)            /* D 右转 */
             && /lagDeg >= 4/.test(pr)              /* 相机滞后下限 */
             && /catchDeg < 12/.test(pr)            /* 松手追上 */
-            /* v158.66：A/D 不再清鼠标杆量（操纵杆可与按键叠加）——
-               判据改成「杆量保留 + 偏航率被 A 从右转翻成左转」。 */
-            && /aimBefore\.nx > 0\.2 && aimAfter\.nx > 0\.2 && aimBefore\.r < -0\.1 && aimAfter\.r > 0\.05/.test(pr)
+            /* v158.68 规则变更：鼠标杆量整条退役 —— 判据改成
+               「鼠标停在角落 1s 杆量=0、机头不动」+「A/D 不带鼠标也能起偏航率」。 */
+            && /鼠标不参与飞行/.test(pr)
+            && /A\/D 独立生效/.test(pr)
             && /v15858-B-turning\.png/.test(sh);
         })();
     })());
@@ -52235,10 +52249,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            _commitFlight 每帧按位置重写、整个盖掉 —— 实测 1 秒一圈也纹丝不动） */
         && /function _spinPose\(ang\)/.test(src)
         && /if \(M\._surf === false && _onShipNow && _onShipNow\(\)\) _spinPose\(_spinAng\);/.test(src)
-        /* ② 低空高度保持：油门 → 竖直速率；一阶跟随；俯仰项保留 */
-        && /var _thrAlt = \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\)/.test(src)
-        && /\? \(-_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\)\)/.test(src)
-        && /_holdR -= fly\.altRate \* dt;/.test(src)
+        /* ② v158.68 规则变更：低空"油门换高度"退役，改**速度 → 高度**
+           （atmo.altOf + altSlew）—— 反向禁止旧的 _thrAlt 通道复活。 */
+        && /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)
+        && /_AT\.altSlew\(_curAgl, _wantAgl, dt\)/.test(src)
+        && !/var _thrAlt = /.test(src)
         /* ③ 自动着陆退役 + 提示位 + R 起降 */
         && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
         && /fly\.landHint = /.test(src)
@@ -52246,8 +52261,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /按 R/.test(_um608) && /着陆程序/.test(_um608)
         && /e\.code === 'KeyR'/.test(_mn608)
         && !/e\.code === 'Space'/.test(_mn608)
-        /* ④ boarded 输入冻结：鼠标指示 / 右键拖 / 冻结分支都拦住 */
-        && /f\.phase === 'boarded' \|\| M\._rmbLook/.test(src)
+        /* ④ boarded 输入冻结：v158.68 起鼠标整条不参与飞行，冻结改由
+           _flyAimAt 的"清零出口" + 右键分支的 phase 守卫保证。 */
+        && /f\.aim = null; f\.aimPitch = null; f\.nx = 0; f\.ny = 0;\s*\n    return null;/.test(src)
         && /M\._fly\.phase !== 'boarded'/.test(src)
         && /fly\.aim = null; fly\.aimPitch = null;\s*\/\* v158\.63/.test(src)
         /* ⑤ 转向控制器三件套 */
@@ -52578,72 +52594,72 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /altMean: r - R,/.test(src);
   })(), 'alt=离地 · altMean=球面');
 
-  check('§629④ 三轮实机探针在册：俯仰跟随 / 起飞不穿地 / 油门控高 三条下限都在脚本里', (function () {
+  check('§629④ 三轮实机探针在册：鼠标不控俯仰 / 起飞不穿地 / 高度收敛三条下限都在脚本里', (function () {
     var pr = _r608('.workbuddy/tools/probe/p_nms_v15865.js');
-    return /R1-B2c 俯仰带动视线/.test(pr)
-      && /cv0\.camDown - cv1\.camDown\) > 20/.test(pr)
+    /* v158.68：R1-B2c 从"俯仰带动视线"反转成"鼠标不控俯仰"（老板第 5 条）；
+       B5 系列改"高度朝 altOf(v) 收敛"（第 5 条速度定高度）。 */
+    return /R1-B2c 鼠标不控俯仰/.test(pr)
+      && /Math\.abs\(cv1\.headPitch - cv0\.headPitch\) < 8/.test(pr)
       && /R3-B6d 起飞不穿地形/.test(pr)
       && /minAgl > -0\.5/.test(pr)
-      && /R2-B5b 油门控高/.test(pr)
+      && /R1-B5b 高度朝速度目标收敛/.test(pr)
       && /R1-B1 机位/.test(pr)
       && /R3-B7b 右键 = 绕机体看/.test(pr);
   })(), 'p_nms_v15865 · 29 项');
 
   /* ============================================================
-   * §630 v158.66 姿态自由（老板「为什么连飞行器方向自由都做不到」）
+   * §630 v158.68 规则变更（老板十条 · 第 5 条）
    * ------------------------------------------------------------
-   * 旧模型是"球面炮塔"，四条硬限制叠在一起：偏航只在切平面、俯仰封顶 48.7°、
-   * 松手回平、机体 up 硬拉回径向。四条各自都有断言，缺一条自由就漏回去。
+   * v158.66 的「姿态自由」在这里**让位**：老板要"高度由速度决定"，
+   * 而高度要能由代码设定，机身就必须贴在球面上（半径唯一）——
+   * 于是俯仰/翻滚都受高度通道约束，"自由翻筋斗 / 倒飞"不再成立。
+   * 这不是回退，是换目标：可控性优先于自由度。
+   * 这里守两件事：① 新通道的三件套在册；② 旧的自由姿态写法不许复活。
+   * 行为面由 p_free_v15866（已按新规则重写）与 p_fly_v15868 承担。
    * ============================================================ */
-  check('§630① 姿态自由：head/up 正交自由 + 三轴角速度 + 不许自动回正', (function () {
+  check('§630① v158.68：高度通道接管姿态 —— 分区/速度定高度/地形配平三件套在册', (function () {
     var src = _m3d608;
-    var tick = src.slice(src.indexOf('function _tickFlight'), src.indexOf('M.flyTick = _tickFlight'));
-    return /M\.FLY_PITCH_RATE_MAX = 1\.15;/.test(src)
-      && /M\.FLY_ROLL_RATE = 1\.9;/.test(src)
-      /* 三条轴都是真转（不是"只绕径向转切向"） */
-      && /_qA\.setFromAxisAngle\(_bank, fly\.rateYaw \* dt\);/.test(src)
-      && /_qA\.setFromAxisAngle\(_right, fly\.ratePitch \* dt\);/.test(src)
-      && /_qA\.setFromAxisAngle\(head, fly\.rateRoll \* dt\);/.test(src)
-      /* 反向：不许再把 up 拉回径向 / 把俯仰拉回 FLY_TRIM —— 那是"没自由"的二三号来源 */
-      && !/_bank\.lerp\(radial, Math\.min\(1, 0\.8 \* dt\)\);/.test(tick)
-      && !/_dp = _aimPitch - _p0/.test(tick);
-  })(), 'pitchMax 1.15 · roll 1.9 · 三轴 · 无自动回正');
+    return /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
+      && /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)
+      && /var _newAgl = _AT \? _AT\.altSlew\(_curAgl, _wantAgl, dt\)/.test(src)
+      && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
+      && /var _tgtP = _gear;/.test(src)
+      && /_AT\.levelMix\(_since\)/.test(src)
+      && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
+      /* 太空区也由速度定高度（"高度持续攀升"） */
+      && /_AT\.ALT_MAX_RATE_SPACE/.test(src);
+  })(), 'zone · altOf · altSlew · gearPitch · levelMix · yawAx');
 
-  check('§630② 翻滚 Q/E：键通道 + 常量 + 键位表 + HUD 文案四处同源', (function () {
-    var src = _m3d608, mn = _mn608, um = _um608;
-    return /else if \(_avCode === 'KeyQ'\) _flyK52 = 'q';/.test(mn)
-      && /else if \(_avCode === 'KeyE'\) _flyK52 = 'e';/.test(mn)
-      && /_c0 === 'KeyQ' \? 'q' : _c0 === 'KeyE' \? 'e'/.test(mn)   /* 松键也要清 */
-      && /q = !!\(keys && keys\.q\), e = !!\(keys && keys\.e\);/.test(src)
-      && /if \(q && !e\) _rolCmd -= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
+  check('§630② 反向守卫：v158.66 的"自由姿态"写法一律不许复活', (function () {
+    var src = _m3d608;
+    return !/var _follow = \(Math\.max\(0, fly\.v\) \* dt\)/.test(src)
+      && !/var _thrAlt = /.test(src)
+      && !/_yawCmd -= \(fly\.nx/.test(src)
+      && !/_pitCmd -= \(fly\.ny/.test(src)
+      && !/_qA\.setFromAxisAngle\(_bank, fly\.rateYaw \* dt\);/.test(src);
+  })(), '无 _follow / 无 _thrAlt / 无鼠标杆量 / 偏航轴已分');
+
+  check('§630③ 翻滚 Q/E 仍可输入，但被配平回正（近地面不许倒飞：高度通道会失效）', (function () {
+    var src = _m3d608;
+    return /if \(q && !e\) _rolCmd -= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
       && /if \(e && !q\) _rolCmd \+= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
-      && /Q \/ E', c: \['KeyQ', 'KeyE'\]/.test(mn)
-      && /Q\/E 翻滚/.test(um);
-  })(), 'KeyQ/KeyE · 双向 · 表 · HUD');
+      /* 近地面/太空都有一句"机体 up 朝径向回正"，翻滚因此不持久 */
+      && /_bank\.lerp\(radial, Math\.min\(1, 1\.4 \* dt\)\)/.test(src);
+  })(), 'Q/E 输入在册 · bank 回平在册');
 
-  check('§630③ 平飞辅助不是限制：只在"机头水平且没压杆"时生效，压杆就交给机头', (function () {
-    var src = _m3d608;
-    return /M\.FLY_ASSIST = 1;/.test(src)
-      && /M\.FLY_ASSIST_LEVEL = 0\.30;/.test(src)
-      && /var _pitchCmdOn = Math\.abs\(_pitCmd\) > 1e-3 \|\| Math\.abs\(fly\.ratePitch \|\| 0\) > 0\.03;/.test(src)
-      && /var _assist = !!\(M\.FLY_ASSIST\) && !_pitchCmdOn/.test(src)
-      && /var _follow = \(Math\.max\(0, fly\.v\) \* dt\) \/ Math\.max\(1, pos\.length\(\)\);/.test(src)
-      /* 自由段必须"半径就是实际位置"，不许再投影回 holdR */
-      && /_holdR = pos\.length\(\);/.test(src)
-      /* 反向：整段无条件 setLength(holdR) 的老写法不许复活（那等于锁死高度） */
-      && !/fly\.holdR = _holdR;\s*\n\s*var _rMin/.test(src);
-  })(), 'ASSIST/LEVEL · 压杆让路 · 自由段不投影');
-
-  check('§630④ 姿态自由探针在册：俯仰>60° / 翻滚>150° / 能倒飞 / 俯冲>60m / 不穿地形', (function () {
-    var pr = _r608('.workbuddy/tools/probe/p_free_v15866.js');
-    return /俯仰不封顶/.test(pr) && /maxPitch > 60/.test(pr)
-      && /翻滚自由/.test(pr) && /maxRoll > 150/.test(pr)
-      && /minUp < -0\.5/.test(pr)
-      && /倒飞照飞/.test(pr) && /inv0\.upDot < -0\.6/.test(pr)
-      && /俯冲自由/.test(pr) && /maxDrop > 60/.test(pr)
-      && /minAgl > -0\.5/.test(pr)
-      && /v15866-A-inverted\.png/.test(pr);
-  })(), 'p_free_v15866 · 12 项');
+  check('§630④ v158.68 十条验收探针在册（限速/速度定高度/档位/姿态/着陆/登机/太空/导航）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_fly_v15868.js');
+    return /进大气层：55 m\/s 冲进 120m/.test(pr)
+      && /速度决定高度/.test(pr)
+      && /档位脉冲：5 档累计 \+5/.test(pr)
+      && /平行下降/.test(pr) && /maxDownPitch <= 8/.test(pr)
+      && /登机要走近/.test(pr) && /boardFar\.far === false/.test(pr)
+      && /太空区鼠标不参与/.test(pr)
+      && /屏幕边缘有星球游标/.test(pr)
+      && /导航回本城/.test(pr)
+      && /干预后 3 秒内不抢杆/.test(pr)
+      && /v15868-A-landed\.png/.test(pr) && /v15868-B-space-mark\.png/.test(pr);
+  })(), 'p_fly_v15868 · 25 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

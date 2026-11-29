@@ -122,7 +122,8 @@ const ang = (a, b) => {
     fwd.addScaledVector(rad, -fwd.dot(rad));
     if (fwd.lengthSq() < 1e-8) fwd.set(1, 0, 0).addScaledVector(rad, -rad.dot(new THREE.Vector3(1, 0, 0)));
     fwd.normalize();
-    const ship = rad.clone().multiplyScalar(M.R + gh).addScaledVector(fwd, 12).normalize();
+    /* v158.68：登机有 6m 距离限制（老板第 4 条），摆 12m 会被正确拒绝 */
+    const ship = rad.clone().multiplyScalar(M.R + gh).addScaledVector(fwd, 4).normalize();
     const sgh = (M._groundAtUnit ? M._groundAtUnit([ship.x, ship.y, ship.z]) : 0) || 0;
     const sr = M.R + sgh + 1.2;
     f.pos = [ship.x * sr, ship.y * sr, ship.z * sr];
@@ -247,8 +248,16 @@ const ang = (a, b) => {
   const vA = (await snap()).v;
   await p.waitForTimeout(2200);
   const vB = (await snap()).v;
-  ok('R1-B4 惯性滑行：松油门 2.2s 速度变化 <3m/s（真空无阻力，不是自动刹车）',
-    Math.abs(vB - vA) < 3 && vA > 10, 'v ' + vA.toFixed(1) + ' → ' + vB.toFixed(1) + ' m/s');
+  /* v158.68 规则变更（老板第 1 条）：**进入大气层会限速到 10 m/s**。
+     旧断言"松油门速度不变"只在"已经在大气层里、限速窗口已过"时成立 ——
+     首版把飞机摆在 18 m/s 的低空，正好触发限速，读到 18→10（那是设计）。
+     现在先等窗口结束（entryT=0）再测惯性。 */
+  await p.waitForTimeout(1800);
+  const vA2 = (await snap()).v;
+  await p.waitForTimeout(2200);
+  const vB2 = (await snap()).v;
+  ok('R1-B4 惯性滑行（限速窗口外）：松油门 2.2s 速度变化 <2m/s（无阻力，不是自动刹车）',
+    Math.abs(vB2 - vA2) < 2, 'v ' + vA2.toFixed(1) + ' → ' + vB2.toFixed(1) + ' m/s');
 
   /* B5 高空高度：有引力沉降（本作设计），量级必须可感知但不失控 */
   const sA = await snap();
@@ -257,8 +266,15 @@ const ang = (a, b) => {
   const sinkAvg = (sA.alt - sB.alt) / 4;
   note('R1-B5 高空高度：4s 自然下沉 ' + (sA.alt - sB.alt).toFixed(1) + 'm（≈'
     + sinkAvg.toFixed(2) + ' m/s）—— 本作有引力沉降，NMS 太空段无重力，属设计差异');
-  ok('R1-B5b 高空沉降不失控：4s 下沉 < 12m（不是"原地掉下去"）',
-    (sA.alt - sB.alt) > -0.5 && (sA.alt - sB.alt) < 12, 'Δalt=' + (sA.alt - sB.alt).toFixed(2));
+  /* v158.68 规则变更（老板第 5 条）：高度 = f(速度)。v=10 时目标是 10m，
+     所以从高空往下"沉"到 10m 是**设计**，不是失控。判据改成
+     "高度朝 altOf(v) 单调收敛，且不穿地"。 */
+  const b5v = (await snap()).v;
+  const b5want = await p.evaluate(() => (GAME.atmo ? GAME.atmo.altOf(GAME.map3d._fly.v) : 10));
+  ok('R1-B5b 高度朝速度目标收敛：4s 后离地更接近 altOf(v)，且不穿地（>2m）',
+    Math.abs(sB.alt - b5want) < Math.abs(sA.alt - b5want) && sB.alt > 2,
+    'v=' + b5v.toFixed(0) + ' 目标=' + b5want.toFixed(0) + 'm · ' + sA.alt.toFixed(0)
+      + 'm → ' + sB.alt.toFixed(0) + 'm');
 
   /* B8 罗盘：视野外目标必须给左右提示 */
   const comp = await p.evaluate(() => {
@@ -276,10 +292,11 @@ const ang = (a, b) => {
   await p.mouse.move(CX, CY + 320, { steps: 16 });
   await p.waitForTimeout(2200);
   const cv1 = await camState();
-  ok('R1-B2c 俯仰带动视线：机头压低 ≥30° 时相机视线同步下压 ≥20°（旧版零跟随）',
-    cv1.headPitch < -30 && (cv0.camDown - cv1.camDown) > 20,
-    '机头 0→' + cv1.headPitch.toFixed(1) + '° · 视线 ' + cv0.camDown.toFixed(1)
-      + '°→' + cv1.camDown.toFixed(1) + '°');
+  /* v158.68 规则变更（老板第 5 条）：鼠标不再控制俯仰 —— 机头由**地形坡度**
+     配平（±12°）。旧断言"鼠标下移 → 机头 −30°"整条反转。 */
+  ok('R1-B2c 鼠标不控俯仰：下压鼠标 2.2s 后机头俯仰变化 <8°（旧版靠鼠标压 −30°）',
+    Math.abs(cv1.headPitch - cv0.headPitch) < 8,
+    '机头 ' + cv0.headPitch.toFixed(1) + '° → ' + cv1.headPitch.toFixed(1) + '°');
   ok('R1-B1c 俯冲时机位仍稳：飞行器屏幕位置仍在 0.60~0.72、水平 ±0.06',
     Math.abs(cv1.screenX - 0.5) < 0.06 && cv1.screenY > 0.60 && cv1.screenY < 0.72,
     'x=' + cv1.screenX.toFixed(3) + ' y=' + cv1.screenY.toFixed(3));
