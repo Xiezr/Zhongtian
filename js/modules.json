@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "90d5340246da5e8e",
+ "sourceHash": "443ccce16f6a309a",
  "layout": {
   "order": [
    "core",
@@ -59,6 +59,7 @@
    "events",
    "gltf",
    "camrig",
+   "flyctl",
    "atmo",
    "surfcam",
    "map3d",
@@ -191,6 +192,7 @@
   "events",
   "gltf",
   "camrig",
+  "flyctl",
   "atmo",
   "surfcam",
   "map3d",
@@ -288,6 +290,7 @@
    "market",
    "events",
    "camrig",
+   "flyctl",
    "atmo",
    "surfcam",
    "district",
@@ -739,6 +742,14 @@
    ]
   },
   {
+   "name": "flyctl",
+   "file": "js/flyctl.js",
+   "lines": 130,
+   "bundle": "core",
+   "duty": "js/flyctl.js —— 飞行控制规范（唯一来源）",
+   "deps": []
+  },
+  {
    "name": "fog",
    "file": "js/fog.js",
    "lines": 531,
@@ -877,7 +888,7 @@
   {
    "name": "main",
    "file": "js/main.js",
-   "lines": 4785,
+   "lines": 4788,
    "bundle": "ui",
    "duty": "main.js  启动入口、事件委托、动作分发、游戏主循环（真实数值版）",
    "deps": [
@@ -954,7 +965,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 13694,
+   "lines": 13727,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -979,6 +990,7 @@
     "ui-delve",
     "ui-shell",
     "memorial",
+    "flyctl",
     "ui-exped",
     "ui-config",
     "ui-view"

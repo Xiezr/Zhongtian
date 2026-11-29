@@ -12814,7 +12814,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
     var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'camrig', 'atmo', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+      'camrig', 'flyctl', 'atmo', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -51765,11 +51765,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     check('§623②（v158.63 口径）速度通道不变；转向走角加速度控制器（建立/回收/封顶）；右键拖只改目标', (function () {
       var src = _m3d608;
       var tick = src.slice(src.indexOf('function _tickFlight'), src.indexOf('M.flyTick = _tickFlight'));
-      /* v158.68 规则变更（老板「加减速太迅猛了」）：连续加速 FLY_ACCEL 退役，
-         改**档位脉冲** —— 按住每 0.14s 一档，增量 atmo.tier(第几次) = 1/2/3/5。 */
-      return /var _thrIn = \(w \|\| u \|\| r\) \? 1 : \(\(s \|\| dn \|\| l\) \? -1 : 0\);/.test(src)
-        && /var _tier = \(GAME\.atmo && GAME\.atmo\.tier\) \? GAME\.atmo\.tier\(fly\.thrN\) : 1;/.test(src)
-        && /fly\.thrT = 0; fly\.thrN = 0;/.test(src)
+      /* ============================================================
+       * v158.70 规则变更（老板「将加减速和 WS 区分开：Q 加速、E 减速」「基座要稳」）
+       * ------------------------------------------------------------
+       * 旧版油门吃 W/S/↑↓/←→ **五个键**（"五个键抢一个通道"），
+       *   现在输入只有一个入口 GAME.flyctl.read(keys)，油门 = Q/E、方向 = A/D。
+       * 反向守卫：旧的 `_thrIn = (w||u||r)…` 与"松手直接清档位链"都不许复活。
+       * ============================================================ */
+      return /var _in70 = _FC70 \? _FC70\.read\(keys\)/.test(src)
+        && /var _thrIn = _in70\.thr;/.test(src)
+        && /var _st70 = _FC70\.step\(\{ t: fly\.thrT, n: fly\.thrN \}, _thrIn, dt\);/.test(src)
+        && /if \(fly\.thrIdle > \(\(GAME\.flyctl && GAME\.flyctl\.COMBO_HOLD\)/.test(src)
+        && !/var _thrIn = \(w \|\| u \|\| r\)/.test(src)
         /* 规则变更：无外力恒速，FLY_DECAY 不许回来 */
         && !/FLY_DECAY/.test(tick)
         /* 规则变更：↑↓ 电梯整条退役（旧的 _climb 半径改法不许复活） */
@@ -51778,14 +51785,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* ① 期望角速度：A/D = ±满舵；鼠标 aim = 有符号夹角折算（近目标自然减速） */
         /* v158.66 规则变更（老板「飞行器方向自由」）：转向从「绝对 aim 追角度」
            改成**三轴角速度命令** —— A/D 偏航、鼠标横向偏航/纵向俯仰、Q/E 翻滚。 */
-        && /if \(a && !d\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /if \(d && !a\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
+        /* v158.70：方向经 flyctl.read 归一（一个入口） */
+        && /if \(_in70\.yaw > 0\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
+        && /if \(_in70\.yaw < 0\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
         /* v158.68 规则变更（老板「取消鼠标指向，飞行方向完全由 wsad 决定」）：
            鼠标杆量整条退役 —— 反向断言禁止复活。 */
         && !/_yawCmd -= \(fly\.nx/.test(src)
         && !/_pitCmd -= \(fly\.ny/.test(src)
         && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
-        && /if \(q && !e\) _rolCmd -= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
+        /* v158.70：Q/E 翻滚退役（键让给油门）—— 反向守卫 */
+        && !/if \(q && !e\) _rolCmd -=/.test(src)
         /* ② 角加速度限幅：建立/回收各一条 —— "按下去"不等于"已经转到位" */
         && /var step = \(Math\.abs\(want\) < 1e-4 \? _dec : _acc\) \* dt;/.test(src)
         && /fly\.rateYaw = _ramp\(fly\.rateYaw, _yawCmd\);/.test(src)
@@ -51794,8 +51803,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /fly\.turnRate = fly\.rateYaw;/.test(src)
         /* ③ 只转切向（水平面内）；横滚跟**真实角速度**而不是按键 */
         /* 姿态施加：偏航绕机体 up、俯仰绕 right、翻滚绕机头（三条都是真转） */
+        /* v158.70：方向也走同一入口 `_in70.yaw`（不再各写一遍 a && !d） */
+        && /if \(_in70\.yaw > 0\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
+        && /if \(_in70\.yaw < 0\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
         /* v158.68：近地面偏航绕**径向**（纯水平，俯仰不被顺手改），太空绕机体 up */
         && /_qA\.setFromAxisAngle\(_yawAx, fly\.rateYaw \* dt\);/.test(src)
+        /* v158.70：Q/E 翻滚退役（键让给油门）—— 反向禁止复活 */
+        && !/if \(q && !e\) _rolCmd -=/.test(src)
+        && !/if \(e && !q\) _rolCmd \+=/.test(src)
         && /_qA\.setFromAxisAngle\(_right, fly\.ratePitch \* dt\);/.test(src)
         && /_qA\.setFromAxisAngle\(head, fly\.rateRoll \* dt\);/.test(src)
         /* 反向：旧的「只绕径向转切向」不许复活（那正是俯仰做不了的原因） */
@@ -51855,7 +51870,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /ui\.renderFlyCross = function \(/.test(_um608)
         /* v158.66：文案补 Q/E 翻滚与「压满可翻筋斗」（俯仰不再封顶） */
         /* v158.68：文案按新模型重写（速度定高度 / 右键只转相机 / G 导航） */
-        && /W\/S 加减速（速度定高度） · A\/D 转向 · 右键 转相机 · G 回本城 · R 起降/.test(_um608)
+        /* v158.70：油门键从 W/S 改 Q/E */
+        && /Q\/E 加速减速（速度定高度） · A\/D 转向 · 右键 转相机 · G 回本城 · R 起降/.test(_um608)
         /* 反向断言：空格不再有飞行语义 */
         && !/e\.code === 'Space'/.test(_mn608)
         && /e\.code === 'KeyR'/.test(_mn608)
@@ -52012,8 +52028,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       var src = _m3d608;
       /* v158.63：A/D 不再直接 applyAxisAngle 机头，而是贡献 ±满舵的期望角速度，
          由 turnRate 积分 —— 判据改成"输入 → 期望角速度"这一段。 */
-      return /if \(a && !d\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /if \(d && !a\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
+      /* v158.70：A/D 仍给 ±满舵，但经 flyctl.read 归一（一个入口） */
+      return /if \(_in70\.yaw > 0\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
+        && /if \(_in70\.yaw < 0\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
         /* v158.68：偏航轴按区分（近地绕径向、太空绕机体 up） */
         && /_qA\.setFromAxisAngle\(_yawAx, fly\.rateYaw \* dt\);/.test(src)
         /* A/D 接管方向时清鼠标指示，否则 aim 下一帧把机头拉回 */
@@ -52645,13 +52662,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && !/_qA\.setFromAxisAngle\(_bank, fly\.rateYaw \* dt\);/.test(src);
   })(), '无 _follow / 无 _thrAlt / 无鼠标杆量 / 偏航轴已分');
 
-  check('§630③ 翻滚 Q/E 仍可输入，但被配平回正（近地面不许倒飞：高度通道会失效）', (function () {
+  check('§630③ v158.70 规则变更：Q/E 让位给油门，翻滚输入整条退役（反向守卫）', (function () {
     var src = _m3d608;
-    return /if \(q && !e\) _rolCmd -= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
-      && /if \(e && !q\) _rolCmd \+= \(M\.FLY_ROLL_RATE \|\| 1\.9\);/.test(src)
-      /* 近地面/太空都有一句"机体 up 朝径向回正"，翻滚因此不持久 */
+    /* 老板本轮把 Q/E 指定给油门 —— 同一组键不能有两个语义。
+       翻滚现在只由"机体 up 回径向"自动配平（玩家本来也翻不出持久姿态），
+       所以退役不损失可玩性；但**不许**再给 Q/E 加任何副作用。 */
+    return !/if \(q && !e\) _rolCmd -=/.test(src)
+      && !/if \(e && !q\) _rolCmd \+=/.test(src)
+      && /_rolCmd = 0;/.test(src)
       && /_bank\.lerp\(radial, Math\.min\(1, 1\.4 \* dt\)\)/.test(src);
-  })(), 'Q/E 输入在册 · bank 回平在册');
+  })(), 'Q/E 翻滚退役 · bank 回平仍在');
 
   check('§630④ v158.68 十条验收探针在册（限速/速度定高度/档位/姿态/着陆/登机/太空/导航）', (function () {
     var pr = _r608('.workbuddy/tools/probe/p_fly_v15868.js');
@@ -52733,6 +52753,63 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /弹窗打开时相机输入被冻结/.test(pr)
       && /v15869-C-eye\.png/.test(pr);
   })(), 'p_cam_v15869 · 13 项');
+
+  /* ============================================================
+   * §633 v158.70 飞行控制行为规范（老板「将加减速和 WS 区分开，飞行器 Q 加速、
+   *   E 减速；完成一套飞行控制行为规范。与相机行为匹配。首要任务是顺畅，
+   *   基座要稳」）
+   * ------------------------------------------------------------
+   * 「基座要稳」= 一条通道一个键、只读离散输入、姿态/高度全自动。
+   * 唯一来源 js/flyctl.js；规范 docs/飞行控制规范.md 与代码同源。
+   * ============================================================ */
+  check('§633① 通道表唯一来源：油门 Q/E、方向 A/D、零重叠、W/S 明确不参与', (function () {
+    var fc = _r608('js/flyctl.js');
+    return /accel: 'KeyQ',/.test(fc) && /brake: 'KeyE',/.test(fc)
+      && /left: 'KeyA',/.test(fc) && /right: 'KeyD'/.test(fc)   /* 末项无逗号 */
+      && /F\.IDLE_KEYS = \['KeyW', 'KeyS', 'ArrowUp'/.test(fc)
+      && /F\.CHANNELS = \{/.test(fc)
+      && /F\.overlaps = function \(\)/.test(fc)
+      && /PITCH_AUTO = true;/.test(fc) && /ROLL_AUTO = true;/.test(fc)
+      /* 规范文档与代码同源 */
+      && /飞行控制行为规范/.test(_r608('docs/飞行控制规范.md'));
+  })(), 'flyctl.KEYS · IDLE_KEYS · overlaps · 规范同源');
+
+  check('§633② 油门脉冲 + 档位 + 连击窗口：0.14s/档、1/2/3/5、松手 0.45s 才清零', (function () {
+    var fc = _r608('js/flyctl.js');
+    var m = _m3d608;
+    return /F\.THR_TICK = 0\.14;/.test(fc)
+      && /F\.TIER = \[1, 2, 3, 5\];/.test(fc)
+      && /F\.TIER_STEPS = \[5, 10, 20\];/.test(fc)
+      && /F\.COMBO_HOLD = 0\.45;/.test(fc)
+      /* 浮点容差：0.7/0.14 = 4.999… 少算一档 */
+      && /t >= F\.THR_TICK - 1e-9/.test(fc)
+      /* map3d 只拿增量，不自己算档位 */
+      && /var _st70 = _FC70\.step\(/.test(m)
+      && /fly\.thrIdle = \(fly\.thrIdle \|\| 0\) \+ dt;/.test(m);
+  })(), 'THR_TICK · TIER · COMBO_HOLD · step');
+
+  check('§633③ 一条通道一个键：map3d 只读 flyctl.read，Q/E 翻滚已退役', (function () {
+    var m = _m3d608;
+    return /var _in70 = _FC70 \? _FC70\.read\(keys\)/.test(m)
+      && /var _thrIn = _in70\.thr;/.test(m)
+      && /if \(_in70\.yaw > 0\) _yawCmd \+=/.test(m)
+      && /_rolCmd = 0;/.test(m)
+      /* 反向：五个键抢油门 / Q/E 翻滚都不许复活 */
+      && !/var _thrIn = \(w \|\| u \|\| r\)/.test(m)
+      && !/if \(q && !e\) _rolCmd -=/.test(m);
+  })(), 'read() 唯一入口 · 旧油门/翻滚退役');
+
+  check('§633④ 飞行控制探针在册（通道/read/档位/W-S 无效/A-D 转向/boarded 冻结）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_flyctl_v15870.js');
+    return /通道表：油门 Q\/E、方向 A\/D/.test(pr) && /u\.dup\.length === 0/.test(pr)
+      && /read 油门/.test(pr) && /rQE\.thr === 0/.test(pr)
+      && /档位表/.test(pr) && /1,1,1,2,2,3,3,5,5/.test(pr)
+      && /step 累计/.test(pr) && /s28\.dv === 45/.test(pr)
+      && /W\/S\/↑ 在飞行态完全无效/.test(pr) && /Math\.abs\(vW - vBefore\) < 0\.01/.test(pr)
+      && /A 转向/.test(pr) && /dAng > 15/.test(pr)
+      && /boarded.*冻结算数/.test(pr)
+      && /v15870-A-throttle\.png/.test(pr);
+  })(), 'p_flyctl_v15870 · 12 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

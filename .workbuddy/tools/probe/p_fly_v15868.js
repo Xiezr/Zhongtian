@@ -184,9 +184,9 @@ const deg = (r) => r * 180 / Math.PI;
   const thrOf = async (ms) => {
     await put(0, 10);
     await p.waitForTimeout(350);
-    await p.keyboard.down('KeyW');
+    await p.keyboard.down('KeyQ');
     await p.waitForTimeout(ms);
-    await p.keyboard.up('KeyW');
+    await p.keyboard.up('KeyQ');
     await p.waitForTimeout(250);
     return await p.evaluate(() => ({ n: GAME.map3d._fly.thrN || 0, v: GAME.map3d._fly.v }));
   };
@@ -198,9 +198,12 @@ const deg = (r) => r * 180 / Math.PI;
     Math.abs(t5.v - 5) < 1.2 && Math.abs(t10.v - 15) < 1.6 && Math.abs(t20.v - 45) < 2.5,
     '5档→v=' + t5.v.toFixed(1) + '（n=' + t5.n + '）· 10档→v=' + t10.v.toFixed(1)
       + '（n=' + t10.n + '）· 20档→v=' + t20.v.toFixed(1) + '（n=' + t20.n + '）');
-  ok('⑥b 松手重置档位链：点一下永远是 +1（thrN 归零）',
-    (await p.evaluate(() => GAME.map3d._fly.thrN)) === 0,
-    'thrN=0');
+  /* v158.70 规则变更：松手**不再立刻**清档位链 —— 0.45s 连击窗口内保留，
+     超时才归零（否则"连点三下"和"按住 0.42s"结果不同，手感会飘）。 */
+  await p.waitForTimeout(620);
+  const nIdle = await p.evaluate(() => GAME.map3d._fly.thrN);
+  ok('⑥b 松手 0.45s（连击窗口）后档位链归零：thrN 回到 0',
+    nIdle === 0, '等待 0.62s 后 thrN=' + nIdle);
 
   /* ============================================================
    * ② 姿态贴合地形 + ⑩ 3 秒后 2 秒内回平行

@@ -17344,7 +17344,7 @@ import './ui.js';
           + '</div>';
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + 'W/S 加减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
+      + 'Q/E 加速减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };

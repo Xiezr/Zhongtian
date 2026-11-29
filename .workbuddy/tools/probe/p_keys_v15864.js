@@ -107,12 +107,16 @@ const ok = (n, c, i) => {
       hasR: /R\s*起降/.test(txt),
       hasT: /T\s*旋转/.test(txt),
       hasF: /F\s*登机/.test(txt),
-      oldBad: /E\s*加速/.test(txt) || /Q\s*减速/.test(txt) || /W S\s*俯仰/.test(txt),
+      /* v158.70 规则变更：油门从 W/S 改 Q/E，且**Q 是加速**（旧版 E 是加速）。
+         所以"旧文案"的判据必须成对（E 加速 / Q 减速），不能单看 "E 加速"——
+         新文案 "Q / E 加速 / 减速" 里也含 "E 加速" 字样，单看会假红。 */
+      oldBad: /E\s*加速\s*\/\s*Q\s*减速/.test(txt) || /W S\s*俯仰/.test(txt),
+      newOk: /Q\s*\/\s*E/.test(txt) && /加速/.test(txt),
       km: (GAME.KEYMAP || []).length
     };
   });
-  ok('④设置页「操作说明」= 键位表渲染：有 R 起降 / T 旋转 / F 登机，旧的 E 加速·Q 减速·W S 俯仰已消失',
-    st.hasTable && st.hasR && st.hasT && st.hasF && !st.oldBad && st.km >= 18,
+  ok('④设置页「操作说明」= 键位表渲染：有 R 起降 / T 旋转 / F 登机 / Q-E 加油门，旧的「E 加速·Q 减速」「W S 俯仰」已消失',
+    st.hasTable && st.hasR && st.hasT && st.hasF && !st.oldBad && st.newOk && st.km >= 18,
     'km=' + st.km + ' R=' + st.hasR + ' T=' + st.hasT + ' F=' + st.hasF + ' 旧文案=' + st.oldBad);
 
   /* ---------- ⑤ 键位表自检：同 scope 无重复 ---------- */

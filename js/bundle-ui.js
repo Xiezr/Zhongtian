@@ -7819,19 +7819,46 @@
      *   atmo.tier(本次链上第几次) = 1,1,1,1,1,2,2,2,2,2,3×10,5…
      * 松手清 thrN → "点一下"永远是 +1；按住才逐级变重。
      * ============================================================ */
-    var _thrIn = (w || u || r) ? 1 : ((s || dn || l) ? -1 : 0);
+    /* ============================================================
+     * v158.70（老板「将加减速和 WS 区分开：Q 加速、E 减速」「基座要稳」）
+     * ------------------------------------------------------------
+     * 旧版油门吃 W/S/↑/↓/←/→ **五个键**——"五个键抢一个通道"，手感取决于
+     *   你按了哪个，这就是稳不下来的根源。
+     * 现在输入只有一个入口：GAME.flyctl.read(keys) → { thr, yaw }。
+     *   油门 = Q/E，方向 = A/D，其余键**明确不参与**（写进规范，不是靠默契）。
+     * 档位推进也交给模块的纯函数 step()，map3d 只加 dv。
+     * ============================================================ */
+    var _FC70 = (GAME.flyctl) || null;
+    var _in70 = _FC70 ? _FC70.read(keys)
+      : { thr: (w || u || r) ? 1 : ((s || dn || l) ? -1 : 0),
+          yaw: (a && !d) ? 1 : ((d && !a) ? -1 : 0) };
+    var _thrIn = _in70.thr;
     if (_thrIn !== 0) {
-      fly.thrT = (fly.thrT || 0) + dt;
-      var _tickT = M.FLY_THR_TICK || 0.14;
-      var _guard = 0;
-      while (fly.thrT >= _tickT && _guard++ < 24) {
-        fly.thrT -= _tickT;
-        fly.thrN = (fly.thrN || 0) + 1;
-        var _tier = (GAME.atmo && GAME.atmo.tier) ? GAME.atmo.tier(fly.thrN) : 1;
-        fly.v += _thrIn * _tier;
+      fly.thrIdle = 0;
+      if (_FC70) {
+        var _st70 = _FC70.step({ t: fly.thrT, n: fly.thrN }, _thrIn, dt);
+        fly.v += _st70.dv;
+        fly.thrT = _st70.t;
+        fly.thrN = _st70.n;
+      } else {
+        fly.thrT = (fly.thrT || 0) + dt;
+        var _tickT = M.FLY_THR_TICK || 0.14;
+        var _guard = 0;
+        while (fly.thrT >= _tickT && _guard++ < 24) {
+          fly.thrT -= _tickT;
+          fly.thrN = (fly.thrN || 0) + 1;
+          var _tier = (GAME.atmo && GAME.atmo.tier) ? GAME.atmo.tier(fly.thrN) : 1;
+          fly.v += _thrIn * _tier;
+        }
       }
     } else {
-      fly.thrT = 0; fly.thrN = 0;
+      /* v158.70：松手不清档位链，先记空闲时间；超过连击窗口(0.45s)才归零。
+         理由：连点三下 Q 应该和按住 0.42s 得到一样的结果，否则手感会飘。 */
+      fly.thrT = 0;
+      fly.thrIdle = (fly.thrIdle || 0) + dt;
+      if (fly.thrIdle > ((GAME.flyctl && GAME.flyctl.COMBO_HOLD) || M.FLY_COMBO_HOLD || 0.45)) {
+        fly.thrN = 0;
+      }
     }
     var _vmax = M.FLY_MAX || 120, _vmin = -(M.FLY_BACK_MAX || 72);
     fly.v = Math.max(_vmin, Math.min(_vmax, fly.v));
@@ -7884,8 +7911,10 @@
 
     /* 输入 → 期望角速度（rad/s） */
     var _yawCmd = 0, _pitCmd = 0, _rolCmd = 0, _rollCmdSign = 1;
-    if (a && !d) _yawCmd += (M.FLY_YAW_RATE || 0.62);
-    if (d && !a) _yawCmd -= (M.FLY_YAW_RATE || 0.62);
+    /* v158.70：方向也走同一入口（`_in70.yaw` 已是 −1/0/1），
+       不再各写一遍 `a && !d` —— 那样 A/D 与其余键的判定会慢慢漂开。 */
+    if (_in70.yaw > 0) _yawCmd += (M.FLY_YAW_RATE || 0.62);
+    if (_in70.yaw < 0) _yawCmd -= (M.FLY_YAW_RATE || 0.62);
     /* ⛔ v158.68 退役（老板「取消太空中的鼠标指向」「近地面飞行取消鼠标指向，
        飞行方向完全由 WASD 决定」）：
        这里原来是 v158.66 的**鼠标操纵杆**（离中心越远转越快，按住能翻圈）。
@@ -7906,9 +7935,12 @@
         _yawCmd = 0; _pitCmd = 0;
       }
     }
-    /* Q = 左滚、E = 右滚（up 往哪边倒就是往哪边滚） */
-    if (q && !e) _rolCmd -= (M.FLY_ROLL_RATE || 1.9);
-    if (e && !q) _rolCmd += (M.FLY_ROLL_RATE || 1.9);
+    /* ⛔ v158.70 退役：Q/E 翻滚（v158.66 引入的 `_rolCmd ±FLY_ROLL_RATE`）。
+       老板本轮把 Q/E 指定给**油门**（加速/减速），同一组键不能有两个语义。
+       去向：翻滚在近地面/太空都由"机体 up 回径向"自动配平（见下方 _bank 段），
+       玩家本来也翻不出持久姿态——所以退役不损失可玩性。
+       ⚠️ 不要再给 Q/E 加任何"顺手"的副作用：它是油门，就只是油门。 */
+    _rolCmd = 0;
 
     /* ============================================================
      * v158.68（老板第 9 条「飞行中的目标指示寻路，比如回本城，将会飞行至
@@ -8098,8 +8130,9 @@
                 levelMix 控制：mix=0 保持当前姿态（玩家还在飞），
                 mix=1 才贴地形。首版俯仰无条件贴地形，等于把这条吃了。 */
         var _now68 = Date.now();
-        var _inputOn = (a && !d) || (d && !a) || (q && !e) || (e && !q)
-          || (w || u || r) || (s || dn || l);
+        /* v158.70：只有"操舵"和"给油门"算干预姿态 —— 其余键不再参与，
+           避免按一下 W 就把"3 秒静置"计时重置（那会让配平永远不启动）。 */
+        var _inputOn = (_in70.yaw !== 0) || (_in70.thr !== 0);
         if (_inputOn) fly.levelAt = _now68;
         var _since = fly.levelAt ? (_now68 - fly.levelAt) / 1000 : 999;
         var _bm = _AT ? _AT.levelMix(_since) : 1;
@@ -36249,7 +36282,7 @@ ui.openDuel = function (fid, moveId) {
           + '</div>';
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + 'W/S 加减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
+      + 'Q/E 加速减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };
@@ -46822,10 +46855,13 @@ ui.openDuel = function (fid, moveId) {
       { s: '地面', k: 'Q', c: ['KeyQ'], t: '退出街区（街区态）' },
       { s: '空中', k: '右键拖动', c: [], t: '只转相机观察角（绕机体），不影响航向；双击回机尾' },
       { s: '空中', k: 'G', c: ['KeyG'], t: '导航回本城上空（按 A/D 立刻取消）' },
-      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '翻滚（仅太空区；近地面自动配平）' },
-      { s: '空中', k: 'W S · ↑ ↓ · ← →', c: ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown',
-        'ArrowLeft', 'ArrowRight'], t: '加减速（档位脉冲 1/2/3/5）；近地面速度决定高度' },
+      /* ⛔ v158.70：翻滚随 Q/E 让位退役（Q/E 已是油门）——
+         "翻滚"这一行不再列出，避免说明书编一套、代码跑另一套。 */
+      /* v158.70（老板「将加减速和 WS 区分开：Q 加速、E 减速」）：
+         油门与方向各占一组键，**不许重叠**。W/S/方向键在飞行态不响应。 */
+      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '加速 / 减速（档位脉冲 1/2/3/5）；速度决定高度' },
       { s: '空中', k: 'A D', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
+      { s: '空中', k: 'W S · ↑ ↓ ← →', c: [], t: '飞行中不响应（速度归 Q/E，方向归 A/D）' },
       { s: '空中', k: '姿态', c: [], t: '近地面自动贴合地形走势；干预后 3s 静置、2s 内回平行' },
       { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
       { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
