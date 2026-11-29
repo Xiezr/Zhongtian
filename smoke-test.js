@@ -51154,9 +51154,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return /M\.SURF_CAM_LAG = 0\.26/.test(_m3d608)
       && !/M\.SURF_CAM_LAG_STOP = 0\.07/.test(_m3d608)          /* 反向证据：停下归位不许复活 */
       && /_cd0 = camO\.dir \|\| d/.test(blk)                     /* 初始锚点 = 相机指向点 */
-      /* v158.50：锚点贴真实地面高（_cdGh/_R2a），不用玩家位姿 h（站着不动 h=0 会埋地） */
-      && /var _cdGh = M\._groundAtUnit\(_cd0\) \|\| 0/.test(blk)
-      && /new THREE\.Vector3\(_cd0\[0\] \* _R2a/.test(blk)
+      /* v158.50：锚点贴真实地面高，不用玩家位姿 h（站着不动 h=0 会埋地）。
+         v158.71 规则变更（老板「人沉进地面」）：贴的高度从"地形面"改成
+         **可站立表面** surfTopAt（砖顶 = 地形面 + SURF_PLIFT 0.4）——
+         否则锚点比砖面低 0.25m，过肩机位跟着把人压到下缘。 */
+      && /var _cdR = M\.surfTopAt\(_cd0\) \|\| \(M\.R \+ \(M\._groundAtUnit\(_cd0\) \|\| 0\)\)/.test(blk)
+      && /new THREE\.Vector3\(_cd0\[0\] \* _cdR/.test(blk)
       && /else if \(_moving\) \{/.test(blk)                      /* 只有移动才跟 */
       && /M\._surfCamAnchor\.lerp\(P/.test(blk)
       /* ============================================================
@@ -51167,8 +51170,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        * 旧形态反向禁止复活。
        * ============================================================ */
       && /var _aU = M\._surfCamAnchor\.clone\(\)\.multiplyScalar\(1 \/ _aL\)/.test(blk)
-      && /var _aGh = M\._groundAtUnit\(\[_aU\.x, _aU\.y, _aU\.z\]\)/.test(blk)
-      && /multiplyScalar\(\(M\.R \+ Math\.max\(_aGh, _ppH\) \+ 0\.05\) \/ _aL\)/.test(blk)
+      /* v158.71：同上改 surfTopAt（绝对半径），与玩家高度取大者防埋锚点 */
+      && /var _aTop = M\.surfTopAt\(\[_aU\.x, _aU\.y, _aU\.z\]\)/.test(blk)
+      && /multiplyScalar\(\(Math\.max\(_aTop, M\.R \+ _ppH\) \+ 0\.05\) \/ _aL\)/.test(blk)
       && !/_surfCamAnchor\.multiplyScalar\(R2 \/ _aL\)/.test(blk) /* 旧形态不许复活 */
       && /cam\.position\.copy\(pos\)/.test(blk);                 /* 落位走地面硬闸后的 pos */
   })());
@@ -51678,12 +51682,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * （§623⑤ 锁探针存在与关键判据，防止行为面被悄悄摘掉）。
    * ============================================================ */
   (function () {
-    check('§623①（v158.63 口径）飞行常量/状态/出口齐备；转向三件套在册，AIM_RATE/自动着陆退役', (function () {
+    check('§623①（v158.71 口径）飞行常量/状态/出口齐备；第一宇宙速度 80 + 俯角规范在册', (function () {
       var src = _m3d608;
       var k = src.indexOf('_tickFlight(_epDt)');
       var p = src.indexOf('placeCamera();', k);
-      return /M\.FLY_MAX = 120;/.test(src)
-        && /M\.FLY_BACK_MAX = 72;/.test(src)
+      /* v158.71 规则变更（老板「根据星球直径设置第一宇宙速度，平均速度 80m 为
+         第一宇宙速度，也就是不会飞出星球引力范围」）：前飞上限 120 → **80**，
+         倒飞 72 → 48。这不是调参，是"环绕速度"这条物理约束第一次进代码。 */
+      return /M\.FLY_MAX = 80;/.test(src)
+        && /M\.FLY_BACK_MAX = 48;/.test(src)
         && /M\.FLY_ACCEL = 48;/.test(src)
         && /M\.FLY_LOOK_K = 0\.0042;/.test(src)
         && /M\.FLY_ROLL = 1\.7;/.test(src)
@@ -51706,7 +51713,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_AIM_DEAD = 0\.10;/.test(src)
         && /M\.FLY_SCREEN_Y = 0\.66;/.test(src)
         && /M\.FLY_CAM_BACK = 26;/.test(src)
-        && /M\.FLY_CAM_UP = 6;/.test(src)
+        /* v158.71 规则变更（老板「要求飞行时相机以俯视角看……上半屏是黑色背景」）：
+           机位高度 FLY_CAM_UP=6 这个**魔法数**退役 —— 它只能凑出 21° 视线俯角，
+           而 300m 半径星球上地平线俯角 24°，上半屏必然全是太空。
+           改为「俯角规范量 FLY_CAM_DOWN / 天空占比 SKY_K / 抬升上限 UP_MAX」
+           三者反解机位高度（见 placeCamera 内三次不动点迭代）。 */
+        && /M\.FLY_CAM_DOWN = 22;/.test(src)
+        && /M\.FLY_CAM_SKY_K = 0\.28;/.test(src)
+        && /M\.FLY_CAM_UP_MAX = 40;/.test(src)
+        && !/M\.FLY_CAM_UP\s*=/.test(src)
         && /M\.FLY_CAM_MIX = 0\.3;/.test(src)
         && /M\.FLY_TAKEOFF_T = 2\.4;/.test(src)
         && /M\.FLY_LAND_T = 2\.6;/.test(src)
@@ -51851,7 +51866,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            机位沿 _tail3 —— 偏航滞后取 _tailV，再叠加机头的径向分量，
            俯仰才带得动视线。旧判据钉 _tailV（切平面），正是"俯仰被抹掉"。 */
         && /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
-        && /cam\.position\.copy\(_sp\)\.addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
+        && /var _camBack = \(M\.FLY_CAM_BACK \|\| 26\);/.test(src)
+        && /cam\.position\.copy\(_sp\)\.addScaledVector\(_tail3, _camBack\)/.test(src)
         && /_camUp = _rad\.clone\(\)\.addScaledVector\(_mechUp/.test(src)
         && /cam\.up\.copy\(_camUp\)/.test(src)
         && !/cam\.up\.copy\(_upR\)/.test(src)
@@ -52042,7 +52058,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /_ct\.lerp\(_want, _kC\);/.test(src)
         /* 机位沿滞后尾向，不再直接沿 −head */
         /* v158.65：机位沿 _tail3（偏航滞后 + 俯仰），仍不是 −head 直连 */
-        && /addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
+        && /addScaledVector\(_tail3, _camBack\)/.test(src)
         && !/addScaledVector\(_hd, -\(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         /* 尾向投影到切平面（否则相机钻地下） */
         && /_want\.addScaledVector\(radial, -_want\.dot\(radial\)\);/.test(src)
@@ -52137,8 +52153,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /for \(var up60 = 0\.6; up60 <= liftMax \+ 0\.01; up60 \+= 0\.6\)/.test(src)
         && /M\.SURF_CAM_CLEAR_MAX = 6;/.test(src)
         /* 锚点贴球壳必须用**锚点方向**的地形高（沿用玩家高度会在坡上埋锚点） */
-        && /var _aGh = M\._groundAtUnit\(\[_aU\.x, _aU\.y, _aU\.z\]\)/.test(src)
-        && /M\._surfCamAnchor\.multiplyScalar\(\(M\.R \+ Math\.max\(_aGh, _ppH\) \+ 0\.05\) \/ _aL\)/.test(src)
+        /* v158.71：贴壳高度改可站立表面（surfTopAt 是绝对半径） */
+        && /var _aTop = M\.surfTopAt\(\[_aU\.x, _aU\.y, _aU\.z\]\)/.test(src)
+        && /M\._surfCamAnchor\.multiplyScalar\(\(Math\.max\(_aTop, M\.R \+ _ppH\) \+ 0\.05\) \/ _aL\)/.test(src)
         /* 规则变更：环形包络 / 独立视线收缩 两段补丁退役，不许复活 */
         && !/function _surfCamClearLift/.test(src)
         && !/function _surfCamSightPull/.test(src)
@@ -52589,7 +52606,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var src = _m3d608;
     return /M\.FLY_CAM_PITCH = 1;/.test(src)
       && /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
-      && /addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
+      && /var _camBack = \(M\.FLY_CAM_BACK \|\| 26\);/.test(src)
+      && /addScaledVector\(_tail3, _camBack\)/.test(src)
       && /fly\.floorR = \(M\.camFloorAt \? \(M\.camFloorAt/.test(src)
       && /var _cpFloor = \(M\._fly && M\._fly\.floorR\) \|\| 0;/.test(src)
       && /M\.FLY_CAM_SMOOTH = 9;/.test(src)
@@ -52812,6 +52830,83 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), 'p_flyctl_v15870 · 12 项');
 
   /* ============================================================
+   * §634 v158.71 三条（老板：人沉地 / 第一宇宙速度 / 俯视相机）
+   * ------------------------------------------------------------
+   * 这一轮不是新玩法，是**三条口径纠错**，每条都有实测数字支撑：
+   *   ① 人沉进地面 0.278m —— 三套高度口径（sphElev / groundHAt / 砖顶）打架；
+   *   ② 速度 120 时目标高度 5631m（18.8 倍半径）—— 没有"引力范围"这条线；
+   *   ③ 视线俯角实测 1.2°（v=14），上半屏 56% 是太空 —— 机位高度写死 6m。
+   * ============================================================ */
+  check('§634① 表面分层唯一出口：surfTopAt（砖顶/野地两级）+ 人物落位不再用 sphElev', (function () {
+    var m = _m3d608;
+    return /M\.SURF_PLIFT = 0\.4;/.test(m)          /* 砖厚从 7 处魔法数收敛成一个 */
+      && /M\.SURF_TOP_WILD = 0\.03;/.test(m)
+      && /M\.surfTopAt = function \(dirOrCi\)/.test(m)
+      && /function _plateTopAt\(u\)/.test(m)        /* 格内双线性：脚踩砖面不是踩 fBm */
+      && /if \(di \* di \+ dj \* dj <= rg \* rg\)/.test(m)  /* 砖范围内才抬 0.4 */
+      /* 人物落位必须走新出口；旧写法（sphElev + 0.02 直接落位）不许复活 */
+      && /var rr = \(M\.surfTopAt\(u\) \|\| \(R \+ Math\.max\(0, sphElev\(u\)\) \* HSC\)\) \+ 0\.02;/.test(m)
+      && !/var rr = R \+ Math\.max\(0, sphElev\(u\)\) \* HSC \+ 0\.02;/.test(m)
+      /* 地表相机锚点同口径（差 0.4m 会把过肩机位一起压低） */
+      && /var _cdR = M\.surfTopAt\(_cd0\)/.test(m)
+      && /var _aTop = M\.surfTopAt\(\[_aU\.x, _aU\.y, _aU\.z\]\)/.test(m)
+      /* v158.71：水面是第三层表面 —— 水面在 R+1.0，比砖顶高 0.6m；
+         不管它人一进湖就整个没入（脚 R+0.4 / 头 R+1.0）。
+         判据：整平格优先 + 门槛 SURF_WATER_DROP + 半身入水 SURF_WADE。 */
+      && /M\.SURF_WADE = 0\.30;/.test(m)
+      && /M\.SURF_WATER_DROP = 0\.35;/.test(m)
+      && /var _isTerrLv = \(_terrLevelHAt\(u\) != null\);/.test(m)
+      && /if \(_eNat < _wTop - \(M\.SURF_WATER_DROP == null \? 0\.35 : M\.SURF_WATER_DROP\)\) \{/.test(m)
+      && /return \+\(R \+ _wTop - \(M\.SURF_WADE == null \? 0\.30 : M\.SURF_WADE\)\)\.toFixed\(3\);/.test(m);
+  })(), 'SURF_PLIFT/SURF_TOP_WILD/surfTopAt/_plateTopAt · 人物与锚点同口径');
+
+  check('§634② 第一宇宙速度 80 m/s：速度封顶 + 高度封顶 + HUD 明说"到顶了"', (function () {
+    var a = _r608('js/atmo.js');
+    var m = _m3d608;
+    var A = (typeof GAME !== 'undefined' && GAME.atmo) ? GAME.atmo : null;
+    return /A\.V_ESCAPE = 80;/.test(a)
+      && /A\.H_GRAV = 360;/.test(a)
+      && /if \(v >= A\.V_ESCAPE\) return A\.H_GRAV;/.test(a)
+      && !/A\.H_SPACE_K\s*=/.test(a)             /* 旧"每 m/s +60m 不封顶"退役（墓碑注释允许） */
+      && /M\.FLY_MAX = 80;/.test(m)
+      /* v158.71：到顶留痕要**保持** 0.8s（松手即清零的话 HUD 一帧都来不及显示） */
+      && /if \(Math\.abs\(fly\.v - _vBefore\) > 1e-6\) \{ fly\.capHit = 1; fly\.capT = 0; \}/.test(m)
+      && /if \(fly\.capT > 0\.8\) fly\.capHit = 0;/.test(m)
+      /* 行为下限（不是源码形态）：altOf 到顶必须是 360，且不许再随速度上升。
+         ⚠️ 用容差不用 ===：v=30 走的是指数段，返回值是 231.00000000000003。 */
+      && !!A && A.altOf(80) === 360 && A.altOf(200) === 360
+      && Math.abs(A.altOf(30) - 231) < 0.01
+      && A.altOf(55) > 231 && A.altOf(55) < 360;
+  })(), 'V_ESCAPE/H_GRAV · altOf 封顶 · capHit');
+
+  check('§634③ 飞行相机俯视角：机位高度由"目标天空占比"反解，不再写死 6m', (function () {
+    var m = _m3d608;
+    var M = (typeof GAME !== 'undefined' && GAME.map3d) ? GAME.map3d : null;
+    return /M\.FLY_CAM_DOWN = 22;/.test(m)
+      && /M\.FLY_CAM_SKY_K = 0\.28;/.test(m)
+      && /M\.FLY_CAM_UP_MAX = 40;/.test(m)
+      && /var _downR = 0\.6, _upAuto = _upMax;/.test(m)
+      && /_upAuto = Math\.min\(_upMax, _camBack \* Math\.tan\(Math\.min\(1\.30, _downR \+ _theta\)\)\);/.test(m)
+      && /var _hd = Math\.acos\(Math\.max\(-0\.999, Math\.min\(1, R \/ \(R \+ _Hc\)\)\)\);/.test(m)
+      && /_downR = Math\.max\(\(M\.FLY_CAM_DOWN == null \? 22 : M\.FLY_CAM_DOWN\) \* Math\.PI \/ 180,/.test(m)
+      /* 反向：写死机位高度的老写法不许复活 */
+      && !/M\.FLY_CAM_UP\s*=/.test(m)
+      && !/addScaledVector\(_camUp, \(M\.FLY_CAM_UP \|\| 6\)/.test(m)
+      /* 相机必须知道"玩家飞多高"：_tickFlight 缓存 agl，placeCamera 只读缓存 */
+      && /fly\.agl = _aglNow;/.test(m)
+      && /var _aglC = Math\.max\(0, \(M\._fly && M\._fly\.agl\) \|\| 0\);/.test(m);
+  })(), 'FLY_CAM_DOWN/SKY_K/UP_MAX · 反解 · agl 缓存 · 反向守卫');
+
+  check('§634④ 三条实测探针在册（沉地 0.278→0.015 / 速度 80 / 俯角 1.2→39）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_surf_top_v15871.js');
+    return /人沉进地面/.test(pr) && /figMinusPlate/.test(pr)
+      && /Math\.abs\(m1\.figMinusPlate\) < 0\.05/.test(pr)
+      && /第一宇宙速度/.test(pr) && /top\.v === 80/.test(pr)
+      && /俯视/.test(pr) && /mid\.pitchDown > 25/.test(pr)
+      && /v15871-A-surf\.png/.test(pr) && /v15871-B-cruise\.png/.test(pr);
+  })(), 'p_surf_top_v15871 · 16 项');
+
+  /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）
    * ------------------------------------------------------------
    *   ① 左键点地不再选方向，位移唯一来源 = WASD；
@@ -52834,7 +52929,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
   check('§631② 人物贴地 + 正面朝移动方向（0.55 悬空与螃蟹步都已修）', (function () {
     var m = _m3d608;
-    return /var rr = R \+ Math\.max\(0, sphElev\(u\)\) \* HSC \+ 0\.02;/.test(m)
+    /* v158.71 规则变更（老板「人沉进地面」）：落位从 sphElev（自然地形）改成
+       M.surfTopAt（可站立表面 = 砖顶）—— 实测脚底比砖面低 0.278m。 */
+    return /var rr = \(M\.surfTopAt\(u\) \|\| \(R \+ Math\.max\(0, sphElev\(u\)\) \* HSC\)\) \+ 0\.02;/.test(m)
       && /placeFigureAtDir\(fg, p\.dir, 180 - \(p\.yaw \|\| 0\) \* 180 \/ Math\.PI\);/.test(m)
       && /_figureProbe = function \(key\)/.test(m);
   })(), 'feet +0.02 · yaw 180−θ');

@@ -1582,17 +1582,23 @@ import './ui.js';
       + (function () {
         var f = (GAME.map3d && GAME.map3d._fly) || {};
         var z = f.zone || 'ground';
+        /* v158.71：撞到第一宇宙速度要**明说** —— 按 Q 没反应不是键坏了，是到顶了。 */
+        var _cap = f.capHit
+          ? '<div style="margin-top:2px;color:#ffd479;">⚡ 已达第一宇宙速度 '
+            + Math.round((GAME.map3d && GAME.map3d.FLY_MAX) || 80)
+            + ' m/s · 不会再快（引力范围边界）</div>' : '';
         if (z === 'space') {
-          return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度持续攀升'
+          return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
+            + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
             + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-            + '</div>';
+            + '</div>' + _cap;
         }
         var wa = (f.wantAgl || 0);
         return '<div style="margin-top:4px;color:#8dffb0;">🌍 近地区 · 目标高度 '
           + Math.round(wa) + ' m'
           + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
           + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-          + '</div>';
+          + '</div>' + _cap;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
       + 'Q/E 加速减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';

@@ -1681,6 +1681,17 @@
      （11 环 ≈ 39.5 米 < 46 米，外面留一圈"野地"，正好是砖与荒野的分界）。*/
   M.SURF_RINGS = 12;                   /* 地块平台覆盖环数（1+3·12·13 = 469 格 ≈ 43 米）*/
   M.SURF_LIFT = 0.06;                  /* 平台比地形层高多少（z-fight 余量）*/
+  /* v158.71：**砖厚**从"7 处各写一遍 0.4 的魔法数"收敛成一个常量。
+     它不只是一个抗 z-fight 的余量 —— 玩家能站的**表面**就是它抬起来的那 0.4m，
+     人物/相机/放置全都必须按"砖顶"算（见 M.surfTopAt），否则就是沉进地里。 */
+  M.SURF_PLIFT = 0.4;                  /* 地砖顶面比地形面高（m）= 可站立表面 */
+  M.SURF_TOP_WILD = 0.03;              /* 野地（无砖）的表面 = 地形层顶点抬升（m） */
+  /* v158.71：**水面**也是"表面"的一层 —— 水面在 R+1.0（WATERLEVEL×HSC），
+     比砖顶还高 0.6m。不管它的话，人走进湖里脚在 R+0.4、头在 R+1.0，
+     正好整个没入水面（= 从画面上消失）。所以水格按"半身入水"处理：
+     脚落在水位下方 SURF_WADE(0.30) 处，头露出 0.3m。 */
+  M.SURF_WADE = 0.30;                  /* 涉水深度（m）：脚在水面下多少 */
+  M.SURF_WATER_DROP = 0.35;            /* 判定"这是水"的门槛：地形比水位低这么多才算（防浅滩误伤） */
 
   function _sUnit(a) { var l = _hyp(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
   /* 以 n 为法向的正交基（t1 × t2 = n，保证三角形绕向朝外） */
@@ -2090,7 +2101,9 @@
     geo.computeBoundingSphere();
     var lgeo = new THREE.BufferGeometry();
     lgeo.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
-    return { geo: geo, lgeo: lgeo, cells: cellN, list: list };
+    /* v158.71：把**砖阵列的圆心格 g0 与半径 RANGE** 一起交出去 ——
+       M.surfTopAt 必须知道"这一方向有没有砖"，否则会把野地当砖面（凭空抬 0.4m）。 */
+    return { geo: geo, lgeo: lgeo, cells: cellN, list: list, g0: g0, range: RANGE };
   }
 
   /* ============================================================
@@ -2810,6 +2823,8 @@
     var t1ms = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     SR = { root: root, dir: n, ci: ci0, terr: terr, plate: plate, plateLine: plateLine,
            scatter: scat, builtMs: +(t1ms - t0).toFixed(1), verts: tg.attributes.position.count, cells: pg.cells,
+           /* v158.71：砖阵列圆心格 + 半径（surfTopAt 判"有没有砖"用） */
+           g0: pg.g0, range: pg.range,
            /* v157.18：分段耗时 —— 卡顿到底是谁造成的，先量再改 */
            timing: { terr: +(_tt1 - _tt0).toFixed(1), plate: +(_tt2 - _tt1).toFixed(1),
                      scatter: +(_tt3 - _tt2).toFixed(1), gridAndAdd: +(t1ms - _tt3).toFixed(1) } };
@@ -3271,6 +3286,97 @@
     } else if (dirOrCi == null) d = camO.dir || [0, 1, 0];
     if (!d || d.length < 3) return 0;
     try { return +(groundHAt(d) * HSC).toFixed(3); } catch (e) { return 0; }
+  };
+
+  /* ============================================================
+   * v158.71：**可站立表面**（渲染表面 → 交互口径的唯一出口）
+   * ------------------------------------------------------------
+   * 老板：「人沉进地面了，说明表面渲染存在高度差异，区分各情况如何交互」。
+   * 实测（p_diag_v15871）：人物脚底 318.965，地砖顶面 319.243 —— **沉 0.278m**。
+   * 根因不是"人物放错了"，是**两张曲面本来就不在一个高度**：
+   *   ① 地形层（野地）顶点 = R + groundHAt·HSC + 0.03
+   *   ② 地砖顶面（平台）= R + groundHAt·HSC + SURF_PLIFT(0.4)，台面格还再抬
+   *      `th·HSC − 0.4`（台面本体），所以"砖顶"才是玩家看见并踩到的那层；
+   *   ③ `_groundAtUnit` 只到 ① 的基准（不含砖厚）—— 它是**地形面**，不是表面。
+   *
+   * 于是同一个人物在三套数里各差一截：pose.h 用 `_groundAtUnit`、
+   *   渲染用 `sphElev`（连整平台面都没算）、交互又拿 pose.h 比。
+   * 现在把"能站上去的那一层"单列：
+   *   · 砖范围内（SR 存在且格在 g0±RANGE 圆内）→ 砖顶（+SURF_PLIFT）
+   *   · 砖范围外的野地                        → 地形层顶点（+SURF_TOP_WILD）
+   *   · 地表层还没建（轨道/初次落地之前）      → 按野地给，别凭空抬 0.4
+   * 使用者：人物落位、地表相机锚点、登机/走近判定、放置幽灵、拾取。
+   *   **飞行 AGL / 大气层高度仍用 `_groundAtUnit`** —— 那是"离地"的物理基准，
+   *   砖厚 0.4m 对一次 360m 的爬升没有意义，混进来反而让 HUD 数字跳。
+   * ============================================================ */
+  /* 砖面高度（格内双线性）—— surfTopAt 的内部件。
+     为什么不能直接用 groundHAt(点)：地砖的顶面是**四个角点插值出来的曲面**，
+     而 groundHAt 取的是该点的精确 fBm 值。2 米格内两者能差 0.1m，
+     人就会"脚踩着空气"（实机 0.122m）。玩家看见并踩到的是砖面，不是 fBm。 */
+  function _plateTopAt(u) {
+    var A = _gridAnchor;
+    if (!A) return null;
+    var g = null;
+    try { g = M.gridCellOf(u); } catch (eG) { return null; }
+    if (!g) return null;
+    var CELL = M.BUILD_CELL || 2;
+    var th = _terrHOfIJ(g.i, g.j);
+    if (th != null) return { h: Math.max(0, th), g: g };
+    /* 格内坐标（0..1）：g.u/g.v 是"含全局锚偏移"的米坐标，g.i/g.j 也是全局格号，
+       所以 pu = g.u/CELL − g.i + 0.5 —— 减掉 g.i 就等于同时减掉了锚偏移。
+       ⚠️ 别写成 (g.u − (g.i − origin.i − 0.5)·CELL)：那个式子里 g.u 多带了一份
+       origin.i·CELL，重锚之后 pu 会一路 clamp 到 1，砖面高度整个算错（实测差 0.30m）。 */
+    var pu = g.u / CELL - g.i + 0.5;
+    var pv = g.v / CELL - g.j + 0.5;
+    pu = Math.max(0, Math.min(1, pu)); pv = Math.max(0, Math.min(1, pv));
+    function ce(gi, gj) {
+      var d = _gridDirOf((gi - _gridOrigin.i - 0.5) * CELL,
+                         (gj - _gridOrigin.j - 0.5) * CELL, A);
+      var e = 0;
+      try { e = sphElev([d.x, d.y, d.z]); } catch (xE) { e = 0; }
+      return Math.max(0, e);
+    }
+    var eSW = ce(g.i, g.j), eSE = ce(g.i + 1, g.j),
+        eNE = ce(g.i + 1, g.j + 1), eNW = ce(g.i, g.j + 1);
+    var e = eSW * (1 - pu) * (1 - pv) + eSE * pu * (1 - pv)
+          + eNW * (1 - pu) * pv + eNE * pu * pv;
+    return { h: e, g: g };
+  }
+
+  M.surfTopAt = function (dirOrCi) {
+    var d = null;
+    if (Array.isArray(dirOrCi)) d = dirOrCi;
+    else if (dirOrCi != null && _tileCells && _tileCells[dirOrCi | 0]) {
+      d = _tileCells[dirOrCi | 0].dir;
+    } else if (dirOrCi == null) d = camO.dir || [0, 1, 0];
+    if (!d || d.length < 3) return R;
+    var L = _hyp(d[0], d[1], d[2]) || 1;
+    var u = [d[0] / L, d[1] / L, d[2] / L];
+    var sr = (M._sr || SR);
+    /* ③ 水面（v158.71）：整平格**优先**（填湖造陆要站在台面上），
+       只有"非整平 + 自然地形明显低于水位"才按水处理。 */
+    var _isTerrLv = (_terrLevelHAt(u) != null);
+    if (!_isTerrLv) {
+      var _eNat = 0;
+      try { _eNat = sphElev(u) * HSC; } catch (eWN) { _eNat = 0; }
+      var _wTop = (M.WATERLEVEL == null ? 0.038 : M.WATERLEVEL) * HSC;
+      if (_eNat < _wTop - (M.SURF_WATER_DROP == null ? 0.35 : M.SURF_WATER_DROP)) {
+        return +(R + _wTop - (M.SURF_WADE == null ? 0.30 : M.SURF_WADE)).toFixed(3);
+      }
+    }
+    /* ① 砖范围内 → 砖顶（角点插值 + 砖厚），这才是玩家看见并踩到的那层 */
+    if (sr && sr.g0) {
+      var pt = _plateTopAt(u);
+      if (pt && pt.g) {
+        var di = (pt.g.i | 0) - (sr.g0.i | 0), dj = (pt.g.j | 0) - (sr.g0.j | 0);
+        var rg = (sr.range == null ? 20 : sr.range);
+        if (di * di + dj * dj <= rg * rg) {
+          return +(R + pt.h * HSC + (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT)).toFixed(3);
+        }
+      }
+    }
+    /* ② 野地 / 地表层未建 → 地形层顶点（+SURF_TOP_WILD） */
+    return +(R + (M._groundAtUnit(u) || 0) + M.SURF_TOP_WILD).toFixed(3);
   };
 
   M.camFloorAt = function (dir) {
@@ -7034,8 +7140,12 @@
    * camO.dir/dist/yaw/pitch 仍是 placeCamera 与地表交班的唯一位置来源，
    * 每帧由 fly.pos 反算写回（这是与既有相机状态机的唯一接口）。
    * ============================================================ */
-  M.FLY_MAX = 120;         /* 前飞上限（m/s） */
-  M.FLY_BACK_MAX = 72;     /* 倒飞上限 = 0.6×FLY_MAX */
+  /* v158.71（老板「根据星球直径设置第一宇宙速度，平均速度 80m 为第一宇宙速度，
+     也就是不会飞出星球引力范围」）：前飞上限 120 → **80**。
+     80 是环绕速度（见 atmo.V_ESCAPE），速度到顶就再也推不上去；
+     高度同理封顶在 atmo.H_GRAV(360m)。两条一起钉住"飞不出球体"。 */
+  M.FLY_MAX = 80;          /* 前飞上限（m/s）= 第一宇宙速度 */
+  M.FLY_BACK_MAX = 48;     /* 倒飞上限 = 0.6×FLY_MAX */
   M.FLY_ACCEL = 48;        /* 加速度（m/s²）：约 2.5 秒到顶 */
   M.FLY_TURN = 1.1;        /* 机头转向率（rad/s） */
   /* v158.53（老板「角度转向始终有硬伤、可操纵性差、上不上上、下不是下、
@@ -7153,7 +7263,33 @@
   /* v158.52 实机截图取证：初版 BACK18/UP6/LOOK42 + 大锥(2.4,8) 占屏约 1/4、
      挡住大半视野（v15852-A/B 截图）；缩机 + 拉远后形体仍清晰、占屏约 1/12。 */
   M.FLY_CAM_BACK = 26;     /* 机位沿机头反向吊在尾端（m） */
-  M.FLY_CAM_UP = 6;        /* 机位抬离机体的高度（m，沿相机 up） */
+  /* ============================================================
+   * v158.71（老板「要求飞行时相机以俯视角看，我不知道这点改了没有。
+   *   你明明知道上半屏是黑色背景，却不敢纠正，是为懒惰」）
+   * ------------------------------------------------------------
+   * 病根实测（p_diag_v15871）：机位高度是**写死的 6m**、后退 26m，
+   *   于是"相机→机体"的几何俯角只有 atan(6/26)=13°，再被 screenY 的
+   *   θ(≈9.5°) 抵掉一半 —— 视线**实际俯角 1.2°（v=14）/ 7.8°（v=45）**，
+   *   等于平视。fov 55° 时画面顶部 27.5° 全是天（高空即纯黑），
+   *   正是老板说的"上半屏是黑色背景"。
+   *
+   * 改法不是把 6 调大碰运气，而是**把俯角当规范量**：
+   *   令视线俯角 = FLY_CAM_DOWN，则机位高度由几何反解
+   *     tan(DOWN + θ) = UP / BACK
+   *     ⇒ UP = BACK · tan(DOWN + θ)
+   *   θ 是"机体落到屏幕 FLY_SCREEN_Y 需要抬的那点角"，由 fov 与 screenY
+   *   求出（见 placeCamera 内 _theta）。这样 fov 改了、screenY 调了，
+   *   俯角都还是 22° —— 参数之间不会再互相打架。
+   * 22° 的依据：fov 半角 27.5° − 22° = 5.5° ⇒ 天空只占画面顶部约 10%，
+   *   地平线压在画面上缘附近，前下方 60m 的地形全在视野里；
+   *   再俯（>28°）机体就会被压到画面下缘贴边，看不出姿态。
+   * ============================================================ */
+  M.FLY_CAM_DOWN = 22;     /* 飞行视线俯角**下限**（度）：唯一规范量 */
+  /* v158.71：俯角自适应 —— 让"地平线"钉在画面上部 22% 处。
+     SKY_K=0.28 ⇒ 天空占 fov 的 28%（42°×0.28≈12°）；
+     UP_MAX=34 ⇒ 机位最高抬到 1.3×BACK（再高机体就成小点）。 */
+  M.FLY_CAM_SKY_K = 0.28;  /* 天空占比（fov 的比例） */
+  M.FLY_CAM_UP_MAX = 40;   /* 机位抬升上限（m） */
   M.FLY_CAM_MIX = 0.3;     /* 相机 up 里掺多少机体 up：有姿态感又不翻画面 */
   /* ============================================================
    * v158.65（实机三轮 R1 抓出）：**机位跟着机头俯仰**。
@@ -7252,12 +7388,17 @@
              /* v158.68：分区 / 加速档位 / 地形配平 / 进入大气层窗口 / 相机环绕 */
              zone: 'ground', thrT: 0, thrN: 0, entryT: 0, entryV0: null,
              gearPitch: 0, levelMix: 1, levelAt: 0, wantAgl: 0,
+             /* v158.71：capHit = 本帧被"第一宇宙速度"夹住（HUD 明说"到顶了"）；
+                capT 是"到顶后再无推进"的累计秒数（0.8s 后熄灭） */
+             capHit: 0, capT: 0,
              camOrbit: 0, camPitchOff: 0, goto: null, gotoAt: 0,
              landV0: null, gearSmooth: 0 };
   /* ⛔ v158.63 退役：`autoLand`（低空自动着陆标记）随 FLY_LAND_AUTO_ALT 一起删除。 */
   function _flyVec(a) { return new THREE.Vector3(a[0], a[1], a[2]); }
-  /* v158.68：atmo 模块缺失时的太空目标高度兜底（不该发生，但别让 tick 抛） */
-  function A_CEIL_FALLBACK() { return 231 + 400; }
+  /* v158.68：atmo 模块缺失时的太空目标高度兜底（不该发生，但别让 tick 抛）。
+     v158.71：631 → **360**，与 atmo.H_GRAV（引力边界）保持一致 ——
+     兜底值比真值高 271m 等于"atmo 一缺就飞出引力范围"。 */
+  function A_CEIL_FALLBACK() { return 360; }
   /* ============================================================
    * v158.63：**"飞行器还占着镜头"** 的唯一判据。
    * ------------------------------------------------------------
@@ -7860,8 +8001,18 @@
         fly.thrN = 0;
       }
     }
-    var _vmax = M.FLY_MAX || 120, _vmin = -(M.FLY_BACK_MAX || 72);
+    var _vmax = M.FLY_MAX || 80, _vmin = -(M.FLY_BACK_MAX || 48);
+    /* v158.71：撞到第一宇宙速度要**留痕** —— HUD 才能说"已达 80 m/s"，
+       否则玩家会以为 Q 坏了（按了没反应正是"到顶"的正常表现）。 */
+    var _vBefore = fly.v;
     fly.v = Math.max(_vmin, Math.min(_vmax, fly.v));
+    /* capHit 保持 0.8s：松手就清零的话 HUD 一帧都来不及显示，
+       玩家只看到"按 Q 没反应"，分不清是到顶还是键坏了。 */
+    if (Math.abs(fly.v - _vBefore) > 1e-6) { fly.capHit = 1; fly.capT = 0; }
+    else {
+      fly.capT = (fly.capT || 0) + dt;
+      if (fly.capT > 0.8) fly.capHit = 0;
+    }
     if (!r && !l && !w && !s && !u && !dn && Math.abs(fly.v) < 0.01) fly.v = 0;
     /* v158.63：油门方向 —— 低空时它同时是**竖直通道**（加速爬升 / 减速下降） */
     var _thrDir = (w || u || r) ? 1 : ((s || dn || l) ? -1 : 0);
@@ -8084,6 +8235,9 @@
       if (_t68 > 0) _terr = _t68;
     } catch (eT68) { }
     _aglNow = Math.max(0, _holdR - _terr);
+    /* v158.71：把离地高度**缓存**给相机 —— placeCamera 里禁止读地形（§243①e），
+       而"相机要抬多高才能压住天空"必须知道玩家在多高飞。 */
+    fly.agl = _aglNow;
 
     if (fly.phase === 'cruise') {
       var _wasZone = fly.zone || 'ground';
@@ -8281,7 +8435,8 @@
       parkRate: M.FLY_PARK_RATE,
       phase: f.phase || 'cruise', phaseT: f.phaseT || 0,
       aim: f.aim ? f.aim.slice() : null,
-      camBack: M.FLY_CAM_BACK, camUp: M.FLY_CAM_UP, camMix: M.FLY_CAM_MIX,
+      /* v158.71：camUp 退役 → camDown（俯角规范量，机位高度由它反解） */
+      camBack: M.FLY_CAM_BACK, camDown: M.FLY_CAM_DOWN, camMix: M.FLY_CAM_MIX,
       /* v158.57：引力下沉的只读快照；v158.63 补低空高度保持三项 */
       gravSink: M.FLY_GRAV_SINK, pitchRate: M.FLY_PITCH_RATE, trim: M.FLY_TRIM,
       lowAlt: M.FLY_LOW_ALT, thrAlt: M.FLY_THR_ALT, landHintAlt: M.FLY_LAND_HINT_ALT,
@@ -9380,11 +9535,52 @@
        * "绕着机体看" —— 机体钉在画面里，转的是观察角，不是它的朝向。
        * 双击右键把两个偏移归零，回到机尾正后方。
        * ============================================================ */
+      /* ============================================================
+       * v158.71：**俯角规范 → 机位高度反解**（老板「飞行时相机以俯视角看」）
+       * ------------------------------------------------------------
+       * θ = 机体要落到屏幕 FLY_SCREEN_Y 所需抬的角（只与 fov/screenY 有关）；
+       * 要让"视线俯角 = FLY_CAM_DOWN"，机位就必须抬到
+       *   UP = BACK · tan(DOWN + θ)。
+       * 旧值 UP=6 对应 13° 几何俯角 − 9.5° θ = 3.5° 实际俯角，等于平视。
+       * ============================================================ */
+      var _fovR = (cam.fov || 55) * Math.PI / 180;
+      var _sy = (M.FLY_SCREEN_Y == null ? 0.66 : M.FLY_SCREEN_Y);
+      var _ny = (_sy - 0.5) * 2;
+      var _theta = Math.atan(_ny * Math.tan(_fovR * 0.5));
+      var _camBack = (M.FLY_CAM_BACK || 26);
+      /* ============================================================
+       * v158.71（老板「要求飞行时相机以俯视角看……上半屏是黑色背景」）
+       * ------------------------------------------------------------
+       * 只把俯角定成 22° 还不够 —— 实测（p_diag_v15871）：离地 14m 时
+       * 相机在 28m 高处，**本星球半径只有 300m**，地平线俯角 = acos(300/328)
+       * ≈ 24° > 视线俯角 21° ⇒ 地平线被顶到画面下方 56%，上半屏全是太空。
+       * 所以俯角不能是常数，必须**跟着"地平线在哪"走**：
+       *   hd = acos(R / (R + 相机离地))      ← 地平线相对相机的俯角
+       *   D  = hd + SKY_K · fov              ← 视线俯角（SKY_K=0.28 → 天空占 22%）
+       *   相机离地 = 机体离地(agl) + UP，而 UP = BACK·tan(D + θ) —— 互相自指，
+       * 所以做 3 次不动点迭代（每帧 3 次 acos/tan，可忽略）。
+       * 上限：UP ≤ FLY_CAM_UP_MAX(34m ≈ 1.3×BACK) —— 再高相机就成了
+       *   一个远处的观察哨，机体变成小点；到顶后高空（>200m）天空会回升，
+       *   但那时"星球挂在黑空中"本来就对，画面里仍有星球游标兜住方位。
+       * ============================================================ */
+      var _aglC = Math.max(0, (M._fly && M._fly.agl) || 0);
+      var _skyK = (M.FLY_CAM_SKY_K == null ? 0.28 : M.FLY_CAM_SKY_K);
+      var _upMax = (M.FLY_CAM_UP_MAX == null ? 34 : M.FLY_CAM_UP_MAX);
+      var _downR = 0.6, _upAuto = _upMax;
+      for (var _ci71 = 0; _ci71 < 3; _ci71++) {
+        _upAuto = Math.min(_upMax, _camBack * Math.tan(Math.min(1.30, _downR + _theta)));
+        var _Hc = Math.max(6, _aglC + _upAuto);
+        var _hd = Math.acos(Math.max(-0.999, Math.min(1, R / (R + _Hc))));
+        /* 下限 22°：低空时"恰好压住天空"可能只有十几度，那会像平视；
+           上限 1.10rad(63°)：再陡机体就被压到画面下缘。 */
+        _downR = Math.max((M.FLY_CAM_DOWN == null ? 22 : M.FLY_CAM_DOWN) * Math.PI / 180,
+          Math.min(1.10, _hd + _skyK * _fovR));
+      }
       var _orbY = (M._fly && M._fly.camOrbit) || 0;
       var _orbP = (M._fly && M._fly.camPitchOff) || 0;
       if (_orbY) _tail3.applyAxisAngle(_rad, _orbY);
-      cam.position.copy(_sp).addScaledVector(_tail3, (M.FLY_CAM_BACK || 26))
-        .addScaledVector(_camUp, (M.FLY_CAM_UP || 6) + _orbP * (M.FLY_CAM_BACK || 26));
+      cam.position.copy(_sp).addScaledVector(_tail3, _camBack)
+        .addScaledVector(_camUp, _upAuto + _orbP * _camBack);
       /* 俯冲/爬升让机位离开切平面后，低空可能压到地面以下 —— 用与相机同源的
          地形高口径兜一道下限（只抬半径，不改方位，不产生横向跳变）。 */
       /* 地形下限只读 _commitFlight 缓存的 floorR —— placeCamera 内不许采样地形
@@ -9440,10 +9636,7 @@
         if (_rightAx.lengthSq() < 1e-8) _rightAx.set(1, 0, 0);
       }
       _rightAx.normalize();
-      var _fovR = (cam.fov || 55) * Math.PI / 180;
-      var _sy = (M.FLY_SCREEN_Y == null ? 0.66 : M.FLY_SCREEN_Y);
-      var _ny = (_sy - 0.5) * 2;
-      var _theta = Math.atan(_ny * Math.tan(_fovR * 0.5));
+      /* v158.71：θ / _sy 已在机位段算过（俯角反解要用），这里直接复用 */
       var _lookDir = _dn0.clone().applyAxisAngle(_rightAx, _theta).normalize();
       var _tg = cam.position.clone().addScaledVector(_lookDir, (M.FLY_CAM_LOOK || 1200));
       cam.lookAt(_tg);
@@ -11734,8 +11927,12 @@
     /* v158.67（老板「人物不是走在地面上，而是飞进来的，底下留空」）：
        旧版 +0.55 是"半个身位"的偏移 —— 但 makeFigure 的脚底几何就在 y=0
        （腿 y=0.16、高 0.32 ⇒ 底边 0），再加 0.55 就是整个人悬空 55cm。
-       实测 groundGap 恒 0.55。改成 +0.02（一个抗 z-fighting 的贴地余量）。 */
-    var rr = R + Math.max(0, sphElev(u)) * HSC + 0.02;
+       实测 groundGap 恒 0.55。改成 +0.02（一个抗 z-fighting 的贴地余量）。
+       v158.71（老板「人沉进地面了」）：改成 +0.02 后才暴露出真问题 ——
+       旧代码按 `sphElev`（自然地形）落位，而玩家踩的是**地砖顶面**
+       （+SURF_PLIFT）。实测脚底比砖面低 0.278m，整个人陷进地里半条腿。
+       现在统一走 M.surfTopAt（可站立表面唯一出口），+0.02 只做 z-fight 余量。 */
+    var rr = (M.surfTopAt(u) || (R + Math.max(0, sphElev(u)) * HSC)) + 0.02;
     g.position.set(u[0] * rr, u[1] * rr, u[2] * rr);
     applyQuad(g.quaternion, u, yawDeg || 0);
     if (g.userData.baseQ) g.userData.baseQ.copy(g.quaternion);
@@ -12090,9 +12287,10 @@
       /* 初始锚点 = 相机指向点（camO.dir），贴到**真实地面高**上（v158.50：
          不用玩家位姿 h —— 站着不动时 h=0 会把锚点埋进地里） */
       var _cd0 = camO.dir || d;
-      var _cdGh = M._groundAtUnit(_cd0) || 0;
-      var _R2a = M.R + _cdGh + 0.05;
-      M._surfCamAnchor = new THREE.Vector3(_cd0[0] * _R2a, _cd0[1] * _R2a, _cd0[2] * _R2a);
+      /* v158.71：锚点贴的是**可站立表面**（砖顶），不是地形基准 —— 差 0.4m
+         会让过肩机位把人物压得更低（叠加上"人沉进地里"）。 */
+      var _cdR = M.surfTopAt(_cd0) || (M.R + (M._groundAtUnit(_cd0) || 0));
+      M._surfCamAnchor = new THREE.Vector3(_cd0[0] * _cdR, _cd0[1] * _cdR, _cd0[2] * _cdR);
     } else if (_moving) {
       var _tau = Math.max(0.02, M.SURF_CAM_LAG);
       var _k = 1 - Math.exp(-_dt / _tau);
@@ -12104,8 +12302,9 @@
          贴壳 = 把锚点埋进坡里（走动态实测视线穿坡 −1.27m 的根因）。 */
       var _aL = M._surfCamAnchor.length() || 1;
       var _aU = M._surfCamAnchor.clone().multiplyScalar(1 / _aL);
-      var _aGh = M._groundAtUnit([_aU.x, _aU.y, _aU.z]) || 0;
-      M._surfCamAnchor.multiplyScalar((M.R + Math.max(_aGh, _ppH) + 0.05) / _aL);
+      /* v158.71：同上 —— 锚点贴砖顶（surfTopAt 是绝对半径） */
+      var _aTop = M.surfTopAt([_aU.x, _aU.y, _aU.z]) || (M.R + (M._groundAtUnit([_aU.x, _aU.y, _aU.z]) || 0));
+      M._surfCamAnchor.multiplyScalar((Math.max(_aTop, M.R + _ppH) + 0.05) / _aL);
     }
     var A = M._surfCamAnchor;
     /* ============================================================
@@ -36269,17 +36468,23 @@ ui.openDuel = function (fid, moveId) {
       + (function () {
         var f = (GAME.map3d && GAME.map3d._fly) || {};
         var z = f.zone || 'ground';
+        /* v158.71：撞到第一宇宙速度要**明说** —— 按 Q 没反应不是键坏了，是到顶了。 */
+        var _cap = f.capHit
+          ? '<div style="margin-top:2px;color:#ffd479;">⚡ 已达第一宇宙速度 '
+            + Math.round((GAME.map3d && GAME.map3d.FLY_MAX) || 80)
+            + ' m/s · 不会再快（引力范围边界）</div>' : '';
         if (z === 'space') {
-          return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度持续攀升'
+          return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
+            + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
             + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-            + '</div>';
+            + '</div>' + _cap;
         }
         var wa = (f.wantAgl || 0);
         return '<div style="margin-top:4px;color:#8dffb0;">🌍 近地区 · 目标高度 '
           + Math.round(wa) + ' m'
           + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
           + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-          + '</div>';
+          + '</div>' + _cap;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
       + 'Q/E 加速减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
