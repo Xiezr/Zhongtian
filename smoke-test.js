@@ -12814,7 +12814,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
     var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+      'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -50672,17 +50672,21 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /renderQuestHint\(\)/.test(_m3d608);
   })());
 
-  check('§610/§608② v158.20 反转：「去大世界」按钮退役，改点图行走（老板「去掉人物模式」）', (function () {
+  check('§610/§608② v158.67 反转：点图不再走路（位移唯一来源 = WASD）', (function () {
     var i = _um608.indexOf('ui.renderQuestHint = function');
     var blk = stripComment(_um608.slice(i, _um608.indexOf('v158.3（P3 大世界）：载具态 HUD', i)));
-    /* 旧规则（城内给一枚 follow-toggle 按钮切人物视角）已被老板推翻 ——
-       反向守卫钉住它不许回来（剥注释：墓碑注释里写着这个旧名字）；
-       正向改钉"点地图 = 小人走过去"三条出口同在岗。 */
+    /* ⛔ 两条老规则都已被老板推翻，这里同时守两件事：
+       ① 城内那枚 follow-toggle 按钮不许回来；
+       ② v158.20 的「点地图 = 小人走过去」也不许回来 ——
+          v158.67 老板原话「取消在地面的这个左键点击选择方向功能，仅由 WSAD 决定运动」。
+          walkTo 本体保留（面板里的「🚶 走过去」是显式指令），但 **点地图这条路径**
+          不许再调它：map3d 里出现 `M.walkTo(ci)` 就是回退。 */
+    var code = stripComment(_m3d608);
     return !/data-action="follow-toggle"/.test(blk)
       && !/去大世界走走/.test(blk)
-      && /M\.walkTo = function \(ci\)/.test(_m3d608)
-      && /M\.stepWalkTo = function \(dt\)/.test(_m3d608)
-      && /M\.walkTo\(ci\)/.test(_m3d608);                /* pickAt 里真的调 */
+      && /M\.walkTo = function \(ci\)/.test(code)
+      && /M\.stepAvatar = function/.test(code)
+      && !/M\.walkTo\(ci\)/.test(code);
   })());
 
   check('§608③ 创角文案与"新局即有城"一致（v157.85 前传整段退役）', (function () {
@@ -50829,12 +50833,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /M\.walkTarget = function \(\)/.test(_mp610);
   })());
 
-  check('§610③ 未探明的格子也能走过去（walkTo 在 fogHides 之前）', (function () {
+  check('§610③ v158.67 反转：pickAt 里不再有"点图走路"（未探明格也不再触发位移）', (function () {
+    /* 规则变更：v158.20 要求"未探明格也能走过去"（walkTo 先于迷雾判定）；
+       v158.67 老板取消点图走路 —— 这条判据整条反转：
+       现在 pickAt 里既不该有 walkTo，也不必为它跟迷雾判定排顺序。 */
     var code = stripComment(_mp610);
-    var iW = code.indexOf("try { M.walkTo(ci); }");
-    var iF = code.indexOf('if (fogHides(ci))');
-    /* 都在 pickAt 里；顺序必须是 walkTo 先于迷雾判定（否则点未探明格一步不动）。 */
-    return iW > 0 && iF > 0 && iW < iF;
+    return code.indexOf('M.walkTo(ci)') < 0
+      && code.indexOf('if (fogHides(ci))') > 0;      /* 迷雾判定本身仍在（面板口径不变） */
   })());
 
   check('§610④ 球面大圆插值（slerp）：线性插值在大角度会越走越偏', (function () {
@@ -50956,18 +50961,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   ② 城/据点/营地/村社 = 打开它（那是"看目标"，本来也不该把人拽过去）。
    *   ③ E 键必须在地表生效（原来只认 FOLLOW，地表走 `_surf`，E 是死的）。
    * ============================================================ */
-  check('§617① 野地点击只走不弹（面板入口不覆盖走路）', (function () {
-    return /if \(kind !== 'wild'\) M\.openCellPanel\(ci\);/.test(_m3d608)
-      && /M\.walkTo\(ci\)/.test(_m3d608)
-      /* 反向守卫：不许再出现"无条件 openCellPanel + walkTo"那种写法 */
-      && !/try \{ M\.walkTo\(ci\); \} catch \(eWk2\) \{ \}\n[\s\S]{0,600}?M\.openCellPanel\(ci\);/ .test(_m3d608);
+  check('§617① v158.67：野地点击不再移动也不弹面板（面板入口只认 kind !== wild）', (function () {
+    var code = stripComment(_m3d608);
+    return /if \(kind !== 'wild'\) M\.openCellPanel\(ci\);/.test(code)
+      && code.indexOf('M.walkTo(ci)') < 0;
   })());
 
-  check('§617② 只有地表态点野地才走过去（战略态点地面无响应 · v158.43 规则变更）', (function () {
-    /* v158.43（老板「常规情况下左键点击地面无需响应」）：规则变更 ——
-       旧口径"点野地就走过去"改为"只有站在地面上（M._surf）点野地才走路"，
-       战略态（高空俯瞰）点普通野地**无响应**。城/据点仍不该把人拽过去。 */
-    return /if \(_kindEarly === 'wild' && M\._surf\) \{ try \{ M\.walkTo\(ci\); \}/.test(_m3d608);
+  check('§617② v158.67：任何状态点野地都不走路（WASD 是唯一位移来源）', (function () {
+    /* 规则变更链：v158.20「点哪走哪」→ v158.43「只有地表态才走」→
+       v158.67「一律不走」。判据同样只允许收紧，不许回退到前两版。 */
+    var code = stripComment(_m3d608);
+    return !/_kindEarly === 'wild' && M\._surf\) \{ try \{ M\.walkTo/.test(code)
+      && code.indexOf("_kindEarly === 'wild' && M._surf") < 0;
   })());
 
   check('§617③ E 键在地表也生效（FOLLOW || _surf）', (function () {
@@ -51595,19 +51600,34 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       'd(0.06)=' + dLow.toFixed(2) + ' · d(0.6)=' + dMid.toFixed(2) + ' · d(1.35)=' + dHigh.toFixed(2));
   })();
 
-  check('§622③ 相机地面硬闸：先量 _groundAtUnit，抬角修正后再写 cam.position', (function () {
+  check('§622③ 相机地面硬闸（v158.67：独立模块先算净空，再写 cam.position）', (function () {
     var i = _m3d608.indexOf('M._surfAvatarCam = function');
     var j = _m3d608.indexOf('M.playerPose = function', i);
     var blk = i >= 0 && j > i ? _m3d608.slice(i, j) : '';
-    var f = blk.indexOf('var _floorR =');
-    var p = blk.indexOf('cam.position.copy(pos)');
-    return /M\._groundAtUnit\(\[_gdir\.x, _gdir\.y, _gdir\.z\]\)/.test(blk)
-      && /M\._groundAtUnit\(\[_cdir\.x, _cdir\.y, _cdir\.z\]\)/.test(blk)
-      && /Math\.max\(_pFloor, _cFloor\)/.test(blk)
-      && /M\.SURF_CAM_GROUND_GAP/.test(blk)
-      && f > 0 && p > f
-      && /if \(_pr0 < _floorR\) pos\.multiplyScalar\(_floorR \/ _pr0\)/.test(blk)
-      && !/cam\.position\.copy\(A\)\.addScaledVector\(dirCam, M\.SURF_CAM_DIST\)/.test(blk);
+    /* 规则变更：机位求解搬到 js/surfcam.js（_vNeedGround 量机位处地形 +
+       沿视线采样判穿），map3d 只保留"只抬竖直、不缩水平"的兜底 _surfCamLiftOnly。
+       纯模块拿不到 M._groundAtUnit，地形从 o.groundAt 注入 —— 判据查这一点。 */
+    var sc = _r608('js/surfcam.js');
+    return /GAME\.surfCam\.solve\(/.test(blk)
+      && /groundAt: function \(u\) \{ return M\._groundAtUnit\(u\) \|\| 0; \}/.test(blk)
+      /* 兜底函数定义在 _surfAvatarCam **之前**（同一闭包），所以查全文件 */
+      && /function _surfCamLiftOnly\(A, pos, up\)/.test(_m3d608)
+      && /_surfCamLiftOnly\(A, pos, up\)/.test(blk)
+      && /_vNeedGround: function \(o, h\)/.test(sc)
+      && /_sightBlocked: function \(o, pos, look\)/.test(sc)
+      && /o\.groundAt\(/ .test(sc);
+  })(), '模块求解 + 只抬竖直兜底');
+
+  check('§622③b 旧的字面硬闸整条退役（不许复活：它会把水平距离一起缩）', (function () {
+    var i = _m3d608.indexOf('M._surfAvatarCam = function');
+    var j = _m3d608.indexOf('M.playerPose = function', i);
+    var blk = i >= 0 && j > i ? _m3d608.slice(i, j) : '';
+    /* v158.39 的 `_floorR` 硬闸随"距离=仰角函数"一起退役：
+       现在水平距离锁死在用户缩放的 ±20%，穿坡只靠抬竖直 —— 
+       这两条旧写法回来任何一条，都会重新引入"一上坡就骤近"。 */
+    return !/var _floorR =/.test(blk)
+      && !/var _gdir = new THREE\.Vector3\(d\[0\], d\[1\], d\[2\]\)\.normalize\(\);/.test(blk)
+      && /_surfCamLiftOnly\(A, pos, up\)/.test(blk);
   })());
 
   check('§622④ 建造唯一出口：点击/拖铺共用 placeAtPoint，取消共用 cancelHeldBuild', (function () {
@@ -52136,7 +52156,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* ④ 接触阴影：场景级单例 + billboard 压扁（贴地圆盘在低仰角会压成一条线） */
         && /M\._ensureContactShadow = function \(\)/.test(src)
         && /_cs\.quaternion\.copy\(cam\.quaternion\);/.test(src)
-        && /_cs\.scale\.set\(1, 0\.45, 1\);/.test(src)
+        /* v158.67 规则变更：机位俯角从 24° 压到 11° 后，1:0.45 的圆盘在掠射角下
+           会被拉成一长条深色拖影（看着像"脚下有个洞"）—— 收紧到 0.7:0.32。 */
+        && /_cs\.scale\.set\(0\.7, 0\.32, 0\.7\);/.test(src)
         && /M\.CONTACT_SHADOW_R = 1\.05;/.test(src)
         /* ⑤ dock 早退（地表层能建起来的前提） */
         && /if \(M\._surf \|\| M\.FOLLOW \|\| fly\.phase === 'dock'\) \{/.test(src)
@@ -52358,15 +52380,19 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /touch\(\); redraw\(\);/.test(blk);
   })());
 
-  check('§626② _distOf 读 live 基准：距离 = MIN + (live−MIN)·t^0.75（滚轮×右键协同）', (function () {
+  check('§626②（v158.67 口径）距离只认用户缩放：仰角→距离映射整条退役', (function () {
     var src = _m3d608;
     var i = src.indexOf('function _distOf(e)');
-    var blk = i >= 0 ? src.slice(i, i + 1400) : '';
+    var blk = i >= 0 ? src.slice(i, i + 1600) : '';
+    /* 规则变更：v158.39 的「仰角越高离得越远」(MIN + (live−MIN)·t^0.75) 正是
+       "一上坡就骤远骤近"的结构性来源 —— 坡挡视线抬仰角，距离跟着一起变。
+       v158.67 起距离只认滚轮（surfcam 模块锁 ±20%），仰角只管竖直高度。
+       判据同时守住两件事：旧的映射不许复活；检视档仍是固定 13m。 */
     return /M\._surfCamDist != null && isFinite\(M\._surfCamDist\)/.test(blk)
       && /Math\.max\(M\.SURF_CAM_MIN_DIST, Math\.min\(M\.SURF_CAM_DIST, M\._surfCamDist\)\)/.test(blk)
-      && /return M\.SURF_CAM_MIN_DIST \+ \(_dL - M\.SURF_CAM_MIN_DIST\) \* Math\.pow\(t, 0\.75\);/.test(blk)
-      /* v158.63：检视飞行器时距离**恒为固定档**（不吃仰角、不吃滚轮） */
       && /if \(M\._surfInspect\) return \(M\.SURF_INSPECT_DIST \|\| 13\);/.test(blk)
+      && !/Math\.pow\(t, 0\.75\)/.test(blk)
+      && !/Math\.sin\(e\) - s0/.test(blk)
       && /M\._surfCamDist = null;/.test(src);
   })());
 
@@ -52618,6 +52644,52 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /minAgl > -0\.5/.test(pr)
       && /v15866-A-inverted\.png/.test(pr);
   })(), 'p_free_v15866 · 12 项');
+
+  /* ============================================================
+   * §631 v158.67 地表操控与机位（老板五条）
+   * ------------------------------------------------------------
+   *   ① 左键点地不再选方向，位移唯一来源 = WASD；
+   *   ② 人物落在画面下方 1/3~2/5；
+   *   ③ 走动时正面跟着移动方向转；
+   *   ④ 人物真的踩在地上；
+   *   ⑤ 相机：水平距离锁在用户缩放 ±20%，竖直按地势自动升降，夹角 ≤15°。
+   * ============================================================ */
+  check('§631① 地表机位走独立模块：js/surfcam.js 在册 + 三条约束常量 + map3d 只调不重写', (function () {
+    var sc = _r608('js/surfcam.js');
+    var m = _m3d608;
+    return /GAME\.surfCam\.solve\(/.test(m)
+      && /H_MIN_K: 0\.80,/.test(sc) && /H_MAX_K: 1\.20,/.test(sc)
+      && /PITCH_MAX: 15,/.test(sc)
+      && /AIM_H: 1\.82,/.test(sc) && /LEAD: 1\.05,/.test(sc)
+      && /_vNeedGround: function/.test(sc) && /_sightBlocked: function/.test(sc)
+      /* 反向：距离不许再写成仰角的函数（那是"一上坡就骤远骤近"的根） */
+      && !/t = \(Math\.sin\(e\) - s0\) \/ Math\.max\(1e-6, s1 - s0\);/.test(m);
+  })(), 'surfcam.js · ±20% · 15° · AIM_H');
+
+  check('§631② 人物贴地 + 正面朝移动方向（0.55 悬空与螃蟹步都已修）', (function () {
+    var m = _m3d608;
+    return /var rr = R \+ Math\.max\(0, sphElev\(u\)\) \* HSC \+ 0\.02;/.test(m)
+      && /placeFigureAtDir\(fg, p\.dir, 180 - \(p\.yaw \|\| 0\) \* 180 \/ Math\.PI\);/.test(m)
+      && /_figureProbe = function \(key\)/.test(m);
+  })(), 'feet +0.02 · yaw 180−θ');
+
+  check('§631③ 点图走路三条路径全撤（pickAt / _openAndWalk / 2D 兜底）', (function () {
+    var m = stripComment(_m3d608), n = stripComment(_mn608);
+    return m.indexOf('M.walkTo(ci)') < 0
+      && n.indexOf('GAME.map3d.walkTo(hit.ci)') < 0
+      && /M\.walkTo = function \(ci\)/.test(m);        /* 面板按钮那条显式指令仍在 */
+  })(), '点地不移动 · WASD 唯一');
+
+  check('§631④ 五条验收探针在册（屏幕位置 / 贴地 / 朝向 / 距离稳定 / 不穿坡）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_surf_v15867.js');
+    return /左键点地不再移动/.test(pr)
+      && /人物在画面下方/.test(pr) && /v0\.headY > 0\.55/.test(pr)
+      && /人物真的踩在地上/.test(pr) && /Math\.abs\(v0\.figGap\) < 0\.05/.test(pr)
+      && /走动时正面朝向移动方向/.test(pr) && /c\.d < 15/.test(pr)
+      && /水平距离始终在用户缩放的 ±20% 内/.test(pr)
+      && /陡上坡（背后是坡）/.test(pr) && /unit\.up\.v > unit\.flat\.v \+ 1\.0/.test(pr)
+      && /v15867-A-uphill\.png/.test(pr);
+  })(), 'p_surf_v15867 · 14 项');
 })();
 
 console.log('结果：' + PASS + ' 通过 / ' + FAIL + ' 失败'

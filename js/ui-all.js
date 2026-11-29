@@ -16994,7 +16994,9 @@ import './ui.js';
            （按住即拖 = 平移，按住不动 550ms = 指引），这里分开写清楚。 */
         /* v158.64：补上 F（上下机）—— 地面能做的事里最常被忘的一个键；
            与 GAME.KEYMAP「地面」段逐条对应（设置页同源）。 */
-        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 指引航向　·　右键 绕机查看　·　WASD/方向键 走动　·　E 交互　·　F 上下机　·　滚轮 升空</span></span>';
+        /* v158.67（老板「取消左键点地选方向，仅由 WSAD 决定运动」）：
+           键位条同步撤掉「点哪走哪」—— 文案与行为必须同源，否则又变成"说明书编一套"。 */
+        + '<span style="opacity:.82;font-weight:600;">WASD/方向键 走动　·　左键拖 平移镜头　·　左键长按 指引航向　·　右键 绕机查看　·　E 交互　·　F 上下机　·　滚轮 升空</span></span>';
       root.appendChild(el);
     }
     if (!on) { el.style.display = 'none'; return el; }

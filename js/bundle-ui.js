@@ -451,7 +451,14 @@
   function _openAndWalk(ci) {
     M._openWalkCi = ci;                      /* 可观测标记（探针/调试：证明"点图"确实走了这条路） */
     M._openWalkErr = null;
-    try { if (M && M.walkTo) M.walkTo(ci); } catch (eW) { M._openWalkErr = String((eW && eW.message) || eW); }
+    /* ============================================================
+     * v158.67（老板「取消在地面的左键点击选择方向功能，仅由 WSAD 决定运动」）
+     * ------------------------------------------------------------
+     * 这里原来会 `walkTo(ci)` —— 点哪儿小人就自动走过去，等于把"走路方向"
+     * 交给了鼠标。现在点图**只开面板，不移动**；位移唯一来源是 WASD
+     * （stepAvatar）。面板里的「🚶 走过去」按钮仍走 M.walkTo（那是显式指令，
+     * 不是方向选择），不受此限。
+     * ============================================================ */
     return _openCellPanel(ci);
   }
   /* 那一格**原来的**面板分派（v156.15 从 pickAt 里原样抽出）。
@@ -11327,7 +11334,11 @@
     if (!g || !Array.isArray(d) || d.length < 3) return false;
     var L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) || 1;
     var u = [d[0] / L, d[1] / L, d[2] / L];
-    var rr = R + Math.max(0, sphElev(u)) * HSC + 0.55;
+    /* v158.67（老板「人物不是走在地面上，而是飞进来的，底下留空」）：
+       旧版 +0.55 是"半个身位"的偏移 —— 但 makeFigure 的脚底几何就在 y=0
+       （腿 y=0.16、高 0.32 ⇒ 底边 0），再加 0.55 就是整个人悬空 55cm。
+       实测 groundGap 恒 0.55。改成 +0.02（一个抗 z-fighting 的贴地余量）。 */
+    var rr = R + Math.max(0, sphElev(u)) * HSC + 0.02;
     g.position.set(u[0] * rr, u[1] * rr, u[2] * rr);
     applyQuad(g.quaternion, u, yawDeg || 0);
     if (g.userData.baseQ) g.userData.baseQ.copy(g.quaternion);
@@ -11607,6 +11618,52 @@
     return { pos: A.clone().addScaledVector(up, liftMax).addScaledVector(dv, 1.2), pulled: true, lift: liftMax };
   }
 
+  /* ============================================================
+   * v158.67：**只抬竖直、不减水平**的净空兜底（正常地表机位用）
+   * ------------------------------------------------------------
+   * _surfCamFit 会沿视线从远到近扫 —— 那在"坡挡视线"时会把相机拉近，
+   *   于是水平距离跟着坡变，正是老板说的"骤远骤近"。
+   * 这里只做一件事：机位（含近平面 3×3）不埋土；不够就沿锚点径向抬，
+   *   半步 0.5m，最多 8m。水平方位与距离一点不动。
+   * ============================================================ */
+  function _surfCamLiftOnly(A, pos, up) {
+    var near = 1, fov = 42;
+    try {
+      if (M._cam && isFinite(M._cam.near)) near = Math.max(0.4, +M._cam.near);
+      if (M._cam && isFinite(M._cam.fov)) fov = +M._cam.fov;
+    } catch (eL67) { }
+    var half = Math.tan(fov * Math.PI / 360) * near;
+    function marginOf(q) {
+      var l = q.length() || 1;
+      return l - (M.R + (M._groundAtUnit([q.x / l, q.y / l, q.z / l]) || 0));
+    }
+    function okAt(q) {
+      if (marginOf(q) < 0.25) return false;
+      var fwd = A.clone().sub(q);
+      if (fwd.lengthSq() < 1e-8) return false;
+      fwd.normalize();
+      var rt = new THREE.Vector3().crossVectors(fwd, up);
+      if (rt.lengthSq() < 1e-6) rt.crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+      if (rt.lengthSq() < 1e-6) rt.set(1, 0, 0);
+      rt.normalize();
+      var upF = new THREE.Vector3().crossVectors(rt, fwd).normalize();
+      var nearC = q.clone().addScaledVector(fwd, near);
+      for (var sx = -1; sx <= 1; sx++) {
+        for (var sy = -1; sy <= 1; sy++) {
+          var p2 = nearC.clone().addScaledVector(rt, sx * half).addScaledVector(upF, sy * half);
+          if (marginOf(p2) < 0.2) return false;
+        }
+      }
+      return true;
+    }
+    if (okAt(pos)) return { pos: pos, lift: 0 };
+    for (var l = 0.5; l <= 8.01; l += 0.5) {
+      var q2 = pos.clone().addScaledVector(up, l);
+      if (okAt(q2)) return { pos: q2, lift: l };
+    }
+    return { pos: pos.clone().addScaledVector(up, 8), lift: 8 };
+  }
+
   M._surfAvatarCam = function () {
     var ci = M.playerCi();
     if (ci < 0) return false;
@@ -11706,102 +11763,72 @@
       var _dL = (M._surfCamDist != null && isFinite(M._surfCamDist))
         ? Math.max(M.SURF_CAM_MIN_DIST, Math.min(M.SURF_CAM_DIST, M._surfCamDist))
         : M.SURF_CAM_DIST;
-      var s0 = Math.sin(elMin), s1 = Math.sin(elMax);
-      var t = (Math.sin(e) - s0) / Math.max(1e-6, s1 - s0);
-      t = Math.max(0, Math.min(1, t));
-      return M.SURF_CAM_MIN_DIST + (_dL - M.SURF_CAM_MIN_DIST) * Math.pow(t, 0.75);
+      /* ⛔ v158.67：仰角→距离的单调映射（s0/s1/t + pow(t,0.75)）整条退役。
+         它就是"一上坡就骤远骤近"的结构性来源：坡挡视线 → 抬仰角 → 距离一起变。
+         正常机位的距离现在只认用户缩放（surfcam 模块里锁 ±20%）；
+         这里只剩检视飞行器的固定档与兜底值。 */
+      return _dL;
     }
     var dirCam = _dcamOf(el);
-    var camDist = _distOf(el);
-    var pos = A.clone().addScaledVector(dirCam, camDist);
-
-    /* 地面硬闸（v158.39 终版）：既要贴地看人，又不能钻进坡地。
-       不能靠"抬高仰角"解决——坡地上会把 0.06rad 顶到 0.75、距离拉回 10m。
-       正确做法是**保持方向、只把径向抬到地面之上**：水平距离仍是 3m 级，
-       镜头正下方若有更高的坡，就沿径向补那几米，不会穿地也不会甩远。 */
-    var _gdir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
-    var _pFloor = M._groundAtUnit([_gdir.x, _gdir.y, _gdir.z]);
-    var _pr0 = pos.length() || 1;
-    var _cdir = pos.clone().multiplyScalar(1 / _pr0);
-    var _cFloor = M._groundAtUnit([_cdir.x, _cdir.y, _cdir.z]);
-    var _floorR = M.R + Math.max(_pFloor, _cFloor) + M.SURF_CAM_GROUND_GAP;
-    if (_pr0 < _floorR) pos.multiplyScalar(_floorR / _pr0);
-
+    var pos;
     /* ============================================================
-     * v158.50（老板「相机转移到山坡侧向或者后向时，会穿模」）：
-     * **视线遮挡检测** —— 只探测**机位附近**（机位本身 + 侧向 ±0.8m + 视线 55% 处），
-     * 任一探测点落进坡体（离地 < 0.05m）就先沿视线二分收缩；
-     * **缩到底还穿**（锚点紧贴坡缘）→ 沿锚点径向抬升（0.5m 一档，最多 6m）——
-     * 贴坡停住、不抬仰角（v158.39 已否掉抬仰角）、不钻坡。 */
-    if (M.SURF_CAM_OCCLUSION !== false) {
-      var _dCam50 = pos.clone().sub(A);
-      var _dL50 = _dCam50.length() || 1;
-      var _dDir50 = _dCam50.clone().multiplyScalar(1 / _dL50);
-      var _side50 = new THREE.Vector3().crossVectors(_dDir50, up);
-      if (_side50.lengthSq() < 1e-9) _side50 = new THREE.Vector3(1, 0, 0);
-      _side50.normalize();
-      function _ok50(dist, lift) {
-        var base = A.clone().addScaledVector(_dDir50, dist).addScaledVector(up, lift);
-        /* ⚠️ 只探测机位本身 + 侧向 ±0.8m —— 视线路径上的点（锚点附近）
-           贴坡是正常姿态，不参与判穿（否则会误抬 6m）。 */
-        var qs = [base,
-          base.clone().addScaledVector(_side50, 0.8),
-          base.clone().addScaledVector(_side50, -0.8)];
-        for (var i = 0; i < qs.length; i++) {
-          var q = qs[i], qL = q.length() || 1;
-          var gh = M._groundAtUnit([q.x / qL, q.y / qL, q.z / qL]);
-          /* 判穿 = 离地 < 0.05m（真穿进坡体才缩；贴坡 0.1m+ 是正常贴地姿态） */
-          if (qL < M.R + gh + 0.05) return false;
-        }
-        return true;
-      }
-      var _try50 = _dL50, _lift50 = 0;
-      if (!_ok50(_try50, 0)) {
-        _try50 = _dL50 * 0.55;
-        if (!_ok50(_try50, 0)) _try50 = _dL50 * 0.3;
-        if (!_ok50(_try50, 0)) {
-          for (_lift50 = 0.5; _lift50 <= 6.01; _lift50 += 0.5) {
-            if (_ok50(_try50, _lift50)) break;
-          }
-        }
-      }
-      if (_try50 < _dL50 - 0.05 || _lift50 > 0) {
-        pos = A.clone().addScaledVector(_dDir50, Math.max(0.5, _try50))
-          .addScaledVector(up, _lift50);
-      }
+     * v158.67（老板五条里的第 2、5 条）：地表机位交给独立模块 GAME.surfCam
+     * ------------------------------------------------------------
+     * 旧病根：距离是**仰角**的单调函数（_distOf），于是"坡挡视线 → 抬仰角
+     *   → 距离一起变"，上下坡就骤远骤近。现在拆成两条独立通道：
+     *   水平距离 = 用户缩放（锁在 ±18% 内），竖直高度 = 模块按地势自动抬/降。
+     * 检视飞行器（_surfInspect）仍走原来的固定 13m 机位，不吃这套。
+     * ============================================================ */
+    var _scOut = null;
+    if (!M._surfInspect && GAME && GAME.surfCam && GAME.surfCam.solve) {
+      /* 方位只取切平面分量（仰角交给模块算，它就是"竖直高度"那条通道） */
+      var _backV = dirCam.clone();
+      _backV.addScaledVector(up, -_backV.dot(up));
+      if (_backV.lengthSq() < 1e-8) _backV.copy(e1);
+      _backV.normalize();
+      var _dUser = (M._surfCamDist != null && isFinite(M._surfCamDist))
+        ? Math.max(M.SURF_CAM_MIN_DIST, Math.min(M.SURF_CAM_DIST, M._surfCamDist))
+        : M.SURF_CAM_DIST;
+      _scOut = GAME.surfCam.solve({
+        anchor: [A.x, A.y, A.z],
+        up: [up.x, up.y, up.z],
+        back: [_backV.x, _backV.y, _backV.z],
+        dist: _dUser,
+        /* 右键拖的仰角 -> "想看的俯角"（0.42 是默认档，约 14°） */
+        pitchWish: Math.max(-0.10, Math.min(0.26, (el - 0.10) * 0.62)),
+        groundAt: function (u) { return M._groundAtUnit(u) || 0; },
+        R: M.R,
+        prevV: M._surfCamV,
+        dt: _dt
+      });
+    }
+    if (_scOut) {
+      pos = new THREE.Vector3(_scOut.pos[0], _scOut.pos[1], _scOut.pos[2]);
+      M._surfCamV = _scOut.v;
+      M._surfCamSolve = { h: _scOut.h, v: _scOut.v, pitchDeg: _scOut.pitchDeg,
+        targetPitchDeg: _scOut.targetPitchDeg, lifted: _scOut.lifted,
+        hClamped: _scOut.hClamped, look: _scOut.look.slice() };
+      M._surfLook = new THREE.Vector3(_scOut.look[0], _scOut.look[1], _scOut.look[2]);
+    } else {
+      /* 检视飞行器 / 模块缺失：旧口径（固定 13m、吃仰角） */
+      var camDist = _distOf(el);
+      pos = A.clone().addScaledVector(dirCam, camDist);
+      M._surfLook = A.clone();
     }
 
-    /* ============================================================
-     * v158.60（老板「斜坡处改变相机角度仍然会出现地底下的画面，穿模」）：
-     * 上面两步都只处理"机位这一点"和"视线被挡"，**挡不住近裁剪面切坡**
-     * —— 斜坡上机位周边 2m 的地形可比相机高 2.5m（实测 60/60 角度全穿）。
-     * 这里做最后一道：按**区域包络 + 净空**沿锚点径向抬，抬够为止。
-     * 放在遮挡收缩之后：收缩会把相机拉近、可能重新贴坡，必须在最后兜底。
-     * ============================================================ */
-    /* ============================================================
-     * 视线收缩与净空抬升**互相改写对方的前提**（收缩改位置 → 抬升改视线），
-     * 单跑一遍必然剩一类穿模（实测：先收缩后抬升 → 视线 −1.27m；
-     * 先抬升后收缩 → 近平面切坡）。交替迭代到不动点，最多 3 轮。
-     * 收敛判据：两者都不再改动 pos。
-     * ============================================================ */
-    /* ============================================================
-     * v158.60 定稿：**沿视线求一个"看得见且不穿"的机位**
-     * ------------------------------------------------------------
-     * 走过的三条弯路（都留在这里，别再回头）：
-     *   ① 环形包络抬升 → 陡坡把相机顶到 22m 高，画面被坡面填满；
-     *   ② 精确求抬升量 → 离散采样必然漏台阶，平地仍报 23 个角度切坡；
-     *   ③ 收缩 + 抬升交替 → 两个判据互相改写前提，收敛不了。
-     * 现在的做法只有一件事：**从远到近试位置**，每个候选位置检查
-     *   ① 机位本体不埋土（margin ≥ 0.25）
-     *   ② 近平面 3×3 不切地形（margin ≥ 0.2）
-     *   ③ 锚点→机位 的路径不穿坡
-     *   第一个三项全过的 t 就是机位。都不行才抬升（贴脸特写兜底）。
-     * 这样"不减距离就不减视角、不减高度就不穿模"，一次求解不再震荡。
-     * ============================================================ */
-    var _fit60 = _surfCamFit(A, pos, up);
-    pos = _fit60.pos;
-    M._surfCamPull60 = _fit60.pulled ? 1 : 0;
-    M._surfCamLift60 = +(_fit60.lift || 0).toFixed(2);
+    /* v158.67：正常机位**只许抬竖直、不许缩水平**（水平距离是用户滚轮的地盘，
+       缩了就是"一上坡就骤近"）。检视飞行器仍走完整的三项拟合。 */
+    if (_scOut) {
+      var _liftOnly = _surfCamLiftOnly(A, pos, up);
+      pos = _liftOnly.pos;
+      M._surfCamPull60 = 0;
+      M._surfCamLift60 = +(_liftOnly.lift || 0).toFixed(2);
+    } else {
+      var _fit60 = _surfCamFit(A, pos, up);
+      pos = _fit60.pos;
+      M._surfCamPull60 = _fit60.pulled ? 1 : 0;
+      M._surfCamLift60 = +(_fit60.lift || 0).toFixed(2);
+    }
 
     /* ============================================================
      * v158.35（老板「操作上达到星露谷的标准了吗」）
@@ -11818,9 +11845,10 @@
 
     cam.position.copy(pos);
     cam.up.copy(up);
-    /* 看**锚点**而不是玩家：玩家因此在画面里偏向前进方向（约 5% 屏高），
-       走动时"人真的在走"，停下后锚点归位、玩家回到正中。 */
-    cam.lookAt(A.x, A.y, A.z);
+    /* v158.67：正常机位看**模块给的景物点**（锚点上方 AIM_H、再往前 LEAD）——
+       人物因此落在画面下方 1/3，前方 2/3 全是景物。检视态仍看机体锚点。 */
+    if (M._surfLook && !M._surfInspect) cam.lookAt(M._surfLook.x, M._surfLook.y, M._surfLook.z);
+    else cam.lookAt(A.x, A.y, A.z);
 
     /* ============================================================
      * v158.61：把**接触阴影**摆到玩家脚下（每帧）。
@@ -11842,10 +11870,13 @@
              改成 **billboard（永远面向相机）+ 纵向压扁 0.45** —— 任何角度都是
              脚下的一团椭圆暗影，这就是低模游戏里通用的"接地暗示"。 */
           _cs.quaternion.copy(cam.quaternion);
-          _cs.scale.set(1, 0.45, 1);
+          /* v158.67：机位压低到 11° 俯角后，原来 1:0.45 的圆盘在掠射角下
+             会被拉成一长条深色拖影（看着像"人脚下有个洞"）。收紧到 0.7:0.32
+             并压低不透明度 —— 只要"脚踩在地上"的暗示，不要一滩墨。 */
+          _cs.scale.set(0.7, 0.32, 0.7);
           var _dCS = cam.position.distanceTo(_cs.position);
           var _kCS = 1 - (_dCS - 6) / 26;
-          _cs.material.opacity = Math.max(0, Math.min(0.75, 0.75 * _kCS));
+          _cs.material.opacity = Math.max(0, Math.min(0.5, 0.5 * _kCS));
           _cs.visible = _cs.material.opacity > 0.02;
         }
       }
@@ -12296,7 +12327,13 @@
     dt = Math.max(0, Math.min(0.05, dt || 0.016));
     var fg = (figCache && figCache['stand']) ? figCache['stand'].g : null;
     if (!fg) return null;
-    placeFigureAtDir(fg, p.dir, (p.yaw || 0) * 180 / Math.PI);
+    /* v158.67（老板「走动时脸要跟着变，不能像螃蟹横着走」）
+       ⚠️ 模型正面是 **+Z**（placeFigure 注释里就写着"没有就正面朝南（+Z）"），
+       而位姿 yaw 的"前"是 east·sin(yaw) − south·cos(yaw)。
+       实测：按 W 走时模型的 +X（肩膀那条宽轴）与移动方向只差 19.9° —— 等于
+       侧着身子走。换算关系：+Z(φ) = south·cosφ + east·sinφ，令它对齐 fwd(yaw)
+       得 φ = 180° − yaw。 */
+    placeFigureAtDir(fg, p.dir, 180 - (p.yaw || 0) * 180 / Math.PI);
     var _mv = !!(avOut && avOut.moved);
     M._figMoving = _mv;                            /* v158.19：figureOf().walking 读它 */
     /* v158.33：相位跟**真实速度**（v158.32 加了起步/刹车，慢走腿要慢、刹车腿要收） */
@@ -12869,6 +12906,20 @@
   M.buildFigures = buildFigures;
   M.syncFigures = syncFigures;
   /* v153：给脚本/测试看小人此刻的真实世界坐标与所在格（只读出口） */
+  /* ============================================================
+   * v158.67：人物模型的**只读快照**（朝向四元数 / 离地）—— 探针用。
+   * 之前只有 figureOf（位置 + walking），量不了"脸朝哪、脚离地多少"，
+   * 于是"螃蟹走路""人浮在空中"这类问题只能靠肉眼看截图。
+   * 纯读，不写任何状态。
+   * ============================================================ */
+  M._figureProbe = function (key) {
+    var f = figCache[key || 'stand'];
+    if (!f || !f.g) return null;
+    var g = f.g;
+    return { pos: [g.position.x, g.position.y, g.position.z],
+      quat: [g.quaternion.x, g.quaternion.y, g.quaternion.z, g.quaternion.w],
+      scale: g.scale.x, visible: !!g.visible };
+  };
   M.figureOf = function (key) {
     var f = figCache[key || 'lord'];
     if (!f || !f.g) return null;
@@ -13113,7 +13164,11 @@
     /* v158.43（老板「常规情况下左键点击地面无需响应」）：
        只有**地表态**（站在地面上）点野地才走路（诉求 1 地面「左键单击=人物移动」）；
        战略态（高空俯瞰）点普通野地**无响应** —— 不再"边点边弹/点哪走哪"。 */
-    if (_kindEarly === 'wild' && M._surf) { try { M.walkTo(ci); } catch (eWk2) { } }
+    /* ⛔ v158.67（老板「取消左键点地选方向，仅由 WSAD 决定运动」）：
+       野地点击原来在这里也会 `walkTo` —— 这是点图自动走的**最后一条活路**
+       （前面两条已在 _openAndWalk / main.js 撤掉）。现在野地点就是"没有响应"，
+       位移只来自 WASD。 */
+
     /* v92：**未探明的格子点不进去** —— 这是迷雾真正的玩法后果。
        不做成"点开发现是空的"：那只是把信息藏一层，玩家照样能靠点击扫图。
        整片未探明 = 地图上没有这一带，得先派人过去（这里连地形都不给看）。 */
@@ -35410,7 +35465,9 @@ ui.openDuel = function (fid, moveId) {
            （按住即拖 = 平移，按住不动 550ms = 指引），这里分开写清楚。 */
         /* v158.64：补上 F（上下机）—— 地面能做的事里最常被忘的一个键；
            与 GAME.KEYMAP「地面」段逐条对应（设置页同源）。 */
-        + '<span style="opacity:.82;font-weight:600;">左键 点哪走哪　·　左键拖 平移镜头　·　左键长按 指引航向　·　右键 绕机查看　·　WASD/方向键 走动　·　E 交互　·　F 上下机　·　滚轮 升空</span></span>';
+        /* v158.67（老板「取消左键点地选方向，仅由 WSAD 决定运动」）：
+           键位条同步撤掉「点哪走哪」—— 文案与行为必须同源，否则又变成"说明书编一套"。 */
+        + '<span style="opacity:.82;font-weight:600;">WASD/方向键 走动　·　左键拖 平移镜头　·　左键长按 指引航向　·　右键 绕机查看　·　E 交互　·　F 上下机　·　滚轮 升空</span></span>';
       root.appendChild(el);
     }
     if (!on) { el.style.display = 'none'; return el; }
@@ -45928,9 +45985,10 @@ ui.openDuel = function (fid, moveId) {
          * 于是 3D 那条 `_openAndWalk` 根本没被走到 —— "点图行走"看着完全没生效。
          * 所以这里也接同一个 `walkTo` 出口：点哪，小人就真的走过去（重复设同一目标无害）。
          * ============================================================ */
-        if (GAME.map3d && GAME.map3d.walkTo && hit.ci != null) {
-          try { GAME.map3d.walkTo(hit.ci); } catch (eW) { }
-        }
+        /* v158.67（老板「取消左键点地选方向，仅由 WSAD 决定运动」）：
+           这条 2D 兜底路径原来也会触发"点哪走哪"。位移的唯一来源改成 WASD，
+           点图只负责开面板（下面那些 openCityPanel / openLandModal 照旧）。 */
+
         /* v158.41（老板「总是分层，不要立即出征」）：点敌方城不再直跳 ⚔️出征界面，
            改走 openCityPanel（🏙 看城详情 + 底部侦查/掠夺/占领按钮），与 3D 同口径分层。 */
         if (hit.kind === 'npc') {
@@ -46252,7 +46310,7 @@ ui.openDuel = function (fid, moveId) {
       { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
       { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
         'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
-      { s: '地面', k: '左键', c: [], t: '点哪走哪；按住拖动 = 平移镜头' },
+      { s: '地面', k: '左键', c: [], t: '拖动 = 平移镜头（点地不再走路）' },
       { s: '地面', k: '左键按住 ≥0.55 秒', c: [], t: '给飞行器指引航向（松手确认，机体缓慢转向）' },
       { s: '地面', k: '右键拖动', c: [], t: '绕飞行器观察（机在近旁）/ 环顾四周；双击回正' },
       { s: '地面', k: '滚轮', c: [], t: '升降视野高度' },
