@@ -12814,7 +12814,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
     var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'atmo', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+      'camrig', 'atmo', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -52330,7 +52330,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /figCache\.stand/.test(blk)
         && /_fst\.g\.scale\.setScalar\(Math\.max\(_base, _sF\)\)/.test(blk)
         && /Math\.hypot\(/.test(blk)
-        && k > 0 && p > 0 && (k - p) < 600;
+        /* v158.69：placeCamera 与 _figScaleTick 之间插了"跨机位过渡"
+           （_camTweenTick，约 10 行）—— 顺序要求不变（都在 placeCamera 之后、
+           同一帧内），只是间距放宽到 1400。 */
+        && k > 0 && p > 0 && (k - p) < 1400;
     })());
 
     check('§624③（v158.46d 口径）数值面：870m 放大 ≥8×、16m 保持基准 0.5、屏占比恒 2.5%', (function () {
@@ -52383,14 +52386,17 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   ④ 右键仰角联动不变（el 0.06~1.35；抬头距离收缩、机位落腰部——v158.39）。
    * 结构面锁源码形态；行为下限由探针 p_surf_cam_v15847 承担。
    * ============================================================ */
-  check('§626① 地表滚轮调 _surfCamDist：连续指数 + clamp[3.2,16] + 到顶放行升空', (function () {
+  check('§626① 地表滚轮调 _surfCamDist：连续指数 + clamp[0.6,16]（<1.2 吸附人眼）+ 到顶放行升空', (function () {
     var src = _m3d608;
     var i = src.indexOf("canvas.addEventListener('wheel'");
     var j = i >= 0 ? src.indexOf('_aglNow = Math.max', i) : -1;
     var blk = i >= 0 && j > i ? src.slice(i, j) : '';
     return /if \(M\._surf\) \{/.test(blk)
       && /M\._surfCamDist \* Math\.exp\(\(e\.deltaY \|\| 0\) \* 0\.0008\)/.test(blk)
-      && /Math\.max\(M\.SURF_CAM_MIN_DIST, Math\.min\(M\.SURF_CAM_DIST,/.test(blk)
+      /* v158.69 规则变更：下限从 3.2 放到 CAM_EYE_D×0.5(0.6) ——
+         滚轮继续往里滚要能吸附"人眼"机位（老板「人眼即相机」）。 */
+      && /Math\.min\(M\.SURF_CAM_MIN_DIST, \(M\.CAM_EYE_D \|\| 1\.2\) \* 0\.5\)/.test(blk)
+      && /Math\.max\(_sdMin69, Math\.min\(M\.SURF_CAM_DIST,/.test(blk)
       && /M\._surfCamDist = M\.SURF_CAM_DIST;/.test(blk)
       && /M\._surfCamDist = _sdNew47;/.test(blk)
       && /touch\(\); redraw\(\);/.test(blk);
@@ -52660,6 +52666,73 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /干预后 3 秒内不抢杆/.test(pr)
       && /v15868-A-landed\.png/.test(pr) && /v15868-B-space-mark\.png/.test(pr);
   })(), 'p_fly_v15868 · 25 项');
+
+  /* ============================================================
+   * §632 v158.69 相机行为规范（老板「列举所有典型机位…平滑过渡，自动吸附…
+   *   让屏幕信息最多，相机与操控无冲突」）
+   * ------------------------------------------------------------
+   * 机位此前五套各算各的（轨道/过肩/检视/机尾/街区），参数散在 20 多个常量里。
+   * 现在唯一来源是 js/camrig.js，这里锁三件事：
+   *   ① 表与选点；② 过渡与吸附；③ 人眼机位（含"贴脸时别挡视野"）。
+   * 文件 `docs/相机行为规范.md` 与代码同源，改表即改规范。
+   * ============================================================ */
+  check('§632① 机位表唯一来源：6 个典型机位 + 每个有 why + pick 优先级', (function () {
+    var cr = _r608('js/camrig.js');
+    return /C\.RIGS = \{/.test(cr)
+      && /orbit: \{/.test(cr) && /surf: \{/.test(cr) && /eye: \{/.test(cr)
+      && /inspect: \{/.test(cr) && /fly: \{/.test(cr) && /district: \{/.test(cr)
+      && /why: '/.test(cr)
+      && /C\.pick = function \(ctx\)/.test(cr)
+      && /if \(ctx\.district\) return 'district';/.test(cr)
+      && /if \(ctx\.flying\) return 'fly';/.test(cr)
+      && /if \(ctx\.inspect\) return 'inspect';/.test(cr)
+      && /if \(ctx\.eye\) return 'eye';/.test(cr)
+      && /return 'orbit';/.test(cr)          /* 兜底 = 轨道（看整颗球） */
+      /* 地图文档与代码同源 */
+      && /相机行为规范/.test(_r608('docs/相机行为规范.md'));
+  })(), 'camrig.js · 6 机位 · pick 五级');
+
+  check('§632② 过渡与吸附：几何插值 + 0.32s smoothstep + 双阈值吸附 + 残差死区', (function () {
+    var cr = _r608('js/camrig.js');
+    var m = _m3d608;
+    return /Math\.exp\(Math\.log\(Math\.max\(1e-3, da\)\)/.test(cr)   /* 几何插值 */
+      && /var e = t \* t \* \(3 - 2 \* t\);/.test(cr)                    /* smoothstep */
+      && /C\.SNAP_D = 0\.6;/.test(cr) && /C\.SNAP_A = 0\.06;/.test(cr)
+      && /C\.TWEEN_T = 0\.32;/.test(cr) && /C\.DEADBAND = 0\.02;/.test(cr)
+      && /M\.CAM_TWEEN_T = 0\.32;/.test(m)
+      && /function _camTweenTick\(dt\)/.test(m)
+      && /tw\.t = Math\.min\(1, tw\.t \+ _dtT \/ \(M\.CAM_TWEEN_T \|\| 0\.32\)\);/.test(m)
+      /* 反向：跨模式不许再"硬切"（三套机位之间必须有过渡钩子） */
+      && /_camTweenTick\(_epDt\)/.test(m);
+  })(), '几何插值 · smoothstep · SNAP 0.6/0.06 · TWEEN 0.32');
+
+  check('§632③ 人眼机位：CAM_EYE_D 1.2 吸附 + surfcam 距离下限 0.25 + 贴脸时机体淡化', (function () {
+    var m = _m3d608, sc = _r608('js/surfcam.js'), cr = _r608('js/camrig.js');
+    return /M\.CAM_EYE_D = 1\.2;/.test(m)
+      && /_eyeOn = \(_dUser < \(M\.CAM_EYE_D \|\| 1\.2\)\)/.test(m)
+      && /dist: \(_rigId === 'eye'\) \? 0\.35 : _dUser,/.test(m)
+      && /Math\.max\(0\.25, Math\.min\(30, \+o\.dist \|\| 6\)\)/.test(sc)
+      && /d: 0\.35, pitch: 0\.03, aimH: 1\.55, lead: 6\.0,/.test(cr)
+      /* 贴脸时机体淡到 0.22（否则机体挡掉一大块视野，违背"信息最多"） */
+      /* 贴脸时机体淡到 0.22，且必须**遍历所有子网格**（首版只改主网格，
+         机腹橙色块照样挡视野 —— 实机图抓出来的） */
+      && /if \(_dShip69 < 12\) _wantOp69 = 0\.22;/.test(m)
+      && /_shipMesh\.traverse\(_fadeOne69\)/.test(m)
+      && /_aimHOf: function \(o\)/.test(sc) && /_leadOf: function \(o\)/.test(sc);
+  })(), 'EYE_D · 0.35 · 0.25 下限 · 淡化 0.22');
+
+  check('§632④ 相机规范探针在册（表/pick/blend/吸附/过肩/眼位/淡化/过渡/冻结）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_cam_v15869.js');
+    return /机位表在册/.test(pr) && /u\.n === 6/.test(pr)
+      && /pick 优先级/.test(pr) && /中点 ≈11\.96/.test(pr)
+      && /吸附判定/.test(pr) && /clampPitch/.test(pr)
+      && /地表过肩/.test(pr) && /Math\.abs\(s1\.h - 5\.5\) < 0\.15/.test(pr)
+      && /自动吸附「人眼视角」/.test(pr) && /Math\.abs\(s2\.h - 0\.35\) < 0\.06/.test(pr)
+      && /淡到 0\.22/.test(pr)
+      && /登机跨机位平滑/.test(pr) && /maxJump < 8/.test(pr)
+      && /弹窗打开时相机输入被冻结/.test(pr)
+      && /v15869-C-eye\.png/.test(pr);
+  })(), 'p_cam_v15869 · 13 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

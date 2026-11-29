@@ -1,4 +1,4 @@
-/*! Deepseekdb bundle-core — 第 1/3 包（60 个模块）
+/*! Deepseekdb bundle-core — 第 1/3 包（61 个模块）
  *  由 .workbuddy/tools/patch/build_bundle.py 生成，请勿手改。
  *  ⚠️ 三包必须按 core → war → ui 顺序加载（window.GAME 全局共享）。 */
 /* ---- core.js ---- */
@@ -39194,6 +39194,180 @@ if (GAME.reg) {
   }
 })();
 
+/* ---- camrig.js ---- */
+/* ============================================================
+ * js/camrig.js —— 相机机位规范（唯一来源）
+ * ------------------------------------------------------------
+ * v158.69（老板「编写相机行为规范，列举所有典型情况下对人物的最佳观察
+ *   点位，点位之间平滑过渡，自动吸附…让屏幕信息最多，相机与操控无冲突」）
+ *
+ * 为什么单独成模块：
+ *   机位现在是**五套各算各的**——轨道(camO)、地表过肩(_surfAvatarCam)、
+ *   检视飞行器、飞行机尾、街区(district)。参数散在 20 多个常量里，
+ *   改一个不知道会牵动谁；"两个机位之间怎么过渡"更是没人管。
+ *   这里只做三件事：**列点、选点、插值**。净空/视线穿模仍由
+ *   surfcam（地表）与 map3d（飞行）各自求解 —— 本模块不碰几何。
+ *
+ * 三条设计约束（老板原话）：
+ *   ① 屏幕信息最多 → 机位必须让"前方景物"占大头，人/机不挡中线；
+ *   ② 与操控无冲突 → 拖动/滚轮/右键只改"观察角"，绝不改航向与操纵对象；
+ *   ③ 平滑过渡 + 自动吸附 → 跨机位 0.32s 缓动；差得极小时直接吸住，
+ *      不留"永远差一点"的漂移。
+ *
+ * ⚠️ 单位：距离 m、俯角 rad（0 = 平视）、aimH/lead 为 m。
+ * ============================================================ */
+(function () {
+  if (typeof GAME === 'undefined') return;
+  var C = {};
+
+  /* ============================================================
+   * 一、典型机位表（相近的合并，差异的独立）
+   * ------------------------------------------------------------
+   * 合并原则：只有"一个自由度不同、且切换无需过渡"的合成一个机位。
+   *   例：静立 / 行走 → 同一个 `surf`（只差前视偏移，连续变化）；
+   *       近地 / 太空飞行 → 同一个 `fly`（只差 HUD 与星球游标）。
+   * 独立的理由写在 why 里 —— 没有理由的不许进表。
+   * ============================================================ */
+  C.RIGS = {
+    /* ---------- 战略 / 轨道：看整颗球 ---------- */
+    orbit: {
+      label: '战略视角', group: 'orbit',
+      d: null, pitch: null, aimH: 0, lead: 0,
+      why: '整颗星球是信息主体：地形/城市/行军全在一个画面里。人物在这个尺度上不可见，所以不看人。'
+    },
+
+    /* ---------- 地表：过肩（静立与行走合并） ---------- */
+    surf: {
+      label: '过肩跟随', group: 'surf',
+      d: 5.5, pitch: 0.192, aimH: 1.82, lead: 1.05,
+      why: '人物落画面下方 1/3（脚 0.94 / 头 0.63），前方 63% 全是景物；' +
+        '5.5m 是"看得清人、又不挡路"的拐点（4m 以下人会占掉 40% 屏）。'
+    },
+
+    /* ---------- 地表：人眼（老板点名的极端机位） ---------- */
+    eye: {
+      label: '人眼视角', group: 'eye',
+      d: 0.35, pitch: 0.03, aimH: 1.55, lead: 6.0,
+      why: '观景专用：相机贴到眼睛高度、看不到自己，视野 100% 给景物。' +
+        '在过肩档继续拉近（<1.2m）时自动吸附到这里 —— 这就是"人眼即相机"。'
+    },
+
+    /* ---------- 地表：检视飞行器 ---------- */
+    inspect: {
+      label: '检视机体', group: 'inspect',
+      d: 13, pitch: 0.30, aimH: 1.0, lead: 0,
+      why: '看的是**机**不是人：13m 让 4m 长的机体占屏 1/6，能看清姿态又不丢环境。' +
+        '锚点换成机体中心，右键绕它转圈 —— 与"改飞行器朝向"彻底分开。'
+    },
+
+    /* ---------- 飞行（近地 / 太空合并） ---------- */
+    fly: {
+      label: '机尾跟随', group: 'fly',
+      d: 26, pitch: null, aimH: 0, lead: 0,
+      why: '战舰落屏幕 0.66（下方 2/5）水平正中：机头前方 3/5 全是航路信息。' +
+        '26m 让 12m 长的战舰占屏 ~1/4，再近会挡住前下方地形。'
+    },
+
+    /* ---------- 街区：窄巷第三人称 ---------- */
+    district: {
+      label: '街区跟随', group: 'district',
+      d: 7.5, pitch: 0.17, aimH: 1.6, lead: 0.6,
+      why: '巷子只有 6~9m 宽：7.5m 能同时看到人和两侧立面，' +
+        '再远会被墙挡住，再近看不出巷子走向。'
+    }
+  };
+
+  /* ============================================================
+   * 二、选点：给定游戏状态 → 机位 id
+   * ------------------------------------------------------------
+   * 顺序即优先级。`modal`（弹窗打开）不换机位，只冻结输入 ——
+   * 菜单里镜头乱动是最典型的"相机与操控冲突"。
+   * ============================================================ */
+  C.pick = function (ctx) {
+    ctx = ctx || {};
+    if (ctx.district) return 'district';
+    if (ctx.flying) return 'fly';
+    if (ctx.inspect) return 'inspect';
+    if (ctx.eye) return 'eye';
+    if (ctx.surf) return 'surf';
+    return 'orbit';
+  };
+
+  C.rigOf = function (id) {
+    return C.RIGS[id] || C.RIGS.orbit;
+  };
+
+  /* ============================================================
+   * 三、过渡：两个机位之间的插值
+   * ------------------------------------------------------------
+   * 距离用**指数（几何）插值**：5.5 → 26 走线性会让前 2/3 时间都在爬，
+   *   玩家感觉"镜头先慢后冲"；几何插值每段倍率相同，观感匀速。
+   * 俯角/aimH/lead 线性（它们是角度与高度，不是尺度）。
+   * t 用 smoothstep：起手收尾都软，避免到点一顿。
+   * ============================================================ */
+  C.blend = function (a, b, t) {
+    var ra = C.rigOf(a), rb = C.rigOf(b);
+    t = Math.max(0, Math.min(1, +t || 0));
+    var e = t * t * (3 - 2 * t);
+    var da = (ra.d == null) ? rb.d : ra.d;
+    var db = (rb.d == null) ? ra.d : rb.d;
+    var d = (da == null || db == null) ? null
+      : Math.exp(Math.log(Math.max(1e-3, da)) * (1 - e) + Math.log(Math.max(1e-3, db)) * e);
+    var pa = (ra.pitch == null) ? 0.19 : ra.pitch;
+    var pb = (rb.pitch == null) ? 0.19 : rb.pitch;
+    return {
+      d: d,
+      pitch: pa + (pb - pa) * e,
+      aimH: (ra.aimH || 0) + ((rb.aimH || 0) - (ra.aimH || 0)) * e,
+      lead: (ra.lead || 0) + ((rb.lead || 0) - (ra.lead || 0)) * e,
+      t: e
+    };
+  };
+
+  /* ============================================================
+   * 四、吸附：什么时候"不用过渡，直接对齐"
+   * ------------------------------------------------------------
+   * 两个机位差得足够小（距离 <0.6m、俯角 <0.06rad）时，过渡反而会让
+   *   玩家看到"抖一下"。这时直接吸附。
+   * 另外：过渡结束（t≥1）后**强制清零**残余偏差（deadband），
+   *   否则一阶跟随会永远差 0.01m，看着像"镜头在呼吸"。
+   * ============================================================ */
+  C.SNAP_D = 0.6;      /* 距离差小于它 → 直接吸附（m） */
+  C.SNAP_A = 0.06;     /* 俯角差小于它 → 直接吸附（rad ≈3.4°） */
+  C.TWEEN_T = 0.32;    /* 跨机位过渡时长（s） */
+  C.DEADBAND = 0.02;   /* 残差死区（m / rad）：小于它就归零 */
+
+  C.snapOk = function (a, b) {
+    var ra = C.rigOf(a), rb = C.rigOf(b);
+    if (ra.d == null || rb.d == null) return false;
+    return Math.abs(ra.d - rb.d) < C.SNAP_D
+      && Math.abs((ra.pitch || 0) - (rb.pitch || 0)) < C.SNAP_A;
+  };
+
+  C.deadband = function (v, eps) {
+    return (Math.abs(v) < (eps || C.DEADBAND)) ? 0 : v;
+  };
+
+  /* ============================================================
+   * 五、输入 → 观察偏移（相机与操控不冲突的唯一换算）
+   * ------------------------------------------------------------
+   * 拖动只改"绕锚点的方位/俯仰"，滚轮只改距离。两者都不写航向、
+   *   不写操纵对象。返回的是**偏移量**，由调用方叠加到机位参数上。
+   * ============================================================ */
+  C.clampPitch = function (p) {
+    /* −6°（略仰）~ +32°（俯视）：再往下就成了"看自己头顶"，
+       再往上（>32°）前方景物会被压缩到屏幕边缘，信息量反而变少。 */
+    return Math.max(-0.11, Math.min(0.56, +p || 0));
+  };
+  C.clampDist = function (d, userD) {
+    var base = +userD || 5.5;
+    /* ±20% 是 v158.67 定的"坡不许改距离"，这里同样约束"滚轮之外的自动调整" */
+    return Math.max(base * 0.8, Math.min(base * 1.2, +d || base));
+  };
+
+  GAME.camrig = C;
+})();
+
 /* ---- atmo.js ---- */
 /* ============================================================
  * js/atmo.js —— 大气层 / 近地飞行的「速度 → 高度 → 姿态」模型
@@ -39424,9 +39598,14 @@ if (GAME.reg) {
     TAU_DOWN: 0.16,     /* 竖直下落时间常数 */
     SIGHT_N: 5,         /* 视线遮挡采样点数 */
 
+    /* v158.69：瞄准参数可由机位传入（camrig 的 aimH/lead），不传才用默认。
+       —— "人眼"机位要把看点抬到 1.55m、前移 6m，与过肩机位的 1.82/1.05 不同。 */
+    _aimHOf: function (o) { return (o && o.aimH != null) ? +o.aimH : this.AIM_H; },
+    _leadOf: function (o) { return (o && o.lead != null) ? +o.lead : this.LEAD; },
+
     /* 夹角（度）：视线方向与"地面切平面"的夹角，向下为正 */
-    pitchOf: function (v, h) {
-      return Math.atan2(v - this.AIM_H, Math.max(0.4, h + this.LEAD)) * 180 / Math.PI;
+    pitchOf: function (v, h, o) {
+      return Math.atan2(v - this._aimHOf(o), Math.max(0.4, h + this._leadOf(o))) * 180 / Math.PI;
     },
 
     /* 通用向量小工具（避免依赖 THREE） */
@@ -39446,8 +39625,8 @@ if (GAME.reg) {
       /* 视线目标：锚点上方 AIM_H，再往前（相机反向）LEAD —— 
          "往前"= -back（back 指向机位那一侧）。 */
       var fwd = this._mul(o.back, -1);
-      var look = this._add(o.anchor, this._mul(o.up, this.AIM_H));
-      look = this._add(look, this._mul(fwd, this.LEAD));
+      var look = this._add(o.anchor, this._mul(o.up, this._aimHOf(o)));
+      look = this._add(look, this._mul(fwd, this._leadOf(o)));
       return { pos: pos, look: look };
     },
 
@@ -39484,7 +39663,9 @@ if (GAME.reg) {
      * ============================================================ */
     solve: function (o) {
       if (!o || !o.anchor || !o.up || !o.back) return null;
-      var d = Math.max(2.4, Math.min(30, +o.dist || 6));
+      /* v158.69：下限从 2.4 放到 0.25 —— "人眼"机位（0.35m）此前被这行夹成
+         2.4m，等于退化成"贴背后看"，压根不是人眼。 */
+      var d = Math.max(0.25, Math.min(30, +o.dist || 6));
       var hMin = d * this.H_MIN_K, hMax = d * this.H_MAX_K;
 
       /* ---- ① 水平距离：用户滚轮是唯一主人（坡度不许改它） ---- */
@@ -39493,7 +39674,7 @@ if (GAME.reg) {
       /* ---- ② 竖直高度：先按用户想看的俯角起算 ---- */
       var wishDeg = (o.pitchWish == null ? 0 : o.pitchWish * 180 / Math.PI);
       wishDeg = Math.max(this.PITCH_MIN, Math.min(this.PITCH_MAX, wishDeg));
-      var v = this.AIM_H + Math.tan(wishDeg * Math.PI / 180) * (h + this.LEAD);
+      var v = this._aimHOf(o) + Math.tan(wishDeg * Math.PI / 180) * (h + this._leadOf(o));
 
       /* ---- ③ 不埋土：机位处地面更高就抬 ---- */
       var vGround = this._vNeedGround(o, h);
@@ -39531,7 +39712,7 @@ if (GAME.reg) {
         h: +h.toFixed(3), v: +vOut.toFixed(3),
         pitchDeg: +this.pitchOf(vOut, h).toFixed(2),
         targetPitchDeg: +this.pitchOf(v, h).toFixed(2),
-        lifted: +(v - (this.AIM_H + Math.tan(wishDeg * Math.PI / 180) * (h + this.LEAD))).toFixed(2),
+        lifted: +(v - (this._aimHOf(o) + Math.tan(wishDeg * Math.PI / 180) * (h + this._leadOf(o)))).toFixed(2),
         hClamped: hClamped,
         vClamped: Math.abs(vOut - v) > 0.01
       };

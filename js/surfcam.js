@@ -48,9 +48,14 @@
     TAU_DOWN: 0.16,     /* 竖直下落时间常数 */
     SIGHT_N: 5,         /* 视线遮挡采样点数 */
 
+    /* v158.69：瞄准参数可由机位传入（camrig 的 aimH/lead），不传才用默认。
+       —— "人眼"机位要把看点抬到 1.55m、前移 6m，与过肩机位的 1.82/1.05 不同。 */
+    _aimHOf: function (o) { return (o && o.aimH != null) ? +o.aimH : this.AIM_H; },
+    _leadOf: function (o) { return (o && o.lead != null) ? +o.lead : this.LEAD; },
+
     /* 夹角（度）：视线方向与"地面切平面"的夹角，向下为正 */
-    pitchOf: function (v, h) {
-      return Math.atan2(v - this.AIM_H, Math.max(0.4, h + this.LEAD)) * 180 / Math.PI;
+    pitchOf: function (v, h, o) {
+      return Math.atan2(v - this._aimHOf(o), Math.max(0.4, h + this._leadOf(o))) * 180 / Math.PI;
     },
 
     /* 通用向量小工具（避免依赖 THREE） */
@@ -70,8 +75,8 @@
       /* 视线目标：锚点上方 AIM_H，再往前（相机反向）LEAD —— 
          "往前"= -back（back 指向机位那一侧）。 */
       var fwd = this._mul(o.back, -1);
-      var look = this._add(o.anchor, this._mul(o.up, this.AIM_H));
-      look = this._add(look, this._mul(fwd, this.LEAD));
+      var look = this._add(o.anchor, this._mul(o.up, this._aimHOf(o)));
+      look = this._add(look, this._mul(fwd, this._leadOf(o)));
       return { pos: pos, look: look };
     },
 
@@ -108,7 +113,9 @@
      * ============================================================ */
     solve: function (o) {
       if (!o || !o.anchor || !o.up || !o.back) return null;
-      var d = Math.max(2.4, Math.min(30, +o.dist || 6));
+      /* v158.69：下限从 2.4 放到 0.25 —— "人眼"机位（0.35m）此前被这行夹成
+         2.4m，等于退化成"贴背后看"，压根不是人眼。 */
+      var d = Math.max(0.25, Math.min(30, +o.dist || 6));
       var hMin = d * this.H_MIN_K, hMax = d * this.H_MAX_K;
 
       /* ---- ① 水平距离：用户滚轮是唯一主人（坡度不许改它） ---- */
@@ -117,7 +124,7 @@
       /* ---- ② 竖直高度：先按用户想看的俯角起算 ---- */
       var wishDeg = (o.pitchWish == null ? 0 : o.pitchWish * 180 / Math.PI);
       wishDeg = Math.max(this.PITCH_MIN, Math.min(this.PITCH_MAX, wishDeg));
-      var v = this.AIM_H + Math.tan(wishDeg * Math.PI / 180) * (h + this.LEAD);
+      var v = this._aimHOf(o) + Math.tan(wishDeg * Math.PI / 180) * (h + this._leadOf(o));
 
       /* ---- ③ 不埋土：机位处地面更高就抬 ---- */
       var vGround = this._vNeedGround(o, h);
@@ -155,7 +162,7 @@
         h: +h.toFixed(3), v: +vOut.toFixed(3),
         pitchDeg: +this.pitchOf(vOut, h).toFixed(2),
         targetPitchDeg: +this.pitchOf(v, h).toFixed(2),
-        lifted: +(v - (this.AIM_H + Math.tan(wishDeg * Math.PI / 180) * (h + this.LEAD))).toFixed(2),
+        lifted: +(v - (this._aimHOf(o) + Math.tan(wishDeg * Math.PI / 180) * (h + this._leadOf(o)))).toFixed(2),
         hClamped: hClamped,
         vClamped: Math.abs(vOut - v) > 0.01
       };

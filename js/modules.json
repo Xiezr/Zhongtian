@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "8c7ed4bf9b71b090",
+ "sourceHash": "90d5340246da5e8e",
  "layout": {
   "order": [
    "core",
@@ -58,6 +58,7 @@
    "market",
    "events",
    "gltf",
+   "camrig",
    "atmo",
    "surfcam",
    "map3d",
@@ -189,6 +190,7 @@
   "market",
   "events",
   "gltf",
+  "camrig",
   "atmo",
   "surfcam",
   "map3d",
@@ -285,6 +287,7 @@
    "duel",
    "market",
    "events",
+   "camrig",
    "atmo",
    "surfcam",
    "district",
@@ -467,6 +470,14 @@
     "map3d",
     "battle"
    ]
+  },
+  {
+   "name": "camrig",
+   "file": "js/camrig.js",
+   "lines": 173,
+   "bundle": "core",
+   "duty": "js/camrig.js —— 相机机位规范（唯一来源）",
+   "deps": []
   },
   {
    "name": "cities",
@@ -943,7 +954,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 13572,
+   "lines": 13694,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -1318,7 +1329,7 @@
   {
    "name": "surfcam",
    "file": "js/surfcam.js",
-   "lines": 168,
+   "lines": 175,
    "bundle": "core",
    "duty": "js/surfcam.js —— 地表第三人称相机求解器（独立模块 · 纯数学 · 不依赖 THREE）",
    "deps": []

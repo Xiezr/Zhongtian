@@ -8789,6 +8789,44 @@
      「滚轮只管高度，不要再自动转移那个相机的方向」直接冲突，整条删除。
      现在 `placeCamera` 里 `_lpEff` 只等于玩家自己的 `lookPitch`。 */
 
+  /* ============================================================
+   * v158.69：跨机位位置过渡（唯一入口）
+   * ------------------------------------------------------------
+   * from = **上一帧**相机位置（M._camPrevPose），to = 本帧 placeCamera 算出的位置。
+   * 模式判定与 placeCamera 的分支同源（_surf / fly.active / 其余=轨道）。
+   * t≥1 即清，不留常驻状态；每帧末尾刷新 prevPose。
+   * ============================================================ */
+  function _camTweenTick(dt) {
+    var _dtT = Math.max(0.001, Math.min(0.05, dt || 0.016));
+    var mode = M._surf ? 'surf'
+      : ((M._fly && M._fly.active && !M._surf) ? 'fly' : 'orbit');
+    if (!M._camMode) {
+      M._camMode = mode;
+      M._camPrevPose = { pos: cam.position.toArray() };
+      M._camModeName = mode;
+      return;
+    }
+    if (M._camMode !== mode) {
+      M._camTween = {
+        from: M._camPrevPose ? M._camPrevPose.pos.slice() : null,
+        t: 0, to: mode
+      };
+      M._camMode = mode;
+      M._camModeName = mode;
+    }
+    if (M._camTween) {
+      var tw = M._camTween;
+      tw.t = Math.min(1, tw.t + _dtT / (M.CAM_TWEEN_T || 0.32));
+      var e = tw.t * tw.t * (3 - 2 * tw.t);
+      if (tw.from) {
+        var _fp = new THREE.Vector3(tw.from[0], tw.from[1], tw.from[2]);
+        cam.position.copy(_fp.lerp(cam.position, e));
+      }
+      if (tw.t >= 1) M._camTween = null;
+    }
+    M._camPrevPose = { pos: cam.position.toArray() };
+  }
+
   function placeCamera() {    /* ============================================================
      * v156.55（老板「右键的相机，我希望是相机绕球心运动，
      *          而不是在视野内摆弄球体」）—— **回到轨道相机**。
@@ -9472,6 +9510,17 @@
     try { _dustTick(_epDt); } catch (eEP2) { if (!M._epErr2) { M._epErr2 = String(eEP2 && eEP2.message); } }
     try { _perfTick(_epDt); } catch (eEP3) { if (!M._epErr3) { M._epErr3 = String(eEP3 && eEP3.message); } }
     placeCamera();
+    /* ============================================================
+     * v158.69（老板「点位之间平滑过渡，自动吸附」）
+     * ------------------------------------------------------------
+     * 三套机位（地表 / 飞行 / 轨道）此前是**硬切**：下机那一帧相机从
+     *   机尾 26m 直接跳到人物 5.5m，画面像被剪了一刀。
+     * 这里做**位置级**过渡：模式一变，就从上一帧机位沿 smoothstep 走到
+     *   新机位（CAM_TWEEN_T=0.32s）。朝向不插值 —— 它由 lookAt 每帧给出，
+     *   位置平滑之后观感已经是"镜头跟过去"了。
+     * 只做位置还有一个好处：不会在两个模式的 up/朝向逻辑之间打架。
+     * ============================================================ */
+    try { _camTweenTick(_epDt); } catch (eCT69) { if (!M._camTwErr) M._camTwErr = String(eCT69 && eCT69.message); }
     /* v158.44：人物屏占比固定缩放 —— 在 placeCamera 之后用本帧机位算距离 */
     try { _figScaleTick(); } catch (eFS1) { if (!M._fsErr1) { M._fsErr1 = String(eFS1 && eFS1.message); } }
     /* ============================================================
@@ -11344,7 +11393,10 @@
        * ============================================================ */
       if (M._surf) {
         if (M._surfCamDist == null || !isFinite(M._surfCamDist)) M._surfCamDist = M.SURF_CAM_DIST;
-        var _sdNew47 = Math.max(M.SURF_CAM_MIN_DIST, Math.min(M.SURF_CAM_DIST,
+        /* v158.69：下限从 3.2 放到 0.6 —— 继续往里滚就吸附"人眼"机位
+           （老板「观景点位时甚至可以人眼即相机」）。1.2m 是切换阈值。 */
+        var _sdMin69 = Math.min(M.SURF_CAM_MIN_DIST, (M.CAM_EYE_D || 1.2) * 0.5);
+        var _sdNew47 = Math.max(_sdMin69, Math.min(M.SURF_CAM_DIST,
           M._surfCamDist * Math.exp((e.deltaY || 0) * 0.0008)));
         if (!((e.deltaY || 0) > 0 && _sdNew47 >= M.SURF_CAM_DIST - 0.001)) {
           M._surfCamDist = _sdNew47;
@@ -11790,7 +11842,13 @@
      旧版距离恒 16m：右键上拖只把仰角从 1.0 压到 0.42，相机仍在 2.8m 高空、离人 16m，
      观感是"镜头越仰越远"。现在距离随仰角连续收缩，最低到 3.2m；
      配合最低仰角 0.06rad（3.4°），镜头落在眼高与地面之间，且始终离地 > 0。 */
-  M.SURF_CAM_MIN_DIST = 3.2;   /* 抬头到最低仰角时的相机距离 */
+  M.SURF_CAM_MIN_DIST = 3.2;   /* 滚轮最近档（>CAM_EYE_D 时是正常过肩） */
+  /* v158.69（老板「观景点位时甚至可以人眼即相机」）：滚轮再往里拉到 1.2m
+     以下就吸附"人眼"机位（0.35m、看不到自己、视野全给景物）。 */
+  M.CAM_EYE_D = 1.2;
+  /* v158.69：跨机位过渡时长（s）。0.32 是"看得见镜头在动、但不拖沓"的值；
+     再长会让下机/登机显得迟疑，再短就是硬切。 */
+  M.CAM_TWEEN_T = 0.32;   /* 抬头到最低仰角时的相机距离 */
   M.SURF_CAM_EL_MIN = 0.06;    /* 3.4°：再低就没法保证不穿地 */
   M.SURF_CAM_EL_MAX = 1.35;    /* 77°：原上限不动 */
   M.SURF_CAM_GROUND_GAP = 0.12;/* 相机底部离玩家脚下地面的硬下限（米），保证"眼睛与地面之间" */
@@ -12099,15 +12157,79 @@
       if (_backV.lengthSq() < 1e-8) _backV.copy(e1);
       _backV.normalize();
       var _dUser = (M._surfCamDist != null && isFinite(M._surfCamDist))
-        ? Math.max(M.SURF_CAM_MIN_DIST, Math.min(M.SURF_CAM_DIST, M._surfCamDist))
+        ? Math.max(Math.min(M.SURF_CAM_MIN_DIST, (M.CAM_EYE_D || 1.2) * 0.5),
+          Math.min(M.SURF_CAM_DIST, M._surfCamDist))
         : M.SURF_CAM_DIST;
+      /* ============================================================
+       * v158.69：机位参数改由 **GAME.camrig** 给（唯一来源）
+       * ------------------------------------------------------------
+       * 旧版这里散着三个数：距离来自滚轮、俯角来自 el 的线性映射、
+       *   aimH/lead 写死在 surfcam 常量里。改一个不知道牵动谁。
+       * 现在：camrig.pick 选机位 → 拿到 d/pitch/aimH/lead → 传给 surfcam。
+       *   · 滚轮拉近到 EYE_D(1.2m) 以下 → 自动吸附"人眼"机位（老板点名
+       *     「观景点位时甚至可以人眼即相机」）；
+       *   · 跨机位过渡由 camrig.blend 插值，map3d 只负责把参数喂进去。
+       * ============================================================ */
+      var _CR = (GAME.camrig) || null;
+      var _rigId = M._rigId || 'surf';
+      if (_CR) {
+        var _eyeOn = (_dUser < (M.CAM_EYE_D || 1.2));
+        _rigId = _CR.pick({ surf: true, eye: _eyeOn, inspect: false });
+        var _rig = _CR.rigOf(_rigId);
+        /* 目标是该机位的标称参数；距离仍以用户滚轮为准（±20% 交给 surfcam 夹） */
+        if (_rig && _rig.d != null && !_eyeOn) _dUser = M._surfCamDist || _rig.d;
+      }
+      var _rigObj = _CR ? _CR.rigOf(_rigId) : null;
+      M._rigId = _rigId;
+      M._rigName = _rigObj ? _rigObj.label : '过肩跟随';
+      /* ============================================================
+       * v158.69（老板「让呈现在屏幕中的信息最多」）
+       * ------------------------------------------------------------
+       * 人眼视角贴着人物站，若飞行器就停在几步之外，机体在画面里会占掉
+       *   一大块（实机图 v15869-A 右下角那块橙/青就是它）。
+       * 规则：眼位且机体离人 < 12m → 机体淡到 0.22；离开眼位立即恢复。
+       *   其它机位一律不透明 —— 飞行器是玩家资产，不该无故变半透。
+       * ============================================================ */
+      try {
+        var _wantOp69 = 1;
+        if (_rigId === 'eye' && M._fly && M._fly.pos) {
+          var _dShip69 = Math.hypot(M._fly.pos[0] - A.x, M._fly.pos[1] - A.y,
+            M._fly.pos[2] - A.z);
+          if (_dShip69 < 12) _wantOp69 = 0.22;
+        }
+        /* ⚠️ 必须**遍历整架机体**：首版只改了 M._shipMesh.material，
+           实机图里机腹那块橙色（子网格/引擎）仍是实心，照样挡视野。 */
+        var _fadeOne69 = function (o) {
+          if (!o) return;
+          var ms = o.material;
+          if (!ms) return;
+          var arr = Array.isArray(ms) ? ms : [ms];
+          for (var mi = 0; mi < arr.length; mi++) {
+            var mm = arr[mi];
+            if (!mm) continue;
+            if (mm.transparent !== (_wantOp69 < 1)) {
+              mm.transparent = (_wantOp69 < 1);
+              mm.needsUpdate = true;
+            }
+            mm.opacity = _wantOp69;
+          }
+        };
+        _fadeOne69(M._shipMesh);
+        _fadeOne69(M._shipEngine);
+        if (M._shipMesh && M._shipMesh.traverse) M._shipMesh.traverse(_fadeOne69);
+      } catch (eFade69) { }
+      var _aimH = _rigObj && _rigObj.aimH != null ? _rigObj.aimH : undefined;
+      var _lead = _rigObj && _rigObj.lead != null ? _rigObj.lead : undefined;
+      var _pitchWish = (_rigObj && _rigId === 'eye')
+        ? _rigObj.pitch
+        : Math.max(-0.10, Math.min(0.26, (el - 0.10) * 0.62));
       _scOut = GAME.surfCam.solve({
         anchor: [A.x, A.y, A.z],
         up: [up.x, up.y, up.z],
         back: [_backV.x, _backV.y, _backV.z],
-        dist: _dUser,
-        /* 右键拖的仰角 -> "想看的俯角"（0.42 是默认档，约 14°） */
-        pitchWish: Math.max(-0.10, Math.min(0.26, (el - 0.10) * 0.62)),
+        dist: (_rigId === 'eye') ? 0.35 : _dUser,
+        pitchWish: _pitchWish,
+        aimH: _aimH, lead: _lead,
         groundAt: function (u) { return M._groundAtUnit(u) || 0; },
         R: M.R,
         prevV: M._surfCamV,
