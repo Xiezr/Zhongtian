@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "252355bd82265a6d",
+ "sourceHash": "674a02ea715ad8ef",
  "layout": {
   "order": [
    "core",
@@ -62,6 +62,8 @@
    "flyctl",
    "atmo",
    "minimap",
+   "system",
+   "worldmark",
    "surfcam",
    "map3d",
    "scene3d",
@@ -196,6 +198,8 @@
   "flyctl",
   "atmo",
   "minimap",
+  "system",
+  "worldmark",
   "surfcam",
   "map3d",
   "scene3d",
@@ -295,6 +299,8 @@
    "flyctl",
    "atmo",
    "minimap",
+   "system",
+   "worldmark",
    "surfcam",
    "district",
    "vehicle",
@@ -375,7 +381,7 @@
   {
    "name": "atmo",
    "file": "js/atmo.js",
-   "lines": 198,
+   "lines": 212,
    "bundle": "core",
    "duty": "js/atmo.js —— 大气层 / 近地飞行的「速度 → 高度 → 姿态」模型",
    "deps": []
@@ -891,7 +897,7 @@
   {
    "name": "main",
    "file": "js/main.js",
-   "lines": 4822,
+   "lines": 4828,
    "bundle": "ui",
    "duty": "main.js  启动入口、事件委托、动作分发、游戏主循环（真实数值版）",
    "deps": [
@@ -968,7 +974,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 14420,
+   "lines": 14890,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -977,8 +983,8 @@
     "map",
     "state",
     "domain",
-    "ui-space",
     "ui-fx",
+    "ui-space",
     "ui-mapui",
     "gltf",
     "fog",
@@ -995,6 +1001,8 @@
     "ui-shell",
     "memorial",
     "flyctl",
+    "worldmark",
+    "system",
     "ui-exped",
     "ui-config",
     "ui-view"
@@ -1030,13 +1038,16 @@
   {
    "name": "minimap",
    "file": "js/minimap.js",
-   "lines": 232,
+   "lines": 343,
    "bundle": "core",
    "duty": "js/minimap.js —— 小地图 / 仪表盘的数据层（纯计算，可单测）",
    "deps": [
     "state",
     "camp",
-    "sphere"
+    "sphere",
+    "resource",
+    "worldmark",
+    "system"
    ]
   },
   {
@@ -1379,6 +1390,17 @@
    ]
   },
   {
+   "name": "system",
+   "file": "js/system.js",
+   "lines": 123,
+   "bundle": "core",
+   "duty": "js/system.js —— 恒星系（同一个恒星系里的多星球布局）",
+   "deps": [
+    "state",
+    "map3d"
+   ]
+  },
+  {
    "name": "systems",
    "file": "js/systems.js",
    "lines": 1081,
@@ -1713,7 +1735,7 @@
   {
    "name": "ui-mapui",
    "file": "js/ui-mapui.js",
-   "lines": 2024,
+   "lines": 2056,
    "bundle": "ui",
    "duty": "ui-mapui.js　地图界面 · 调兵运输 / 据点情报 / 地图本体 / 前哨格",
    "deps": [
@@ -1844,18 +1866,18 @@
   {
    "name": "ui-space",
    "file": "js/ui-space.js",
-   "lines": 1398,
+   "lines": 1500,
    "bundle": "ui",
    "duty": "ui-space.js　星空 · 星系 / 空间站 / 殖民 / 深空远征 / 3D 预览",
    "deps": [
     "colony",
     "map3d",
+    "domain",
     "ship",
+    "ui-fx",
     "data",
     "map",
-    "ui-fx",
     "state",
-    "domain",
     "ui-view",
     "ui-planet",
     "fleet",
@@ -1987,6 +2009,20 @@
     "renown",
     "data",
     "items"
+   ]
+  },
+  {
+   "name": "worldmark",
+   "file": "js/worldmark.js",
+   "lines": 217,
+   "bundle": "core",
+   "duty": "js/worldmark.js —— 世界元素：**任务点**",
+   "deps": [
+    "state",
+    "map3d",
+    "sphere",
+    "ui",
+    "ui-fx"
    ]
   },
   {

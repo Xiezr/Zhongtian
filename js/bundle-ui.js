@@ -2121,6 +2121,8 @@
    *  · 只撒在平台范围内（12 环），与地砖同源，不会飘到野地上。
    * ============================================================ */
   var _SCATTER_DEF = null;
+  var _scatterMeshes = [];      /* v158.74：地表景物实例（拾取用） */
+  var _scatterSkipped = 0;      /* v158.74：因"人造地面"没撒景物的格数（探针用） */
   function _scatterDefs() {
     if (_SCATTER_DEF) return _SCATTER_DEF;
     /* 顶点色：按高度从底到顶由暗到亮，制造"球体感"（unlit 材质唯一的明暗手段） */
@@ -2192,6 +2194,8 @@
   }
 
   function _surfScatter(list, root) {
+    _scatterMeshes = [];                       /* v158.74：每次重建先清拾取表 */
+    _scatterSkipped = 0;
     if (!list || !list.length || !SP.cells) return null;
     var D = _scatterDefs();
     var Y = new THREE.Vector3(0, 1, 0);
@@ -2202,9 +2206,38 @@
     var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [] };
     var total = 0;
 
+    /* ============================================================
+     * v158.74（老板第 16 条「建筑周围应该清空出来几米宽的巷子，原有地块上的
+     *   山体资产（树木、草丛）抹除掉，不然树长在建筑上」）
+     * ------------------------------------------------------------
+     * 判据只有一条：**这一格是不是人造地面**。
+     *   · 整平过的格（`_terrHOfIJ` 有值）= 被建筑/工具推平过 → 不长草木；
+     *   · 城市格 = 城里铺了地砖 → 也不长草木。
+     * 为什么不在放置时"删掉某几棵"：景物是 InstancedMesh 按格撒的，
+     *   逐实例删除会让 instanceId 错位；而"整平过的地不长草"本来就是对的，
+     *   顺带让玩家手动整平后也自动清干净（同一个理由，一条判据）。
+     * ============================================================ */
+    var _cityCi = {};
+    try {
+      var _cs74 = (GAME.cities && GAME.cities.all) ? GAME.cities.all()
+        : ((GAME.state && GAME.state.cities) || []);
+      for (var _cq = 0; _cq < _cs74.length; _cq++) {
+        if (_cs74[_cq] && _cs74[_cq].ci != null) _cityCi[_cs74[_cq].ci | 0] = 1;
+      }
+    } catch (eCC) { }
+    function _clearedCell(ci) {
+      if (_cityCi[ci | 0]) return true;
+      var cc = SP.cells[ci | 0];
+      if (!cc || !cc.dir) return false;
+      var gg = null;
+      try { gg = M.gridCellOf(cc.dir); } catch (eGC) { return false; }
+      if (!gg) return false;
+      try { return _terrHOfIJ(gg.i, gg.j) != null; } catch (eTH) { return false; }
+    }
     for (var li = 0; li < list.length; li++) {
       var c = SP.cells[list[li]];
       if (!c || !c.pos || !c.rim || !c.nt) continue;
+      if (_clearedCell(list[li])) { _scatterSkipped++; continue; }   /* v158.74：人造地面不长景物 */
       var plan = D.plan[c.type];
       if (!plan) continue;                       /* lake 等：不撒 */
       /* 格内切平面基 */
@@ -2236,14 +2269,16 @@
           var sc = 0.78 + rnd() * 0.55;
           sv.set(sc, sc, sc);
           mt.compose(p0, qt, sv);
-          bags[kind].push(mt.clone());
+          /* v158.74（老板第 15 条「左键应能选中任何 3D 资产，包括树木、森林」）：
+             每个实例记住自己的格号 —— 拾取时 instanceId 直接映射回 ci。 */
+          bags[kind].push({ m: mt.clone(), ci: list[li] });
           total++;
           if (kind === 'trunk') {
             /* 树冠：**位置与树干相同**，不要再沿法线抬高。
                crown 几何本身已经 translate 到 trunkH 之上，再抬一次就会
                浮在半空 —— 屏幕上就是"光头树干 + 天上一个绿锥"（截图确认过）。
                缩放会同时带上几何里的偏移，所以两者天然对齐。 */
-            bags.crown.push(mt.clone());
+            bags.crown.push({ m: mt.clone(), ci: list[li] });
             total++;
           }
         }
@@ -2264,7 +2299,12 @@
       if (key === 'grass') _applyGrassWind(mat);
       var im = new THREE.InstancedMesh(D.geos[key], mat, arr.length);
       im.name = 'surfScatter_' + key;
-      for (var i2 = 0; i2 < arr.length; i2++) im.setMatrixAt(i2, arr[i2]);
+      im.userData.ciList = new Array(arr.length);
+      im.userData.scatKind = key;
+      for (var i2 = 0; i2 < arr.length; i2++) {
+        im.setMatrixAt(i2, arr[i2].m);
+        im.userData.ciList[i2] = arr[i2].ci;
+      }
       im.instanceMatrix.needsUpdate = true;
       /* 实例散布在整个球面片区上，默认包围球只按几何算 → 会被整体剔除。
          直接关掉视锥剔除（与城镇 InstancedMesh 同一处理）。 */
@@ -2273,6 +2313,7 @@
       root.add(im);
       meshes.push(im);
     }
+    _scatterMeshes = meshes;      /* v158.74：拾取入口（map3d 内部） */
     return { meshes: meshes, count: total };
   }
 
@@ -2907,7 +2948,8 @@
      * ⚠️ 只在**真的放下**之后平整（失败不动地形），且不弹 toast —— 这是副作用。
      * ============================================================ */
     if (_rP && _rP.ok) {
-      try { M.autoLevelAround(_gP.i, _gP.j, 1); } catch (eLV72) { }
+      /* v158.74（第 16 条）：2 = 5×5 格，给建筑留出四周空巷 */
+      try { M.autoLevelAround(_gP.i, _gP.j, M.SURF_LEVEL_R || 1); } catch (eLV72) { }
     }
     M._ghostCi = -1; M._ghostIJ = null;
     if (!opt.silent && GAME.ui.toast) {
@@ -3099,7 +3141,12 @@
    * radius 以格为单位：1 = 3×3（占地 + 一圈院子），2 = 5×5。
    * ⚠️ 只写地形数据、只置脏标记，不在这里重建几何（重建由渲染循环节流做）。
    * ============================================================ */
-  M.SURF_LEVEL_R = 1;                  /* 落位自动整平半径（格） */
+  /* v158.74（老板第 16 条「建筑周围没有留出一定的空间……应该清空出来几米宽的
+     一个空巷子，原有的树木草丛抹除掉」）：
+     落位整平从 1 环（3×3 = 6m 见方）扩到 2 环（5×5 = 10m 见方）——
+     2m 建造格 × 5 格 = 10m，扣掉建筑本体 2~3m，四周各留 3~4m 空巷。
+     ⚠️ 只扩"落位整平"，玩家手动整平工具的笔刷大小不动（那是另一套刻度）。 */
+  M.SURF_LEVEL_R = 2;                  /* 落位自动整平半径（格） */
   M.autoLevelAround = function (i, j, radius) {
     if (!GAME.terrain || !GAME.terrain.paint) return { lv: 0, cells: 0 };
     if (!_gridAnchor) { try { M.gridCellDir(i, j); } catch (eA0) { } }
@@ -3595,7 +3642,10 @@
     left: 'grab',
     /* 右键：转头（相机为轴心，水平 ±180° 环绕 = 可连转一圈） */
     lookYaw:   { orbit: -1, surf: -1 },
-    lookPitch: { orbit: -1, surf: +1 }    /* 两场景都是"下拖 = 低头" */
+    /* v158.74（老板「右键拖动视角的上下翻转一下，与操作习惯刚好相反，其他不变」）：
+       地表从 +1 翻成 −1 —— 现在"上拖 = 抬头 / 下拖 = 低头"。
+       ⚠️ 只翻**地表**这一格：高空轨道的上下手感是另一条（老板说"其他不变"）。 */
+    lookPitch: { orbit: -1, surf: -1 }
   };
   M.TURN = TURN;
   /* 灵敏度只作用于**右键转头**。左键是抓取，不需要任何常数
@@ -6367,7 +6417,7 @@
         im.setMatrixAt(i, m4);
         col.setRGB(G.tint[0], G.tint[1], G.tint[2]);
         im.setColorAt(i, col);
-        if (_inWater) _isles.push({ d: d, rr: rr, sc: sc });
+        if (_inWater) _isles.push({ d: d, rr: rr, sc: sc, ci: (list[i] != null ? list[i] : i) });
       });
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -6381,21 +6431,40 @@
        顶面贴住城基（rr − 0.06），往下伸 2.2m —— 正好盖住水面以下那段，
        远看是"城长在岛上"，不会出现"城浮在水面"。 */
     if (_isles.length) {
-      var _ig = new THREE.CylinderGeometry(1.0, 1.34, 1.0, 12, 1, false);
+      /* ============================================================
+       * v158.74（老板第 11 条「水面上建筑底座，形状变化一点，目前都是一摊圆形
+       *   大饼」）
+       * ------------------------------------------------------------
+       * 旧版是 `CylinderGeometry(1.0,1.34,1.0,12)` + 等比缩放 —— 12 边形在远处
+       * 就是一张正圆饼，几座城连成"海面上几张饼"。
+       * 现在三件事让它变成**岛**：
+       *   ① 7 边低模 + 上宽下窄（1.0 / 1.62），轮廓有棱角、不是圆；
+       *   ② 每座岛绕法线随机转一个角（种子按格号派生，重建不变）；
+       *   ③ 长宽不等比（0.78~1.18）+ 高度 1.8~3.2 米 —— 海岸线不是同心圆；
+       *   ④ 岩石色三档随机：深褐 / 灰岩 / 砂黄（同一片海里的岛不该同色）。
+       * ⚠️ 仍是**一个 InstancedMesh**（不逐城建 Mesh），代价可忽略。
+       * ============================================================ */
+      var _ig = new THREE.CylinderGeometry(1.0, 1.62, 1.0, 7, 1, false);
       var _im72 = new THREE.InstancedMesh(_ig,
         new THREE.MeshBasicMaterial({ color: 0x8f7f5c }), _isles.length);
+      var _ROCK = [[0.56, 0.49, 0.36], [0.50, 0.50, 0.48], [0.66, 0.58, 0.42]];
       for (var _k = 0; _k < _isles.length; _k++) {
         var _o = _isles[_k];
-        var _h = 2.2;
-        var _rIsle = Math.max(1.6, cellW * 0.92 * Math.max(0.8, _o.sc));
+        /* 按格号播种：同一座城每次重建形状一致（否则每次读档岛屿变形） */
+        var _sd = ((_o.ci | 0) * 2654435761 + 7717) >>> 0;
+        var _rnd = function () { _sd = (_sd * 1664525 + 1013904223) >>> 0; return _sd / 4294967296; };
+        var _h = 1.8 + _rnd() * 1.4;
+        var _rIsle = Math.max(1.5, cellW * 0.86 * Math.max(0.8, _o.sc)) * (0.86 + _rnd() * 0.34);
+        var _sq = 0.78 + _rnd() * 0.40;
         var _rrC = _o.rr - 0.06 - _h * 0.5;
         var _n2 = new THREE.Vector3(_o.d[0], _o.d[1], _o.d[2]).normalize();
-        applyQuad(q, [_n2.x, _n2.y, _n2.z], 0);
+        applyQuad(q, [_n2.x, _n2.y, _n2.z], _rnd() * 360);
         pp.set(_n2.x * _rrC, _n2.y * _rrC, _n2.z * _rrC);
-        ss.set(_rIsle, _h, _rIsle);
+        ss.set(_rIsle, _h, _rIsle * _sq);
         m4.compose(pp, q, ss);
         _im72.setMatrixAt(_k, m4);
-        _im72.setColorAt(_k, col.setRGB(1, 1, 1));
+        var _rc2 = _ROCK[(_o.ci | 0) % _ROCK.length];
+        _im72.setColorAt(_k, col.setRGB(_rc2[0], _rc2[1], _rc2[2]));
       }
       _im72.instanceMatrix.needsUpdate = true;
       if (_im72.instanceColor) _im72.instanceColor.needsUpdate = true;
@@ -7415,12 +7484,42 @@
                               摊成 ~0.4s 的平移，而不是一帧 34m 的瞬移 */
   M.FLY_CAM_SNAP = 45;     /* 机位单帧位移超过它就判定为"模式切换"，直接落位 */
   M.FLY_CAM_LOOK = 1200;   /* 视线远点（只定朝向，不参与机位） */
+  /* ============================================================
+   * v158.74（老板第 6 条「近地飞行左键单击速度降为 0，我同意，但直接降为 0
+   *   不行。梳理速度运动关系。所有环境中飞行应仿真物理规则」）
+   * ------------------------------------------------------------
+   * 速度关系改成**两级**（指令 → 实速），这是"仿真物理"的最小完备形态：
+   *
+   *   指令速度 `fly.vt`  ← 档位脉冲（1/2/3/5，见 atmo.tier）；左键停车 = 置 0
+   *   实际速度 `fly.v`   ← 以有上限的加速度/减速度追随 vt，再叠环境阻力
+   *
+   *   · `FLY_ACCEL_PHYS` 7 m/s²：5→20 要 2.1 秒（原来按档脉冲一帧就 +1~+5，
+   *     观感是"速度跳变"）；
+   *   · `FLY_BRAKE_PHYS` 9 m/s²：左键停车从 20 m/s 减到 0 要 2.2 秒 ——
+   *     老板要的"不要直接归零"，就是这条；
+   *   · `FLY_DRAG_AIR` 0.05 /s：大气里松手会慢慢掉速（有阻力）；
+   *   · `FLY_DRAG_SPACE` = 0：真空里松手**不掉速**（牛顿第一定律）。
+   *     这正是"所有环境仿真物理"的差别所在，也是探针可以分别断言的量。
+   * ============================================================ */
+  M.FLY_ACCEL_PHYS = 7.0;   /* 实际速度的加速度上限（m/s²） */
+  M.FLY_BRAKE_PHYS = 9.0;   /* 实际速度的减速度上限（m/s²） */
+  M.FLY_DRAG_AIR = 0.05;    /* 大气阻力系数（1/s，线性近似） */
+  M.FLY_DRAG_SPACE = 0;     /* 真空阻力：0（不许悄悄给它一个非零值） */
   M.FLY_TAKEOFF_T = 2.4;   /* 起飞程序时长（s） */
   M.FLY_LAND_T = 2.6;      /* 降落程序时长（s） */
   /* v158.68：起飞结束速度 62 → 12。62 m/s 按新模型对应离地 231m（直接冲出
      大气层），而"从地面起飞"必须落在近地巡航带里（v=12 → 约 12m）。
      之后玩家自己加速，高度会跟着涨 —— 那条链路见 atmo.altOf。 */
-  M.FLY_TAKEOFF_V = 12;    /* 起飞结束时的速度（m/s，近地巡航带内） */
+  /* ============================================================
+   * v158.74（老板第 7 条「登机起飞默认开始速度为 5m/秒」「速度效应再压一下，
+   *   感觉星球太小，很容易飞走」）
+   * ------------------------------------------------------------
+   * 旧值是 12（更早是 62）—— 起飞程序结束时机体已经在 12 m/s 上，玩家松手
+   * 什么都不按就一路飞走，"星球太小"的第一因就在这里。
+   * 现在起飞结束速度 = **5 m/s**：比自己走过去快一点，但仍在"看得清地面"的
+   * 速度带里；想快，玩家自己按 Q。
+   * ============================================================ */
+  M.FLY_TAKEOFF_V = 5;     /* 起飞结束时的速度（m/s，近地慢速带） */
   /* ============================================================
    * v158.65（实机三轮验收 R3 抓出：山坡起飞直接钻进土里）
    * ------------------------------------------------------------
@@ -7522,6 +7621,99 @@
     return !!(f.active || f.phase === 'landed' || f.phase === 'boarded');
   }
   M._onShipNow = _onShipNow;
+  /* ============================================================
+   * v158.74（老板第 1 条「登机后地面上还有个人」）
+   * ------------------------------------------------------------
+   * `_onShipNow` 是"镜头/派生"口径：已着陆（landed）也要算在机上，因为
+   * 镜头还吊在机尾。但**人物模型**的判据更窄：只要玩家本人在机上
+   * （active 或 boarded/takeoff/cruise/landing）就不该在地上再画一个。
+   * 落地后 `landed` 且人已下机时由 `_onFoot` 置回 —— 见 disembark。
+   * ============================================================ */
+  M.inVehicle = function () {
+    var f = M._fly;
+    if (!f) return false;
+    if (f.active) return true;
+    var ph = f.phase || 'dock';
+    return ph === 'boarded' || ph === 'takeoff' || ph === 'cruise' || ph === 'landing';
+  };
+  /* ============================================================
+   * v158.74（老板第 10 条「以人物/飞行物建立坐标系，显示相机的 3 坐标值」）
+   * ------------------------------------------------------------
+   * 口径（只有一个，避免又多一套坐标）：
+   *   原点 = 人在机上时取**飞行器**位置，否则取**人物**位置；
+   *   基   = 该点的球面切平面基（东 / 北 / 天）—— 与 avatarBasis 同源，
+   *          所以"东"永远是人眼里的东，不是世界 XYZ。
+   * 输出米制相对偏移 {east, north, up, frame}；相机没就位时返回 null。
+   * 纯读，不写任何状态。
+   * ============================================================ */
+  /* ============================================================
+   * v158.74（老板第 12 条「加一个人物菜单，点击之后画面回到这个小人这里」）
+   * ------------------------------------------------------------
+   * ⚠️ 这**不是** v158.8 那个"人物模式"（v158.20 已退役）——它不改任何状态，
+   * 只做一件事：把镜头搬回人物（未登机）或飞行器（在机上）所在处。
+   * 复用现成的两个出口：lookAtDir（定朝向）+ surfaceMode(true)（拉进地表）。
+   * 人在机上时搬回机体 —— 否则"回到小人"会把镜头挪到一台没人开的飞机旁边。
+   * ============================================================ */
+  M.focusOnFigure = function () {
+    var d = null, where = '';
+    if (M.inVehicle()) {
+      var f = M._fly;
+      if (f && f.pos) {
+        var L0 = _hyp(f.pos[0], f.pos[1], f.pos[2]) || 1;
+        d = [f.pos[0] / L0, f.pos[1] / L0, f.pos[2] / L0];
+        where = 'ship';
+      }
+    }
+    if (!d) {
+      var p = M.playerPose ? M.playerPose() : null;
+      if (p && p.dir) { d = p.dir; where = 'figure'; }
+    }
+    if (!d) return { ok: false };
+    try { M.lookAtDir(d); } catch (e1) { }
+    M._surfOrbitYaw = 0;
+    M.camOrbit = 0; M.camPitchOff = 0;
+    try { if (!M._surf) M.surfaceMode(true); } catch (e2) { }
+    try { M._surfCamAnchor = null; } catch (e3) { }
+    try { touch(); redraw(); } catch (e4) { }
+    return { ok: true, where: where };
+  };
+  M.cameraOffset = function () {
+    if (!cam || !cam.position) return null;
+    var o = null, onShip = M.inVehicle();
+    if (onShip) {
+      var f = M._fly;
+      if (f && f.pos) o = { p: _flyVec(f.pos), frame: 'ship' };
+    }
+    if (!o) {
+      var p = M.playerPose ? M.playerPose() : null;
+      if (p && p.dir) {
+        var gh = 0;
+        try { gh = M.surfTopAt(p.dir) || 0; } catch (eO) { gh = 0; }
+        o = { p: new THREE.Vector3(p.dir[0] * gh, p.dir[1] * gh, p.dir[2] * gh), frame: 'walk' };
+      }
+    }
+    if (!o) return null;
+    var L = o.p.length() || 1;
+    var up = [o.p.x / L, o.p.y / L, o.p.z / L];
+    var B = avatarBasis(up);
+    var d = cam.position.clone().sub(o.p);
+    return {
+      east: +d.dot(new THREE.Vector3(B.east[0], B.east[1], B.east[2])).toFixed(1),
+      /* 基里的 south 指向 +Z 系，取负才是"北" */
+      north: +d.dot(new THREE.Vector3(-B.south[0], -B.south[1], -B.south[2])).toFixed(1),
+      up: +d.dot(new THREE.Vector3(up[0], up[1], up[2])).toFixed(1),
+      frame: o.frame
+    };
+  };
+  /* 观察模式：地图在看**别人家星球**（不碰 activePlanet，纯望远镜）。
+     此时人物/飞行器都不该出现在那颗星球上（老板第 14 条）。 */
+  M._observeOther = function () {
+    var s = GAME.state || {};
+    var mp = (s.mapPlanetId != null) ? (s.mapPlanetId | 0) : null;
+    var ap = (s.activePlanet != null) ? (s.activePlanet | 0) : null;
+    if (mp == null || ap == null) return false;
+    return mp !== ap;
+  };
   /* ============================================================
    * v158.63：自转 = 世界在转 —— 把飞行器位姿整体绕世界 Y 旋一个角。
    * 只动"贴在这颗星球上的东西"的朝向/位置，**不改半径、不改速度**：
@@ -7735,6 +7927,10 @@
     var _ph62 = fly.phase || 'cruise';
     var show = !!(fly.pos && fly.head
       && (fly.active || _ph62 === 'landed' || _ph62 === 'dock' || _ph62 === 'boarded'));
+    /* v158.74（老板第 14 条）：观察别人家星球时**不画**飞行器 ——
+       那是玩家黑科技望远镜看到的异星天空，机上/机下的人都不在那里。
+       判据只收"观察模式"这一条：本星球内任何状态都照常显示。 */
+    if (show && M._observeOther()) show = false;
     M._shipMesh.visible = M._shipEngine.visible = show;
     if (!show) return;
     try {
@@ -7894,7 +8090,7 @@
       if (fly.landV0 == null) fly.landV0 = Math.max(0, fly.v || 0);
       var _kk = Math.min(1, (M.FLY_LAND_STOP_K || 3.4) * dt);
       fly.v = (fly.v || 0) + (0 - (fly.v || 0)) * _kk;
-      if (Math.abs(fly.v) < 0.06) fly.v = 0;
+      if (Math.abs(fly.v) < 0.06) { fly.v = 0; fly.vt = 0; }   /* v158.74：指令速度同步清 */
       /* 机头：朝 landHead 收敛（水平、原朝向），绝不朝球心 */
       var _lhL = fly.landHead ? _flyVec(fly.landHead).normalize() : head.clone();
       var _pkL = pos.clone().normalize();
@@ -7931,7 +8127,7 @@
          * 相机仍在机尾。人要**主动下机**（空格）才出现，
          * 进地表只有一个入口 M.flyExit()。
          * ============================================================ */
-        fly.phase = 'landed'; fly.phaseT = 0; fly.v = 0;
+        fly.phase = 'landed'; fly.phaseT = 0; fly.v = 0; fly.vt = 0;
         fly.sink = 0;
         /* v158.59：停放姿态 —— 机头回水平（沿降落前的朝向），机体 up 回径向。
            否则机头仍朝下，飞行器是"倒插在土里"的。 */
@@ -7975,7 +8171,7 @@
      *   球面图集上（纯色地块），看起来就是"走在空中"。
      * ============================================================ */
     if (M._surf || M.FOLLOW || fly.phase === 'dock') {
-      if (fly.v) fly.v = 0;
+      if (fly.v) { fly.v = 0; fly.vt = 0; }
       if (fly.active) fly.active = false;
       if (fly.aim) fly.aim = null;                       /* v158.56：鼠标指示随飞行态作废 */
       if (fly.phase !== 'dock') { fly.phase = 'dock'; fly.phaseT = 0; }
@@ -8033,7 +8229,7 @@
        `fly.parkWant` 在这里按 FLY_PARK_RATE 缓慢转过去（老板「方向只能缓慢
        转动」）：停放中的机体会在地上慢慢摆正，而不是"啪"地转过去。 */
     if (fly.phase === 'landed' || fly.phase === 'boarded') {
-      fly.v = 0; fly.sink = 0; fly.turnRate = 0; fly.altRate = 0;
+      fly.v = 0; fly.vt = 0; fly.stopCmd = 0; fly.sink = 0; fly.turnRate = 0; fly.altRate = 0;
       fly.aim = null; fly.aimPitch = null;      /* v158.63：地面上不残留"目标航向" */
       fly.rateYaw = 0; fly.ratePitch = 0; fly.rateRoll = 0; fly.nx = 0; fly.ny = 0;
       _parkTurn(dt);                            /* 地面指引：机头缓慢转向 parkWant */
@@ -8103,12 +8299,16 @@
       fly.pitchMan *= Math.exp(-dt / Math.max(0.2, _ptau));
       if (Math.abs(fly.pitchMan) < 0.01) fly.pitchMan = 0;
     }
+    /* v158.74（第 6 条）：档位脉冲现在写**指令速度 vt**，实际速度 v 由下面的
+       伺服段按加速度上限追随 —— 这就是"档位是意图、速度是物理结果"。 */
+    if (fly.vt == null || !isFinite(fly.vt)) fly.vt = fly.v || 0;
     var _thrIn = _in70.thr;
     if (_thrIn !== 0) {
       fly.thrIdle = 0;
+      fly.stopCmd = 0;                 /* 给了油门 = 取消"停车"指令 */
       if (_FC70) {
         var _st70 = _FC70.step({ t: fly.thrT, n: fly.thrN }, _thrIn, dt);
-        fly.v += _st70.dv;
+        fly.vt += _st70.dv;
         fly.thrT = _st70.t;
         fly.thrN = _st70.n;
       } else {
@@ -8119,7 +8319,7 @@
           fly.thrT -= _tickT;
           fly.thrN = (fly.thrN || 0) + 1;
           var _tier = (GAME.atmo && GAME.atmo.tier) ? GAME.atmo.tier(fly.thrN) : 1;
-          fly.v += _thrIn * _tier;
+          fly.vt += _thrIn * _tier;
         }
       }
     } else {
@@ -8132,18 +8332,44 @@
       }
     }
     var _vmax = M.FLY_MAX || 80, _vmin = -(M.FLY_BACK_MAX || 48);
-    /* v158.71：撞到第一宇宙速度要**留痕** —— HUD 才能说"已达 80 m/s"，
-       否则玩家会以为 Q 坏了（按了没反应正是"到顶"的正常表现）。 */
-    var _vBefore = fly.v;
-    fly.v = Math.max(_vmin, Math.min(_vmax, fly.v));
-    /* capHit 保持 0.8s：松手就清零的话 HUD 一帧都来不及显示，
-       玩家只看到"按 Q 没反应"，分不清是到顶还是键坏了。 */
-    if (Math.abs(fly.v - _vBefore) > 1e-6) { fly.capHit = 1; fly.capT = 0; }
+    /* ============================================================
+     * v158.74（第 6 条）：**物理伺服** —— 指令速度 → 实际速度
+     * ------------------------------------------------------------
+     * 顺序（每一步都有物理含义，不许合并）：
+     *   ① 指令夹紧到 [−BACK_MAX, MAX]：撞到第一宇宙速度留痕（capHit）；
+     *   ② 阻力：大气 1/s 线性衰减、真空 0 —— 只有"没有油门"时才吃阻力
+     *      （有油门时是发动机在对抗阻力，不该同时再扣一次）；
+     *   ③ 伺服：v 以 ACCEL/BRAKE 上限逼近 vt（加速 7、减速 9 m/s²）；
+     *   ④ 死区：|v| 已经很小且没有输入 → 归零（避免 0.003 的残速让
+     *      HUD 一直显示 1 m/s）。
+     * 左键停车 = 把 vt 置 0（见 mousedown），于是减速必然经过 ②③ 两段，
+     * 而不是"啪一下归零"。
+     * ============================================================ */
+    var _vtBefore = fly.vt;
+    fly.vt = Math.max(_vmin, Math.min(_vmax, fly.vt));
+    if (Math.abs(fly.vt - _vtBefore) > 1e-6) { fly.capHit = 1; fly.capT = 0; }
     else {
       fly.capT = (fly.capT || 0) + dt;
       if (fly.capT > 0.8) fly.capHit = 0;
     }
-    if (!r && !l && !w && !s && !u && !dn && Math.abs(fly.v) < 0.01) fly.v = 0;
+    if (_thrIn === 0 && fly.stopCmd !== 1) {
+      var _dragK = (fly.zone === 'space') ? (M.FLY_DRAG_SPACE || 0) : (M.FLY_DRAG_AIR || 0);
+      if (_dragK > 0) {
+        /* ⚠️ 阻力必须**同时**作用在指令速度上：只减 v 的话，下面的伺服会在同一帧
+           把 v 拉回 vt（实测松手 1 秒速度一点没掉）。物理含义也对：发动机一关，
+           "引擎想要的速度"就等于当前速度，然后一起被空气拖慢。 */
+        var _dk = Math.min(1, _dragK * dt);
+        fly.v -= fly.v * _dk;
+        fly.vt -= fly.vt * _dk;
+      }
+    }
+    var _dv = fly.vt - fly.v;
+    var _aMax = (_dv >= 0 ? (M.FLY_ACCEL_PHYS || 7) : (M.FLY_BRAKE_PHYS || 9)) * dt;
+    if (Math.abs(_dv) <= _aMax) fly.v = fly.vt;
+    else fly.v += (_dv > 0 ? _aMax : -_aMax);
+    /* 停车指令完成 → 清标记（否则 HUD 一直显示"刹车中"） */
+    if (fly.stopCmd === 1 && Math.abs(fly.v) < 0.05) { fly.v = 0; fly.vt = 0; fly.stopCmd = 0; }
+    if (!r && !l && !w && !s && !u && !dn && Math.abs(fly.v) < 0.01) { fly.v = 0; fly.vt = 0; }
     /* v158.63：油门方向 —— 低空时它同时是**竖直通道**（加速爬升 / 减速下降） */
     var _thrDir = (w || u || r) ? 1 : ((s || dn || l) ? -1 : 0);
     /* ② ⛔ v158.56 退役：↑↓ 改海拔（"电梯"语义）。去向：速度通道见 ①。 */
@@ -8702,7 +8928,9 @@
     /* v158.63：`landed`（落地后人还在机上）与 `boarded`（从外面登机）同一条
        起飞通道 —— 都是"从停放点原地起跳"，不瞬移到相机下方。 */
     if ((f.phase === 'boarded' || f.phase === 'landed') && f.pos && f.head) {
-      f.phase = 'takeoff'; f.phaseT = 0; f.v = 0; f.sink = 0;
+      /* v158.74（第 7 条）：起飞**从 5 m/s 起步**，不是 0 —— 老板「登机起飞默认开始速度为5m/秒」。
+         0 起步会让起飞程序末段的速度曲线从 0 拉满，落地观感是"按什么都没动，然后突然窜出去"。 */
+      f.phase = 'takeoff'; f.phaseT = 0; f.v = (M.FLY_TAKEOFF_V || 5); f.vt = f.v; f.sink = 0;
       f.aim = null; f.aimPitch = null;
       f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
       f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
@@ -8740,7 +8968,7 @@
     f.vel = [_h.x, _h.y, _h.z];
     f.up = [_rad.x, _rad.y, _rad.z];
     f.launchHead = [_h.x, _h.y, _h.z];
-    f.v = 0; f.active = true; f.aim = null;
+    f.v = (M.FLY_TAKEOFF_V || 5); f.vt = f.v; f.active = true; f.aim = null;   /* v158.74：起飞默认 5 m/s */
     f.phase = 'takeoff'; f.phaseT = 0;
     f.landR0 = null;
     /* v158.57：高度/俯仰状态从起飞点重置 —— 否则 holdR 还是上一轮的值，
@@ -8896,7 +9124,7 @@
       }
     }
     f.phase = 'boarded'; f.phaseT = 0;
-    f.v = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
+    f.v = 0; f.vt = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
     f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
     f.parkWant = null;                      /* v158.63：登机即结束地面指引 */
     f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
@@ -9202,6 +9430,32 @@
     M._camPrevPose = { pos: cam.position.toArray() };
   }
 
+  /* ============================================================
+   * v158.74（老板「视野范围及边缘图像有崩塌，是加载问题还是什么？」）
+   * ------------------------------------------------------------
+   * 病根不是"加载"，是**近裁剪面从没在地表态更新过**：
+   *   · `near = max(1, d*0.002)` 在 R=300 的球上恒等于 1 米以上；
+   *   · 地表第三人称机位离人只有 5.5m、离地不到 2m，贴地平视时画面下缘/
+   *     两侧的地面与草木落在 1m 以内 —— 被整齐切掉，看起来就是"边缘崩塌"
+   *     （一块块缺口，且随镜头轻移跳动）；
+   *   · 更糟的是：地表分支在**更新裁剪面之前就 return 了**，于是贴地飞行时
+   *     用的还是上一次太空态留下的 near=1.7 / far=42000。
+   * 现在统一成一个出口 `_setClip74(d)`：
+   *   地表 near 0.06~0.6、far ≥1600；轨道 near ≥1、far ≥6000；
+   *   太空（非地表且 zone=space）far 开到 42000（多星球/太阳在那个尺度）。
+   * far/near 比值都压在两万以内，深度精度不比原来差。
+   * ============================================================ */
+  function _setClip74(dd) {
+    var _srf = !!M._surf;
+    var _deep = !!(!_srf && M._fly && M._fly.zone === 'space');
+    var near = _srf ? Math.max(0.06, Math.min(0.6, dd * 0.002)) : Math.max(1, dd * 0.002);
+    var far = Math.max(_srf ? 1600 : 6000, dd * 2.4, _deep ? 42000 : 0);
+    if (Math.abs(cam.far - far) > 1 || Math.abs(cam.near - near) > 0.01) {
+      cam.far = far; cam.near = near; cam.updateProjectionMatrix();
+    }
+  }
+  M._setClip74 = function (dd) { try { _setClip74(+dd || (M._cam.distanceTo(new THREE.Vector3(0, 0, 0)))); } catch (e) { } };
+
   function placeCamera() {    /* ============================================================
      * v156.55（老板「右键的相机，我希望是相机绕球心运动，
      *          而不是在视野内摆弄球体」）—— **回到轨道相机**。
@@ -9382,6 +9636,9 @@
     }
     cam.position.set(d * _dir0[0], d * _dir0[1], d * _dir0[2]);
     if (_surfNow) {
+      /* v158.74：地表态的裁剪面必须在这里更新 —— 下面会 return（早退），
+         永远走不到函数末尾那次 `_setClip74`。 */
+      _setClip74(d);
       M._surfVis = true;                 /* v157.31：给轨道分支留"刚离开地表"的标记 */
       var _upV = new THREE.Vector3(_dir0[0], _dir0[1], _dir0[2]);
       /* ============================================================
@@ -9860,10 +10117,8 @@
     var _nearK = Math.max(0, Math.min(1, 1 - (d - M.ZOOM_MIN) / (R * 1.15)));
     if (M._amb) M._amb.intensity = 0.34 + 0.62 * _nearK;
     if (M._hemi) M._hemi.intensity = 0.28 + 0.46 * _nearK;
-    var far = Math.max(6000, d * 2.4), near = Math.max(1, d * 0.002);
-    if (Math.abs(cam.far - far) > 1 || Math.abs(cam.near - near) > 0.01) {
-      cam.far = far; cam.near = near; cam.updateProjectionMatrix();
-    }
+    /* 见 _setClip74（在 placeCamera 开头定义）—— 这里只补一次轨道/太空态。 */
+    _setClip74(d);
   }
 
   M.render = function (target2d) {
@@ -9886,6 +10141,8 @@
       M._mkVer = null;   /* 迷雾变了 → 标记/浮名的可见集也变了，下一行强制重建 */
     }
     buildWonder();   /* v91.30：奇观天体（按当前地图星球 · 幂等） */
+    /* v158.74：恒星系（太阳 + 邻居星球）—— 布局签名变了才重建 */
+    try { buildSystemBodies(); } catch (eSB) { }
     /* v152c：首帧时地块还没建，focusOnCell 记了 pending —— 这里补上（只补一次） */
     if (M._pendingFocus != null) { var _pf = M._pendingFocus; M._pendingFocus = null; try { M.focusOnCell(_pf); } catch (ePF) {} }
     /* v90.81（老板 4 · L0 自转）：地图页静止 10s 无操作 → 星球按 PLANET.spinSec 自动旋转。
@@ -10185,13 +10442,31 @@
         GAME.district.resetCam();
         M._districtWasActive = false;
       }
-      if (figRoot) figRoot.visible = true;
+      /* ============================================================
+       * v158.74（老板第 1 条「登机后地面上还有个人」/ 第 14 条「观察别的星球时
+       *   人物与飞行器不该出现在那颗星球上」）
+       * ------------------------------------------------------------
+       * 旧代码只判街区态 —— 于是登机起飞后，球面上仍留着上机那一刻的小人，
+       * 玩家回头看自己"分身"站在原地（v15873 实机就能看到）。
+       * 现在三条一起判，任一成立就收起整组：
+       *   ① 街区态（街区有自己的人物模型）；
+       *   ② 人在机上（boarded/takeoff/cruise/landing，见 M.inVehicle）；
+       *   ③ 地图看的是**别人家星球**（观察模式，黑科技望远镜）。
+       * ============================================================ */
+      M._figHideReason = M.inVehicle() ? 'vehicle'
+        : (M._observeOther() ? 'observe' : '');
+      if (figRoot) figRoot.visible = !M._figHideReason;
     }
     if (M.DISTRICT && GAME.district && GAME.district.active) M._districtWasActive = true;
     /* v158.6（P5-b 任务链）：观察器 tick —— 轮询 P0~P4 状态、达标推进，
        不拦截输入、不写位姿；每帧一次、异常隔离。 */
     if (GAME.questline && GAME.questline.tick) {
       try { GAME.questline.tick(); } catch (eQ) { }
+    }
+    /* v158.74（第 3 条）：世界元素（任务点）—— 走近即领 + 3D 光柱。
+       与 questline 同一个位置：观察器，不拦输入、不改位姿。 */
+    if (GAME.worldmark) {
+      try { GAME.worldmark.build(false); GAME.worldmark.tick(); } catch (eWM) { }
     }
     /* v157.15：整平拖刷的**节流重建**。
        整层重建 ~180ms，拖拽时每格重建会把手感拖死 → 150ms 一次；
@@ -10600,42 +10875,43 @@
         ctx.restore();
       } catch (eVeil) { /* 云雾失败不挡渲染 */ }
     }
-    /* v90.83：**当前星球标识**（左下常驻）—— 换球后一眼可辨"现在是哪颗"（生成/进入星球后即时更新）。
-       放左下：右上被地形/行政检索栏占用。 */
-    /* ⛔ v157.85：原来前传期不画这条（"一个人不是统治者"）。前传退役 → 恒画。 */
-    if (GAME.state && GAME.state.planets) {
-      var _ap = GAME.activePlanetOf ? GAME.activePlanetOf() : null;
-      if (_ap) {
-        var _pt = '🪐 ' + _ap.name + ' · 种子 ' + _ap.seed;
-        ctx.font = '13px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-        var _pw = ctx.measureText(_pt).width;
-        ctx.fillStyle = 'rgba(10,14,20,.78)'; ctx.fillRect(14, ch - 40, _pw + 22, 28);
-        ctx.strokeStyle = 'rgba(255,215,106,.7)'; ctx.lineWidth = 1.5; ctx.strokeRect(14, ch - 40, _pw + 22, 28);
-        ctx.fillStyle = '#ffd76a'; ctx.fillText(_pt, 25, ch - 32);
-        /* v92：**行迹**（已探明 % + 当前视野半径），挂在星球标识同一行右侧。
-           放在地图上而不是藏在军务页里：探索度是这张地图的主状态，
-           玩家抬头就该看见"我还认识多少"。 */
-        if (GAME.fog && GAME.fog.stats) {
-          var _fs2 = GAME.fog.stats();
-          /* 顺带报"下一档还差多少" —— 里程碑只落一条日志很容易被错过，
-             常驻在 HUD 上玩家才知道"再探 2.7% 视野就 +1"。 */
-          var _nextT = null;
-          ((GAME.DATA.FOG || {}).tiers || []).forEach(function (t) {
-            if (!_nextT && _fs2.pct < t.pct) _nextT = t;
-          });
-          var _ft = '🗺 行迹 ' + _fs2.pct + '%　· 视野 ' + GAME.fog.radiusOf() + ' 格'
-            + (_nextT ? ('　· 再 ' + (Math.round((_nextT.pct - _fs2.pct) * 10) / 10) + '% → ' + _nextT.r + ' 格') : '');
-          var _fx = 14 + _pw + 30;
-          ctx.font = '13px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-          var _fw = ctx.measureText(_ft).width;
-          ctx.fillStyle = 'rgba(10,14,20,.78)'; ctx.fillRect(_fx, ch - 40, _fw + 22, 28);
-          ctx.strokeStyle = 'rgba(143,180,214,.55)'; ctx.lineWidth = 1.5; ctx.strokeRect(_fx, ch - 40, _fw + 22, 28);
-          ctx.fillStyle = '#8fb4d6'; ctx.fillText(_ft, _fx + 11, ch - 32);
-        }
+    /* ============================================================
+     * v158.74（老板第 4 条「起源星 种子XX / 行迹 3.5%…… 长久占据屏幕」）
+     * ------------------------------------------------------------
+     * 左下那两格常驻读数**整条退役**：
+     *   · 「🪐 起源星 · 种子 61129」—— 种子是生成参数，玩家一辈子用不到；
+     *     想知道"这是哪颗"，右上角星球下拉与星系总览都在，且那里能切。
+     *   · 「🗺 行迹 0.1% · 视野 4 格 · 再 2.9% → 5 格」—— 行迹是 v92 的探索
+     *     度读数，探明与否现在由地块线框表达；把百分比常驻在屏幕上，等于
+     *     让玩家一直盯着一个自己无法直接操作的进度条。
+     * 两格位置改放**相机坐标**（老板第 10 条）：以人物/飞行器为原点的
+     * 东-北-天三轴偏移。这是操作时真的会看的量（"镜头现在离我多远、偏哪边"），
+     * 而且随镜头实时变化，不是一块贴纸。
+     * ============================================================ */
+    try {
+      var _co = M.cameraOffset();
+      if (_co) {
+        var _ct = '📷 相机坐标 · 以' + (_co.frame === 'ship' ? '飞行器' : '人物') + '为原点';
+        var _fmt = function (v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1); };
+        var _cv2 = 'E ' + _fmt(_co.east) + '　N ' + _fmt(_co.north) + '　U ' + _fmt(_co.up) + ' m';
+        ctx.font = '12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        var _w2 = Math.max(ctx.measureText(_ct).width, ctx.measureText(_cv2).width);
+        ctx.fillStyle = 'rgba(10,14,20,.72)';
+        ctx.fillRect(14, ch - 52, _w2 + 20, 44);
+        ctx.strokeStyle = 'rgba(143,180,214,.42)'; ctx.lineWidth = 1;
+        ctx.strokeRect(14, ch - 52, _w2 + 20, 44);
+        ctx.fillStyle = 'rgba(159,232,255,.85)'; ctx.fillText(_ct, 24, ch - 47);
+        ctx.font = '13px monospace'; ctx.fillStyle = '#cfe9ff'; ctx.fillText(_cv2, 24, ch - 30);
       }
-    }
-    /* 点击选中 → 画信息条（地块类型 + 等级）*/
+    } catch (eCo) { }
+    /* 点击选中 → 画信息条（地块类型 + 等级）
+       v158.74（老板第 4 条）：**读一次就该消失** —— 3.2 秒后自己收，
+       而不是一直挂在左上角占着屏幕（旧行为是"直到点下一格"才换内容）。 */
     if (M._cell) {
+      if (!M._cellAt) M._cellAt = Date.now();
+      var _cellAge = Date.now() - M._cellAt;
+    }
+    if (M._cell && (Date.now() - (M._cellAt || Date.now())) < 3200) {
       var _kname = { wild: '野地', fort: '据点', npc: '名城', adm: '行政城', own: '己方城' }[M._cellKind] || '野地';
       /* v92：未探明格**连地形名与海拔都不给** —— 否则信息条就成了免费的探图工具。 */
       /* v92.5：这一格归哪家军阀 —— 与点击面板同一出口（faction.controlOf），
@@ -10649,8 +10925,10 @@
           _facName = ((_fd && _fd.name) || _fid) + (_isCore ? ' 的核心（打下来它领地腰斩）' : ' 的地盘');
         }
       }
+      /* v158.74（第 4 条）：「这一带地图上没有记载」这种**陈述句**不再常驻 ——
+         换成一句能照做的话（派斥候 / 走近），并且 3.2 秒后自动消失。 */
       var txt = (M._cellKind === 'unknown')
-        ? '【未探明】这一带地图上没有记载'
+        ? '🌫 未探明 · 派斥候或走近可探明'
         : ('【' + _kname + '】' + M._cell.name + ' · 等级 ' + M._cell.level
           + ' · 球系坐标 ' + (GAME.map.coordText ? GAME.map.coordText(M._cell.x, M._cell.y) : (Math.round(M._cell.lon) + '°E ' + Math.round(M._cell.lat) + '°'))
           + (_facName ? ('　⚔ ' + _facName) : ''));
@@ -10987,7 +11265,18 @@
       M._panDrag = false; M._panBasis = null;
       /* v158.43（诉求 1 原文「相机本体可以维持一个持续的速度，直至左键操作」）：
          左键按下 = 停止高空飞行惯性（点选/拖拽都不该带着飞船速度做）。 */
-      if (e.button === 0 && M._fly && M._fly.v) M._fly.v = 0;
+      /* ============================================================
+       * v158.74（老板第 6 条「左键单击速度降为 0，我同意，但直接降为 0 不行」）
+       * ------------------------------------------------------------
+       * 旧写法 `M._fly.v = 0` 是**直接把实速抹平** —— 一帧内 20 m/s → 0，
+       * 既不像有质量的机体，也把"减速过程"整段跳过了。
+       * 现在只下**停车指令**（vt=0 + stopCmd=1），减速由 _tickFlight 的
+       * 物理伺服按 FLY_BRAKE_PHYS(9 m/s²) 完成 —— 20 m/s 约 2.2 秒停稳。
+       * ============================================================ */
+      if (e.button === 0 && M._fly && Math.abs(M._fly.v || 0) > 0.02) {
+        M._fly.vt = 0;
+        M._fly.stopCmd = 1;
+      }
       /* v158.43（老板诉求1·地面）：「左键单击=移动/放置，左键长按=平移镜头」。
          v158.36 曾按「左键只选不转相机」把这里锁在 `LEFT_DRAG_CAM`（默认 false），
          导致地表左键既不抓地也不平移，位移全靠边缘推镜 —— 而边缘推镜本需求已关停。
@@ -11836,7 +12125,7 @@
              * ============================================================ */
             M._lastRmbUp = _nowRmb;
             if (M._surf && M.pickAt) {
-              try { M.pickAt(e.target, e.clientX, e.clientY); } catch (eRmbMenu) { }
+              try { M.pickAt(e.target, e.clientX, e.clientY, { force: true }); } catch (eRmbMenu) { }
             }
           }
         } else {
@@ -13764,7 +14053,9 @@
       /* 建筑自己整地：首次见到才做（写 terrain 层，幂等） */
       if (!_plantLeveled[c.e.ci]) {
         _plantLeveled[c.e.ci] = 1;
-        try { M.autoLevelAround(gp.i, gp.j, 1); } catch (eP2) { }
+        /* v158.74（第 16 条）：与落位同一口径（5×5），否则"建厂"和"放东西"两种
+           方式会在同一个格上留下两种大小的院坝。 */
+        try { M.autoLevelAround(gp.i, gp.j, M.SURF_LEVEL_R || 1); } catch (eP2) { }
       }
       if (!seatProp(g, gp.i, gp.j, 0)) { disposeTree(g); continue; }
       g.scale.setScalar(sc);
@@ -14090,7 +14381,20 @@
   };
 
   /* 点击拾取：Raycaster 打到地块填充 → 取格类型/等级 → 存为选中（画在画布上）*/
-  M.pickAt = function (canvas, clientX, clientY) {
+  M.pickAt = function (canvas, clientX, clientY, opt) {
+    /* ============================================================
+     * v158.74（老板第 13 条「在地面上的这个对地块的选择……用鼠标右键点击来打开
+     *   地块的菜单。不然目前就完全没有办法对地块进行一个处理了」）
+     * ------------------------------------------------------------
+     * 病根：v158.43 定的规则是「野地在战略/地表态点击都不弹面板」（为了避免
+     *   左键"又走路又弹窗"），于是**右键单击野地也什么都不发生** ——
+     *   玩家从此没有任何入口处理一块普通的地。
+     * 规则修正（只对右键生效，不给左键开口子）：
+     *   · `opt.force = true`（右键单击传进来）→ **野地也开面板**（v157.72 口径：
+     *     地块统一一层菜单，openCellPanel 本来就有野地分支）；
+     *   · 左键（force 缺省）行为**一个字不改**：野地静默，物件才弹。
+     * ============================================================ */
+    var _force74 = !!(opt && opt.force);
     M.clearBeam();   /* v90.71（老板 7）：点选其他地块 = 其他操作 → 定位指示线消失 */
     if (!M._collider) return;
     var r = canvas.getBoundingClientRect();
@@ -14170,6 +14474,36 @@
           try { _openAndWalk(_pci); } catch (eP1) { }
           if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🧱 选中了放置物（所在格已打开）');
           return;
+        }
+      }
+    }
+    /* ============================================================
+     * v158.74（老板第 15 条「在地面时鼠标左键单击可以选择新的元素，包括任何
+     *   3D 资产，比如树木、森林这种自然的，还有城市、自然建筑……」）
+     * ------------------------------------------------------------
+     * 地表景物（树干/树冠/草/芦苇/岩石）是 InstancedMesh，之前**不在射线集合**
+     * 里 —— 射线穿过树打到它脚下那格，于是"点树 = 点地"，用户感知是"树不可选"。
+     * 现在先判景物：命中 → instanceId 映射回格号 → 开那一格的面板并说明选中了什么。
+     * 先于地面、后于放置物（放置物是玩家的资产，优先于自然物）。
+     * ============================================================ */
+    if (_scatterMeshes && _scatterMeshes.length) {
+      var _scKind = { trunk: '树木', crown: '树冠', grass: '草丛', reed: '芦苇', rock: '岩石' };
+      for (var _sq = 0; _sq < _scatterMeshes.length; _sq++) {
+        var _sm = _scatterMeshes[_sq];
+        if (!_sm || !_sm.userData || !_sm.userData.ciList) continue;
+        var _sh = rc.intersectObject(_sm, false);
+        if (_sh && _sh.length) {
+          var _sid = _sh[0].instanceId;
+          var _sci = (_sid != null) ? _sm.userData.ciList[_sid] : null;
+          if (_sci != null) {
+            M._lastPickKind = 'scatter';
+            M._cell = _sci;
+            try { _openAndWalk(_sci); } catch (eS1) { }
+            if (GAME.ui && GAME.ui.toast) {
+              GAME.ui.toast('🌿 选中了' + (_scKind[_sm.userData.scatKind] || '景物') + '（所在格已打开）');
+            }
+            return;
+          }
         }
       }
     }
@@ -14338,7 +14672,17 @@
        点击静默；勘探入口在建造模式（点左键自动勘探，v158.43 诉求 3 已打通）。
        _cell/_cellKind 仍记录（探针可观测），不弹窗、不 toast。 */
     if (fogHides(ci)) {
-      M._cell = cell; M._cellKind = 'unknown';
+      M._cell = cell; M._cellKind = 'unknown'; M._cellAt = Date.now();
+      /* v158.74（老板第 4 条）：未探明格**不再常驻一条"这一带地图上没有记载"** ——
+         那句话只是在陈述"你不知道"，读一遍就够了，挂在屏幕上只会一直提醒玩家
+         "这里有个洞"。现在改成一次性、可执行的提示（3 秒后自己消失）。 */
+      if (_force74) {
+        var _now74 = Date.now();
+        if (_now74 - (M._fogToastAt || 0) > 1500) {
+          M._fogToastAt = _now74;
+          if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🌫 这一带还没探明 · 派斥候过去（或走近）才能处理');
+        }
+      }
       if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas();
       return;
     }
@@ -14369,7 +14713,9 @@
     /* v158.43（老板「常规情况左键点击地面无需响应」）：
        物件（城/据点/营地/村社）点一下仍是"选择目标"→ 弹它自己的面板；
        野地在战略态**无响应**（不弹、不 toast），地表态已在上方 walkTo 走过去。 */
-    if (kind !== 'wild') M.openCellPanel(ci);
+    M._cellAt = Date.now();
+    /* v158.74：右键（force）连野地也开面板；左键口径不变（野地静默）。 */
+    if (kind !== 'wild' || _force74) M.openCellPanel(ci);
     if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas();
   };
   M.centerOn = function (x, y) {                            /* 相机对准某格（回主城/回本城/灰烬城）· 不高亮 */
@@ -14483,6 +14829,130 @@
     var s = GAME.state || {};
     return (s.mapPlanetId != null) ? s.mapPlanetId : (s.activePlanet || 1);
   }
+  /* ============================================================
+   * v158.74（老板第 8 条「尝试在同一个地图中加载多星球系统」）
+   * ------------------------------------------------------------
+   * 同一个场景里放三样东西：
+   *   · **太阳**：一张贴在星系边缘的 sprite（径向渐变贴图，加色混合）——
+   *     老板原话「太阳在边缘上，作为贴图提供光源，但是不可抵达」。
+   *     方位取 `GAME.system.sunDir()`，与昼夜线（terminator）**同源**，
+   *     所以"光从太阳那边来"在画面上是自洽的；
+   *   · **邻居星球**：按 `GAME.system.layout()` 排（方向/距离/半径/颜色都是
+   *     纯函数算出来的），只画 state 里真实存在的星球；
+   *   · 都挂在 `_sysRoot` 一个组里，布局签名变了才重建。
+   * ⚠️ 高度上限（atmo.H_GRAV）只有 3600，而最近的邻居在 2400 之外、
+   *   太阳在 26000 —— 「不可抵达」是**构造上**成立的，不靠碰撞体拦。
+   * ============================================================ */
+  var _sysRoot = null, _sysSig = '';
+  function _sunTex() {
+    /* ⚠️ 不缓存：`_sysRoot` 重建时 `disposeTree` 会把材质和贴图一起 dispose，
+       缓存里留着的那张就变成"已释放"的贴图 —— 精灵还在、但一片黑（实测：
+       太阳在正前方 17° 视角里完全看不见）。128² 的画布重建一次可忽略。 */
+    var cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    var g2 = cv.getContext('2d');
+    var rg = g2.createRadialGradient(64, 64, 2, 64, 64, 64);
+    rg.addColorStop(0.00, 'rgba(255,252,235,1)');
+    rg.addColorStop(0.16, 'rgba(255,232,170,0.96)');
+    rg.addColorStop(0.42, 'rgba(255,190,96,0.42)');
+    rg.addColorStop(0.72, 'rgba(240,150,60,0.12)');
+    rg.addColorStop(1.00, 'rgba(230,140,40,0)');
+    g2.fillStyle = rg; g2.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(cv);
+  }
+  function buildSystemBodies() {
+    var S = GAME.system;
+    if (!S || !S.layout || !scene) return 0;
+    var L = S.layout();
+    var sig = L.sun.dir.join(',') + '|' + L.planets.map(function (p) {
+      return p.id + ':' + p.dist + ':' + p.radius;
+    }).join(',');
+    if (sig === _sysSig && _sysRoot) return L.planets.length;
+    _sysSig = sig;
+    if (_sysRoot) { scene.remove(_sysRoot); disposeTree(_sysRoot); _sysRoot = null; }
+    var grp = new THREE.Group();
+    grp.name = 'systemBodies';
+    /* ① 太阳（贴图） */
+    var sm = new THREE.SpriteMaterial({
+      map: _sunTex(), color: L.sun.color, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
+    var sp = new THREE.Sprite(sm);
+    var _sd = L.sun.dir;
+    sp.position.set(_sd[0] * L.sun.dist, _sd[1] * L.sun.dist, _sd[2] * L.sun.dist);
+    var _ss = L.sun.radius * 3.4;
+    sp.scale.set(_ss, _ss, 1);
+    sp.name = 'sysSun';
+    grp.add(sp);
+    /* ② 邻居星球：实心球 + 一层极薄的"大气"壳（只是把边缘提亮，不参与任何逻辑） */
+    for (var i = 0; i < L.planets.length; i++) {
+      var p = L.planets[i];
+      var c = new THREE.Color(p.color[0], p.color[1], p.color[2]);
+      var body = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14),
+        new THREE.MeshBasicMaterial({ color: c }));
+      body.position.set(p.dir[0] * p.dist, p.dir[1] * p.dist, p.dir[2] * p.dist);
+      body.scale.setScalar(p.radius);
+      body.name = 'sysPlanet_' + p.id;
+      body.userData.sysPlanetId = p.id;
+      body.userData.sysDist = p.dist;
+      grp.add(body);
+      var halo = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.35),
+          transparent: true, opacity: 0.16, side: THREE.BackSide, depthWrite: false
+        }));
+      halo.position.copy(body.position);
+      halo.scale.setScalar(p.radius * 1.12);
+      grp.add(halo);
+    }
+    scene.add(grp);
+    _sysRoot = grp;
+    return L.planets.length;
+  }
+  M.buildSystemBodies = function () { _sysSig = ''; return buildSystemBodies(); };
+  /* ============================================================
+   * v158.74：给**独立世界元素模块**（worldmark 等）的两个极窄出口。
+   * 为什么不把 3D 也塞进 map3d：任务点/遗迹/货运残骸这类东西会越加越多，
+   * 每加一类就往 14000 行的 map3d 里塞一段，很快没人认得出哪段是谁的。
+   * 这里只借出"往场景加一个组 / 摘掉一个组"两件事，别的一概不给。
+   * ============================================================ */
+  /* v158.74 探针出口：人物整组是否可见（figRoot.visible 才是"画不画"的真值，
+     单个网格的 visible 恒 true —— 只看子网格会误判成"没藏住"） */
+  M._figVisible = function () { return figRoot ? !!figRoot.visible : null; };
+  /* v158.74 探针出口：地表景物拾取表 / 人造地面跳过计数（纯读） */
+  M._scatterProbe = function () {
+    var n = 0;
+    (_scatterMeshes || []).forEach(function (m) {
+      if (m && m.userData && m.userData.ciList && m.userData.ciList.length) n++;
+    });
+    return { meshes: (_scatterMeshes || []).length, withCi: n, skipped: _scatterSkipped };
+  };
+  M._clearProbe = function () { return { skipped: _scatterSkipped, levelR: M.SURF_LEVEL_R }; };
+  M._sceneAdd = function (grp) { if (scene && grp) scene.add(grp); return grp; };
+  M._sceneRemove = function (grp) {
+    if (!scene || !grp) return false;
+    scene.remove(grp);
+    try { disposeTree(grp); } catch (eD) { }
+    return true;
+  };
+  M.worldDirOfCi = function (ci) {
+    if (!SP || !SP.cells) return null;
+    var c = SP.cells[ci | 0];
+    return (c && c.dir) ? c.dir : null;
+  };
+  M.systemBodies = function () {
+    var out = { sun: !!( _sysRoot && _sysRoot.getObjectByName('sysSun')), planets: [], sig: _sysSig };
+    if (_sysRoot) {
+      _sysRoot.children.forEach(function (o) {
+        if (o && o.userData && o.userData.sysPlanetId != null) {
+          out.planets.push({ id: o.userData.sysPlanetId, dist: o.userData.sysDist,
+            pos: [o.position.x, o.position.y, o.position.z] });
+        }
+      });
+    }
+    return out;
+  };
+
   function buildWonder() {
     var pid = _wonderPid();
     var wd = GAME.wonderOf ? GAME.wonderOf(pid) : null;
@@ -34169,7 +34639,17 @@
         _nav99('', 'map-center', '回主城', _onAct99, '地图在看别颗星球 —— 回主城需先切回本城所在星球') +
         _nav99('', 'map-mycity', '回本城', _onAct99, '本城不在当前地图星球上 —— 回本城需先切回本城所在星球') +
         '<button class="btn sm" data-action="galaxy-open" title="星系总览（太阳 + 各星球绕行 · 点星球进入）">🌌 星系</button>' +
-        '<button class="btn sm" data-action="open-outposts">🚩 前哨</button>' +
+        /* ============================================================
+         * v158.74（老板第 12 条「下方菜单去掉前哨，目前已在行政。加一个人物菜单，
+         *   点击之后画面回到这个小人这里」）
+         * ------------------------------------------------------------
+         * 「🚩 前哨」退役：前哨总览现在只在**行政**页（`open-outposts` 的
+         *   主入口在 ui-craft / 行政面板里），底栏这一枚是重复入口，占位却
+         *   只跳到同一张表。
+         * 「🧍 人物」新增：它**不是** v158.20 退役的"人物模式"，而是一次
+         *   镜头归位（`map3d.focusOnFigure`）——不改状态、不切视图。
+         * ============================================================ */
+        '<button class="btn sm" data-action="map-figure" title="镜头回到人物（在机上时回到飞行器）">🧍 人物</button>' +
         /* ============================================================
          * v157v（老板：「下方的"建造"按钮改为建造模式、战略模式切换按钮」）
          * ------------------------------------------------------------
@@ -34231,6 +34711,16 @@
       '<div id="adm-search" class="adm-search open">' +
         '<button class="adm-toggle" id="adm-toggle" title="检索栏：展开 / 收起">🔍</button>' +
         '<div class="adm-fields">' +
+          /* ============================================================
+           * v158.74（老板第 9 条「玩家现有资产（多个星球，城市，英雄等）合并到
+           *   一张地图中。更改相应检索链接/引用，比如右上角的搜索框」）
+           * ------------------------------------------------------------
+           * 检索栏加一条**跨星球资产检索**：一个下拉里同时有星球 / 城市 / 英雄，
+           * 选中就跳过去（跨星球时自动把地图切到那颗球，但不切"当前城"）。
+           * 数据来自 ui.assetIndex()（同一份索引，别处也能用），不在这里另算。
+           * ============================================================ */
+          '<select id="adm-asset" title="资产检索：跨星球找 城市 / 英雄 / 星球">' +
+            '<option value="">资产检索…</option></select>' +
           '<select id="adm-planet"><option value="0">全球 · 星球 1</option></select>' +
           '<select id="adm-prov"></select>' +
           '<select id="adm-market"></select>' +
@@ -34338,6 +34828,50 @@
     }
   };
 
+  /* ============================================================
+   * v158.74（老板第 9 条）：**一份索引，所有人共用**
+   * ------------------------------------------------------------
+   * 之前"找城市"在检索栏、"找英雄"在军务页、"找星球"在星系总览 ——
+   * 三处各写一遍过滤，谁都不知道对方有什么。这里收成一份纯数据：
+   *   { k:'planet'|'city'|'gen', pid, ci, name, label, x, y, cityId }
+   * 读者：右上角资产检索（本轮）、以后的命令面板/成就页都能直接用。
+   * ⚠️ 只读 state，不改；pname 取 planetsOf() 的名字，不写死"老家"。
+   * ============================================================ */
+  ui.assetIndex = function () {
+    var out = [], pname = {};
+    try {
+      (GAME.planetsOf ? GAME.planetsOf() : []).forEach(function (p) {
+        if (!p) return;
+        pname[p.id | 0] = p.name || ('星球 ' + p.id);
+        out.push({ k: 'planet', pid: p.id | 0, name: p.name || ('星球 ' + p.id),
+          label: '🪐 ' + (p.name || ('星球 ' + p.id)) });
+      });
+    } catch (e1) { }
+    var _pn = function (pid) { return pname[pid | 0] || ('星球 ' + (pid | 0)); };
+    try {
+      ((GAME.state && GAME.state.cities) || []).forEach(function (c) {
+        if (!c || c.ci == null) return;
+        var pid = GAME.pidOf ? GAME.pidOf(c) : (c.pid | 0);
+        out.push({ k: 'city', pid: pid, ci: c.ci | 0, name: c.name || '城', x: c.x, y: c.y,
+          label: '🏙 ' + (c.name || '城') + '（' + _pn(pid) + '）' });
+      });
+    } catch (e2) { }
+    try {
+      var byId = {};
+      ((GAME.state && GAME.state.cities) || []).forEach(function (c) { if (c && c.id != null) byId[c.id] = c; });
+      ((GAME.state && GAME.state.generals) || []).forEach(function (g) {
+        if (!g || g.name == null) return;
+        var c = (g.cityId != null) ? byId[g.cityId] : null;
+        var pid = c ? (GAME.pidOf ? GAME.pidOf(c) : (c.pid | 0)) : null;
+        out.push({ k: 'gen', pid: pid, name: g.name, cityId: g.cityId == null ? null : g.cityId,
+          ci: c && c.ci != null ? (c.ci | 0) : null, x: c ? c.x : null, y: c ? c.y : null,
+          status: g.status || 'idle',
+          label: '🎖 ' + g.name + (c ? ('（在 ' + (c.name || '城') + '）') : '（闲置）') });
+      });
+    } catch (e3) { }
+    return out;
+  };
+
   ui.fillAdmSearch = function () {
     /* v90.99：行政检索读的是**地图星球的行政表**（`_settle`，genSettlements 生成）——
        切星球后须**先重绘地图**（重建该星球的 _settle.package table）再读，否则拿到上一颗星球的省市。 */
@@ -34358,6 +34892,25 @@
         plEl.innerHTML = '<option value="-1">全球 · 星球…</option>' + _planets.map(function (p) {
           return '<option value="' + p.id + '"' + (_mp && p.id === _mp.id ? ' selected' : '') + '>🪐 ' + U.escape(p.name) + '</option>';
         }).join('');
+      }
+    }
+    /* v158.74：资产检索先填（它在 `T` 判空之前，没地图数据也要能找东西） */
+    var asEl = g('adm-asset');
+    if (asEl) {
+      var _ai = ui.assetIndex();
+      var _asig = _ai.length + ':' + _ai.map(function (e) { return e.k + (e.ci == null ? '' : e.ci); }).join(',');
+      if (asEl.getAttribute('data-sig') !== _asig) {
+        asEl.setAttribute('data-sig', _asig);
+        var _grp = { planet: [], city: [], gen: [] };
+        _ai.forEach(function (e, i) { e._i = i; _grp[e.k].push(e); });
+        var _opt = function (e) {
+          return '<option value="' + e._i + '">' + U.escape(e.label) + '</option>';
+        };
+        asEl.innerHTML = '<option value="">资产检索…</option>'
+          + (_grp.planet.length ? '<optgroup label="星球">' + _grp.planet.map(_opt).join('') + '</optgroup>' : '')
+          + (_grp.city.length ? '<optgroup label="城市">' + _grp.city.map(_opt).join('') + '</optgroup>' : '')
+          + (_grp.gen.length ? '<optgroup label="英雄">' + _grp.gen.map(_opt).join('') + '</optgroup>' : '');
+        ui._assetList = _ai;
       }
     }
     if (!provEl || !T) return;
@@ -34428,6 +34981,25 @@
       var ocEl = g('adm-owncity'), owEl = g('adm-ownwild');
       function _beam(v) { if (!v) { GAME.map3d.beamTo(null); return; } var p = v.split(','); GAME.map3d.beamTo(+p[0], +p[1]); }
       ocEl && ocEl.addEventListener('change', function () { _beam(ocEl.value); });
+      /* v158.74（第 9 条）：资产检索 → 跳过去。跨星球时先切地图球面（不切当前城）。 */
+      asEl && asEl.addEventListener('change', function () {
+        var idx = +asEl.value;
+        var e = (ui._assetList || [])[idx];
+        if (!e) return;
+        var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+        var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
+        if (_needSwitch) {
+          GAME.setMapPlanet(e.pid);
+          GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
+        }
+        if (e.k === 'planet') { ui.toast('🪐 地图视角：' + e.name + '（城市不变）'); return; }
+        if (e.x != null && e.y != null && GAME.map3d && GAME.map3d.beamTo) {
+          GAME.map3d.beamTo(+e.x, +e.y);
+          ui.toast((e.k === 'gen' ? '🎖 ' : '🏙 ') + e.name + ' · 已定位');
+        } else if (e.k === 'gen') {
+          ui.toast('🎖 ' + e.name + ' 目前闲置（没有所在城）');
+        }
+      });
       owEl && owEl.addEventListener('change', function () { _beam(owEl.value); });
       /* v90.68：收纳按钮 —— 静止 10 秒（无任何下拉操作）自动收进侧边；点按钮展开/收起。 */
       var tog = g('adm-toggle');
@@ -36951,6 +37523,33 @@ ui.openDuel = function (fid, moveId) {
       /* 高度条：飞船在中心上方，示意"离地多高" */
       svg += '<line x1="84" y1="' + (84 - kR).toFixed(1) + '" x2="84" y2="62" '
         + 'stroke="rgba(143,227,255,.55)" stroke-dasharray="2 3"/>';
+      /* ============================================================
+       * v158.74（第 8 条）：太空小地图 = **恒星系图**
+       * 太阳贴边、邻居星球按方位角摆、半径按角度归一化（远=小）。
+       * 全部数据来自 data.system（minimap 层算好），这里只画。
+       * ============================================================ */
+      if (data.system && data.system.bodies && data.system.bodies.length) {
+        var _maxD = Math.max(1, data.system.maxDist || 1);
+        for (var _bi = 0; _bi < data.system.bodies.length; _bi++) {
+          var _bd = data.system.bodies[_bi];
+          var _ar2 = (_bd.rel || 0) * Math.PI / 180;
+          if (_bd.sun) {
+            /* 太阳固定在**边框**上（它不可抵达，用距离比例会挤在中心） */
+            var _sx = 84 + Math.sin(_ar2) * (R - 6), _sy = 84 - Math.cos(_ar2) * (R - 6);
+            svg += '<circle cx="' + _sx.toFixed(1) + '" cy="' + _sy.toFixed(1) + '" r="5.5" '
+              + 'fill="#ffd479" stroke="rgba(255,180,60,.8)" stroke-width="1.2"/>';
+            svg += '<text x="' + _sx.toFixed(1) + '" y="' + (_sy + 12).toFixed(1)
+              + '" text-anchor="middle" font-size="8" fill="#ffd479">☀</text>';
+            continue;
+          }
+          var _kd = Math.max(0.12, Math.min(0.94, Math.log(1 + _bd.dist / 600) / Math.log(1 + _maxD / 600)));
+          var _rr2 = _kd * (R - 8);
+          var _px2 = 84 + Math.sin(_ar2) * _rr2, _py2 = 84 - Math.cos(_ar2) * _rr2;
+          var _pr2 = Math.max(2.2, Math.min(5.2, (_bd.ang || 0.03) * 90));
+          svg += '<circle cx="' + _px2.toFixed(1) + '" cy="' + _py2.toFixed(1) + '" r="' + _pr2.toFixed(1)
+            + '" fill="rgba(127,196,255,.85)" stroke="rgba(0,0,0,.5)" stroke-width=".6"/>';
+        }
+      }
       svg += shapeOf('self', 84, 58, 4.4, '#ffe9a8');
     } else {
       /* 地面：blips 按 rel 摆（上=前），超出量程的贴边并画成小三角 */
@@ -36964,6 +37563,11 @@ ui.openDuel = function (fid, moveId) {
         var bx = 84 + Math.sin(ar) * rad, by = 84 - Math.cos(ar) * rad;
         var edge = kk > 0.985;
         svg += shapeOf(bp.kind, bx, by, edge ? 2.2 : 3.2);
+        /* v158.74（第 7 条）：合并过的簇标 ×N —— 否则玩家只会看到"点少了"，不知道原因 */
+        if (bp.count > 1) {
+          svg += '<text x="' + (bx + 4.5).toFixed(1) + '" y="' + (by - 3).toFixed(1)
+            + '" font-size="7.5" font-weight="700" fill="#dfefff">×' + bp.count + '</text>';
+        }
       }
       /* 中心：自己（chevron 朝上=前方） */
       svg += '<path d="M84 76 L89 88 L84 84.6 L79 88 Z" fill="#ffe9a8" '
@@ -43929,6 +44533,12 @@ ui.openDuel = function (fid, moveId) {
       }
       /* v91.30：星系总览（地图底部入口 · 后续再拓展玩法）。 */
       case 'galaxy-open': ui.setView('galaxy'); GAME.refreshAll(); break;
+      /* v158.74：底栏「🧍 人物」= 镜头归位（不是模式切换，见 map3d.focusOnFigure） */
+      case 'map-figure': {
+        var _fr = GAME.map3d && GAME.map3d.focusOnFigure ? GAME.map3d.focusOnFigure() : null;
+        if (_fr && _fr.ok) ui.toast(_fr.where === 'ship' ? '🚀 镜头回到飞行器' : '🧍 镜头回到人物');
+        break;
+      }
       /* v91.52（老板）：奇观**探索层级** —— 挑战第 N 层守军（走出征界面选将选兵）。 */
       case 'wonder-fight': {
         ui.closeAllModals();

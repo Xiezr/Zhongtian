@@ -313,6 +313,12 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       }
       /* v91.30：星系总览（地图底部入口 · 后续再拓展玩法）。 */
       case 'galaxy-open': ui.setView('galaxy'); GAME.refreshAll(); break;
+      /* v158.74：底栏「🧍 人物」= 镜头归位（不是模式切换，见 map3d.focusOnFigure） */
+      case 'map-figure': {
+        var _fr = GAME.map3d && GAME.map3d.focusOnFigure ? GAME.map3d.focusOnFigure() : null;
+        if (_fr && _fr.ok) ui.toast(_fr.where === 'ship' ? '🚀 镜头回到飞行器' : '🧍 镜头回到人物');
+        break;
+      }
       /* v91.52（老板）：奇观**探索层级** —— 挑战第 N 层守军（走出征界面选将选兵）。 */
       case 'wonder-fight': {
         ui.closeAllModals();

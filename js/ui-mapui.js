@@ -1567,6 +1567,33 @@ import './ui.js';
       /* 高度条：飞船在中心上方，示意"离地多高" */
       svg += '<line x1="84" y1="' + (84 - kR).toFixed(1) + '" x2="84" y2="62" '
         + 'stroke="rgba(143,227,255,.55)" stroke-dasharray="2 3"/>';
+      /* ============================================================
+       * v158.74（第 8 条）：太空小地图 = **恒星系图**
+       * 太阳贴边、邻居星球按方位角摆、半径按角度归一化（远=小）。
+       * 全部数据来自 data.system（minimap 层算好），这里只画。
+       * ============================================================ */
+      if (data.system && data.system.bodies && data.system.bodies.length) {
+        var _maxD = Math.max(1, data.system.maxDist || 1);
+        for (var _bi = 0; _bi < data.system.bodies.length; _bi++) {
+          var _bd = data.system.bodies[_bi];
+          var _ar2 = (_bd.rel || 0) * Math.PI / 180;
+          if (_bd.sun) {
+            /* 太阳固定在**边框**上（它不可抵达，用距离比例会挤在中心） */
+            var _sx = 84 + Math.sin(_ar2) * (R - 6), _sy = 84 - Math.cos(_ar2) * (R - 6);
+            svg += '<circle cx="' + _sx.toFixed(1) + '" cy="' + _sy.toFixed(1) + '" r="5.5" '
+              + 'fill="#ffd479" stroke="rgba(255,180,60,.8)" stroke-width="1.2"/>';
+            svg += '<text x="' + _sx.toFixed(1) + '" y="' + (_sy + 12).toFixed(1)
+              + '" text-anchor="middle" font-size="8" fill="#ffd479">☀</text>';
+            continue;
+          }
+          var _kd = Math.max(0.12, Math.min(0.94, Math.log(1 + _bd.dist / 600) / Math.log(1 + _maxD / 600)));
+          var _rr2 = _kd * (R - 8);
+          var _px2 = 84 + Math.sin(_ar2) * _rr2, _py2 = 84 - Math.cos(_ar2) * _rr2;
+          var _pr2 = Math.max(2.2, Math.min(5.2, (_bd.ang || 0.03) * 90));
+          svg += '<circle cx="' + _px2.toFixed(1) + '" cy="' + _py2.toFixed(1) + '" r="' + _pr2.toFixed(1)
+            + '" fill="rgba(127,196,255,.85)" stroke="rgba(0,0,0,.5)" stroke-width=".6"/>';
+        }
+      }
       svg += shapeOf('self', 84, 58, 4.4, '#ffe9a8');
     } else {
       /* 地面：blips 按 rel 摆（上=前），超出量程的贴边并画成小三角 */
@@ -1580,6 +1607,11 @@ import './ui.js';
         var bx = 84 + Math.sin(ar) * rad, by = 84 - Math.cos(ar) * rad;
         var edge = kk > 0.985;
         svg += shapeOf(bp.kind, bx, by, edge ? 2.2 : 3.2);
+        /* v158.74（第 7 条）：合并过的簇标 ×N —— 否则玩家只会看到"点少了"，不知道原因 */
+        if (bp.count > 1) {
+          svg += '<text x="' + (bx + 4.5).toFixed(1) + '" y="' + (by - 3).toFixed(1)
+            + '" font-size="7.5" font-weight="700" fill="#dfefff">×' + bp.count + '</text>';
+        }
       }
       /* 中心：自己（chevron 朝上=前方） */
       svg += '<path d="M84 76 L89 88 L84 84.6 L79 88 Z" fill="#ffe9a8" '

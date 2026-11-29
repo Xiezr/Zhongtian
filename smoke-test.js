@@ -12814,7 +12814,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
     var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'camrig', 'flyctl', 'atmo', 'minimap', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+      'camrig', 'flyctl', 'atmo', 'minimap', 'system', 'worldmark', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -31911,11 +31911,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       } catch (e) { return false; }
       finally { G.state = bk; }
     })());
-    check('§193⑩ 界面形态：前哨格分支 / 总览弹窗 / 导航栏 / 满员受阻 / 情报半档（源码级）', (function () {
+    check('§193⑩（v158.74 规则变更）界面形态：前哨格分支 / 总览弹窗 / 满员受阻 / 情报半档（底栏入口退役）', (function () {
+      /* 规则变更（老板第 12 条「下方菜单去掉前哨，目前已在行政」）：
+         底栏那枚「🚩 前哨」按钮退役 —— 它只是 open-outposts 的重复入口，
+         面板本体与「前哨格」入口一律保留。因此这里**去掉按钮判据**，
+         但反向钉住"面板两个出口必须还在、且底栏不许再挂这枚按钮"。 */
       return uS193.indexOf('ui.openOutpostPanel = function') >= 0
         && uS193.indexOf('ui.openOutposts = function') >= 0
         && uS193.indexOf('GAME.fortOwnAt(ci) : null') >= 0
-        && uS193.indexOf('data-action="open-outposts">🚩 前哨</button>') >= 0
+        && uS193.indexOf('data-action="open-outposts">🚩 前哨</button>') < 0
         && uS193.indexOf('data-why="「') >= 0
         && uS193.indexOf('_fx193e.intelHalf') >= 0;
     })());
@@ -36863,10 +36867,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* v157i（老板：「左键揪住地面一点…右键 360° 自由转向」）：
          左键改成**抓取**（射线求交 + 两点旋转），右键保留符号表。
          断言锁三件事：① 左键是 grab；② 右键两组符号；③ 右键水平 ±180° 环绕。 */
-      c243('§243⑪ 转向契约：左键=grab（射线求交两点旋转）· 右键 lookYaw 两场景 -1 / lookPitch 轨道 -1 地表 +1',
+      c243('§243⑪（v158.74 口径）转向契约：左键=grab · 右键 lookYaw 两场景 -1 / lookPitch 轨道 -1 地表 -1（上下已翻）',
         /left:\s*'grab'/.test(m243)
         && /lookYaw:\s*\{\s*orbit:\s*-1,\s*surf:\s*-1\s*\}/.test(m243)
-        && /lookPitch:\s*\{\s*orbit:\s*-1,\s*surf:\s*\+1\s*\}/.test(m243)
+        /* v158.74 规则变更（老板「右键拖动视角的上下翻转一下，与操作习惯刚好相反，
+           其他不变」）：地表 lookPitch +1 → **−1**；轨道那一格与 lookYaw 都不动。 */
+        && /lookPitch:\s*\{\s*orbit:\s*-1,\s*surf:\s*-1\s*\}/.test(m243)
         && /intersectObject\(_tgtG/.test(m243)
         && /setFromUnitVectors\(_P1, _P0\)/.test(m243));
       c243('§243⑪b 右键符号只从 TURN 表取（调用处不得写死正负号）· 水平 ±180° 环绕可连转一圈',
@@ -46558,7 +46564,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        原来点**任何**格都 openCellPanel。现在野地只走（按 E 才开），
        有实体的格才直调面板 —— 「直达、无中间菜单」这条语义不变。 */
     check('§580② 点地块直达面板（实体格直调 openCellPanel · 野地只走 · 无中间菜单）',
-      /if \(kind !== 'wild'\) M\.openCellPanel\(ci\);/.test(md)
+      /if \(kind !== 'wild' \|\| _force74\) M\.openCellPanel\(ci\);/.test(md)
       && !/ui\.openCellMenu\s*=\s*function/.test(um)
       && !/ui\.openCellMenu\s*\(/.test(um)
       && md.indexOf('ui.openCellMenu(') < 0,
@@ -50524,11 +50530,17 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§607① 球面小人在街区态整组收起（同一个人不许画两次）', (function () {
     /* 判据放在渲染循环的街区分支里：district.active → hidden，否则还原。
        v158.16 实测 figVsMe=9.45 —— 球面小人站在格心、人站在街区 spawn，画面里是"另一个人"。 */
+    /* v158.74 规则变更（老板第 1 条「登机后地面上还有个人」）：
+       街区态仍是"整组收起"，但非街区态不再无条件 `visible = true` ——
+       改成 `visible = !M._figHideReason`（街区/机上/观察别星球 三选一）。
+       判据必须同时锁住"街区收起"与"不再无条件显形"，否则等于放宽。 */
     var at = _m607.indexOf('GAME.district.tick();');
     if (at < 0) return false;
-    var blk = _m607.slice(at, at + 1800);
+    var blk = _m607.slice(at, at + 2200);
     return /if \(figRoot\) figRoot\.visible = false;/.test(blk)
-      && /if \(figRoot\) figRoot\.visible = true;/.test(blk);
+      && /M\._figHideReason = M\.inVehicle\(\) \? 'vehicle'/.test(blk)
+      && /if \(figRoot\) figRoot\.visible = !M\._figHideReason;/.test(blk)
+      && !/if \(figRoot\) figRoot\.visible = true;/.test(blk);
   })());
 
   check('§607② 走出南边即回星球（真调 D.step：南边举 _out · 北边不举）', (function () {
@@ -50965,9 +50977,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   ② 城/据点/营地/村社 = 打开它（那是"看目标"，本来也不该把人拽过去）。
    *   ③ E 键必须在地表生效（原来只认 FOLLOW，地表走 `_surf`，E 是死的）。
    * ============================================================ */
-  check('§617① v158.67：野地点击不再移动也不弹面板（面板入口只认 kind !== wild）', (function () {
+  check('§617①（v158.74 规则变更）左键点野地仍静默；右键（force）才开面板', (function () {
+    /* 规则变更（老板第 13 条「用鼠标右键点击来打开地块的菜单，不然完全没有办法
+       对地块进行处理」）：v158.43 的"野地一律静默"只对**左键**继续有效；
+       右键单击传 force=true，野地也开 openCellPanel。
+       两条一起锁：左键分支必须还在（回归保护），force 分支必须在册。 */
     var code = stripComment(_m3d608);
-    return /if \(kind !== 'wild'\) M\.openCellPanel\(ci\);/.test(code)
+    return /if \(kind !== 'wild' \|\| _force74\) M\.openCellPanel\(ci\);/.test(code)
+      && /var _force74 = !!\(opt && opt\.force\);/.test(code)
+      && /M\.pickAt\(e\.target, e\.clientX, e\.clientY, \{ force: true \}\)/.test(code)
       && code.indexOf('M.walkTo(ci)') < 0;
   })());
 
@@ -51011,7 +51029,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /if \(M\.LEFT_DRAG_CAM === false && !M\._rmbOrbit\) \{ touch\(\); redraw\(\); return; \}/.test(_m3d608)
       /* v158.43：地表左键按下即抓地建 panBasis（长按平移，诉求1 新语义）；
          左键按下同时停高空飞行惯性（「直至左键操作」） */
-      && /if \(e\.button === 0 && M\._fly && M\._fly\.v\) M\._fly\.v = 0;/.test(_m3d608)
+      /* v158.74 规则变更（老板第 6 条「左键速度降为 0 我同意，但直接降为 0 不行」）：
+         这里只下**停车指令**（vt=0 + stopCmd=1），减速交给物理伺服。
+         反向断言钉住"不许再把实速一帧抹平"。 */
+      && /if \(e\.button === 0 && M\._fly && Math\.abs\(M\._fly\.v \|\| 0\) > 0\.02\) \{/.test(_m3d608)
+      && /M\._fly\.vt = 0;/.test(_m3d608)
+      && /M\._fly\.stopCmd = 1;/.test(_m3d608)
+      && !/if \(e\.button === 0 && M\._fly && M\._fly\.v\) M\._fly\.v = 0;/.test(_m3d608)
       && /M\._panDrag = !!\(M\._panBasis && M\._panBasis\.ok\);/.test(_m3d608)
       && /M\.panBasisOf\(/.test(_m3d608)
       /* 地表"绕角色/标 moved"分支给平移让位 */
@@ -51133,7 +51157,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var j = _m3d608.indexOf('_terraceDrag', i);
     var blk = (i >= 0 && j > i) ? _m3d608.slice(i, j) : '';
     return /return;/.test(blk)
-      && /M\.pickAt\(e\.target, e\.clientX, e\.clientY\)/.test(blk)
+      /* v158.74：右键单击传 force=true —— 野地也开面板（老板第 13 条） */
+      && /M\.pickAt\(e\.target, e\.clientX, e\.clientY, \{ force: true \}\)/.test(blk)
       && /if \(!_movedR\) \{/.test(blk)
       && !/walkTo\(/.test(blk);
   })());
@@ -51537,14 +51562,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   var _um621 = stripComment(_um608);
   var _mn621 = stripComment(_mn608);
 
-  check('§621①（v158.43 口径）3D 雾格点击静默：pickAt 雾分支零面板调用（无弹窗、无 toast）', (function () {
+  check('§621①（v158.74 口径）3D 雾格点击零面板；只给一次 1.5s 节流的可执行提示', (function () {
     var i = _m3d621.indexOf('if (fogHides(ci))');
     var j = i >= 0 ? _m3d621.indexOf('var kind = (M.cellKind', i) : -1;
     var seg = i >= 0 && j > i ? _m3d621.slice(i, j) : '';
+    /* v158.74 规则变更（老板第 4 条「这种提示长久占据用户心智」）：
+       雾格仍然**不弹面板**（这条不许松）；但改成一次性的可执行提示，
+       并带 1.5s 节流（连点不会刷屏）。 */
     return /M\._cellKind = 'unknown'/.test(seg)
       && !/M\.openCellPanel\(ci\)/.test(seg)
       && !/openExpModal/.test(seg)
-      && !/toast/.test(seg);
+      && /if \(_now74 - \(M\._fogToastAt \|\| 0\) > 1500\)/.test(seg)
+      && /派斥候过去/.test(seg);
   })());
 
   check('§621②（v158.43 口径）2D 雾格静默不弹：openLandModalCi 只对非雾格；旧 _fh 分支零残留', (function () {
@@ -51737,9 +51766,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_CAM_MIX = 0\.3;/.test(src)
         && /M\.FLY_TAKEOFF_T = 2\.4;/.test(src)
         && /M\.FLY_LAND_T = 2\.6;/.test(src)
-        /* v158.68 规则变更：起飞结束速度 62→12（62 对应离地 231m，是从地面
-           起飞却直接冲出大气层）；改为落在近地巡航带里。 */
-        && /M\.FLY_TAKEOFF_V = 12;/.test(src)
+        /* v158.74 规则变更（老板「登机起飞默认开始速度为 5m/秒」）：
+           起飞结束速度 12 → **5**。12 的后果是"松手什么都不按就一路飞走"，
+           这正是"感觉星球太小、很容易飞走"的第一因。 */
+        && /M\.FLY_TAKEOFF_V = 5;/.test(src)
         /* v158.63 规则变更：低空改"自动高度保持 + 油门换高度"，自动着陆退役 */
         && /M\.FLY_LOW_ALT = 90;/.test(src)
         && /M\.FLY_THR_ALT = 2\.2;/.test(src)
@@ -52901,18 +52931,21 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _m3d608;
     var A = (typeof GAME !== 'undefined' && GAME.atmo) ? GAME.atmo : null;
     return /A\.V_ESCAPE = 80;/.test(a)
-      && /A\.H_GRAV = 360;/.test(a)
+      /* v158.74 规则变更（老板「当前星球所在空间给了多远，加 10 倍」）：
+         引力边界 360 → **3600**（12R）；与 system.EXTENT 同值（另有断言）。 */
+      && /A\.H_GRAV = 3600;/.test(a)
       && /if \(v >= A\.V_ESCAPE\) return A\.H_GRAV;/.test(a)
       && !/A\.H_SPACE_K\s*=/.test(a)             /* 旧"每 m/s +60m 不封顶"退役（墓碑注释允许） */
       && /M\.FLY_MAX = 80;/.test(m)
       /* v158.71：到顶留痕要**保持** 0.8s（松手即清零的话 HUD 一帧都来不及显示） */
-      && /if \(Math\.abs\(fly\.v - _vBefore\) > 1e-6\) \{ fly\.capHit = 1; fly\.capT = 0; \}/.test(m)
+      /* v158.74：capHit 现在记的是**指令速度**被夹住（vt），不是实速 */
+      && /if \(Math\.abs\(fly\.vt - _vtBefore\) > 1e-6\) \{ fly\.capHit = 1; fly\.capT = 0; \}/.test(m)
       && /if \(fly\.capT > 0\.8\) fly\.capHit = 0;/.test(m)
       /* 行为下限（不是源码形态）：altOf 到顶必须是 360，且不许再随速度上升。
          ⚠️ 用容差不用 ===：v=30 走的是指数段，返回值是 231.00000000000003。 */
-      && !!A && A.altOf(80) === 360 && A.altOf(200) === 360
+      && !!A && A.altOf(80) === 3600 && A.altOf(200) === 3600
       && Math.abs(A.altOf(30) - 231) < 0.01
-      && A.altOf(55) > 231 && A.altOf(55) < 360;
+      && A.altOf(55) > 231 && A.altOf(55) < 3600;
   })(), 'V_ESCAPE/H_GRAV · altOf 封顶 · capHit');
 
   check('§634③ 飞行相机俯视角：机位高度由"目标天空占比"反解，不再写死 6m', (function () {
@@ -52981,15 +53014,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§635③ 落位整平 + 海中城市岛屿底座（各走唯一写入口）', (function () {
     var m = _m3d608;
     return /M\.autoLevelAround = function \(i, j, radius\)/.test(m)
-      && /M\.SURF_LEVEL_R = 1;/.test(m)
-      && /try \{ M\.autoLevelAround\(_gP\.i, _gP\.j, 1\); \} catch \(eLV72\) \{ \}/.test(m)
+      /* v158.74（第 16 条）：整平半径 1 → 2（5×5 = 10m 院坝），落位处走常量 */
+      && /M\.SURF_LEVEL_R = 2;/.test(m)
+      && /try \{ M\.autoLevelAround\(_gP\.i, _gP\.j, M\.SURF_LEVEL_R \|\| 1\); \} catch \(eLV72\) \{ \}/.test(m)
       && /var res = null;/.test(m)
       && /GAME\.terrain\.paint\(i \+ di, j \+ dj, lv\)/.test(m)
       /* 海中城市：判水位 + 抬到水面 + 圆柱底座 */
       && /var _inWater = \(_eNat72 \* HSC\) < \(_wTopH - 0\.001\);/.test(m)
       && /if \(_inWater\) rr = R \+ _wTopH \+ 0\.36;/.test(m)
-      && /_isles\.push\(\{ d: d, rr: rr, sc: sc \}\)/.test(m)
-      && /new THREE\.CylinderGeometry\(1\.0, 1\.34, 1\.0, 12, 1, false\)/.test(m)
+      && /_isles\.push\(\{ d: d, rr: rr, sc: sc, ci: /.test(m)
+      /* v158.74（第 11 条「底座是一摊圆形大饼」）：12 边 → **7 边低模** + 随机转角 */
+      && /new THREE\.CylinderGeometry\(1\.0, 1\.62, 1\.0, 7, 1, false\)/.test(m)
+      && /applyQuad\(q, \[_n2\.x, _n2\.y, _n2\.z\], _rnd\(\) \* 360\)/.test(m)
       && /M\.rebuildTowns = function \(\)/.test(m);
   })(), 'autoLevelAround · _inWater · CylinderGeometry 底座');
 
@@ -53067,7 +53103,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && m.indexOf('function buildPlants(force)') >= 0
       && m.indexOf('M._plantGeoOf = plantGeoOf;') >= 0
       && m.indexOf('_plantLeveled[c.e.ci]') >= 0
-      && m.indexOf('M.autoLevelAround(gp.i, gp.j, 1);') >= 0
+      /* v158.74（第 16 条）：落位整平走 SURF_LEVEL_R（2 环 = 5×5 格 ≈ 10m 院坝） */
+      && m.indexOf('M.autoLevelAround(gp.i, gp.j, M.SURF_LEVEL_R || 1);') >= 0
+      && m.indexOf('M.SURF_LEVEL_R = 2;') >= 0
       && m.indexOf('dot < 0.985') >= 0
       && m.indexOf('multiplyScalar(0.45)') >= 0;
   })(), 'EXT_BUILDINGS.geo x4 · buildPlants · autoLevelAround · emissive');
@@ -53104,6 +53142,124 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && pr.indexOf('操作提醒弹窗') >= 0
       && pr.indexOf('v15873-B-plant.png') >= 0;
   })(), 'p_v15873 · 10 项');
+
+  /* ============================================================
+   * §637 v158.74 十六条（人物唯一性 / 物理飞行 / 星系同图 / 资产索引 /
+   *   小地图分档 / 世界元素 / 裁剪面 / 右键菜单）
+   * 判据一律用 indexOf（这一段之前吃过"复杂正则把文件写成语法错"的亏）
+   * ============================================================ */
+  check('§637① 人物/飞行器唯一性：机上收起 · 观察别星球不画 · 机体同步', (function () {
+    var m = _m3d608;
+    return m.indexOf('M.inVehicle = function ()') >= 0
+      && m.indexOf("return ph === 'boarded' || ph === 'takeoff' || ph === 'cruise' || ph === 'landing';") >= 0
+      && m.indexOf('M._observeOther = function ()') >= 0
+      && m.indexOf("M._figHideReason = M.inVehicle() ? 'vehicle'") >= 0
+      && m.indexOf('if (show && M._observeOther()) show = false;') >= 0;
+  })(), 'inVehicle · _observeOther · _figHideReason · 机体同步');
+
+  check('§637② 飞行速度两级化：指令 vt + 物理伺服（加速/减速/阻力分环境）', (function () {
+    var m = _m3d608;
+    return m.indexOf('M.FLY_ACCEL_PHYS = 7.0;') >= 0
+      && m.indexOf('M.FLY_BRAKE_PHYS = 9.0;') >= 0
+      && m.indexOf('M.FLY_DRAG_AIR = 0.05;') >= 0
+      && m.indexOf('M.FLY_DRAG_SPACE = 0;') >= 0
+      && m.indexOf('fly.vt += _st70.dv;') >= 0
+      /* 反向：档位脉冲不许再直接加到实速上 */
+      && m.indexOf('fly.v += _st70.dv;') < 0
+      /* 伺服：加速走 ACCEL、减速走 BRAKE */
+      && m.indexOf('var _aMax = (_dv >= 0 ? (M.FLY_ACCEL_PHYS || 7) : (M.FLY_BRAKE_PHYS || 9)) * dt;') >= 0
+      /* 阻力必须同时作用在 vt 上（只减实速会被伺服立刻拉回） */
+      && m.indexOf('fly.vt -= fly.vt * _dk;') >= 0
+      /* 真空阻力必须是 0（"所有环境仿真物理"的差别就在这一条） */
+      && m.indexOf("(fly.zone === 'space') ? (M.FLY_DRAG_SPACE || 0)") >= 0;
+  })(), 'vt/v · ACCEL 7 · BRAKE 9 · DRAG air 0.05 / space 0');
+
+  check('§637③ 恒星系同图：system 布局 + 太阳贴图 + 远裁剪面 + 不可抵达', (function () {
+    var sy = _r608('js/system.js');
+    var m = _m3d608;
+    return sy.indexOf('SYS.EXTENT = 3600;') >= 0
+      && sy.indexOf('dist: 26000,') >= 0
+      && sy.indexOf('SYS.sunDir = function ()') >= 0
+      && sy.indexOf('SYS.layout = function ()') >= 0
+      && m.indexOf('function buildSystemBodies()') >= 0
+      && m.indexOf("sp.name = 'sysSun';") >= 0
+      && m.indexOf('M.systemBodies = function ()') >= 0
+      && m.indexOf('_deep ? 42000 : 0') >= 0
+      /* EXTENT 与 atmo.H_GRAV 必须同值（两处各写一遍，靠断言绑住） */
+      && _r608('js/atmo.js').indexOf('A.H_GRAV = 3600;') >= 0;
+  })(), 'system.js · sysSun · 42000 · EXTENT=H_GRAV=3600');
+
+  check('§637④ 资产索引：一份索引三类资产 + 右上角检索下拉', (function () {
+    var us = _r608('js/ui-space.js');
+    return us.indexOf('ui.assetIndex = function ()') >= 0
+      && us.indexOf("out.push({ k: 'planet'") >= 0
+      && us.indexOf("out.push({ k: 'city'") >= 0
+      && us.indexOf("out.push({ k: 'gen'") >= 0
+      && us.indexOf('id="adm-asset"') >= 0
+      && us.indexOf("asEl.addEventListener('change'") >= 0
+      && us.indexOf('GAME.setMapPlanet(e.pid)') >= 0;
+  })(), 'assetIndex · adm-asset · setMapPlanet');
+
+  check('§637⑤ 小地图分档 + 聚类：同类不再一片芝麻，簇标 ×N', (function () {
+    var mm = _r608('js/minimap.js');
+    var um = _um608;
+    return mm.indexOf('MM.KIND_CAP = { ownCity: 99, foeCity: 99, wonder: 99, quest: 99,') >= 0
+      && mm.indexOf('MM.CLUSTER_DEG = 9;') >= 0
+      && mm.indexOf('hit.count = (hit.count || 1) + 1;') >= 0
+      && um.indexOf("if (bp.count > 1)") >= 0
+      /* 资源建筑 / 任务点两类图标登记 */
+      && mm.indexOf("plant:   { shape: 'diamond'") >= 0
+      && mm.indexOf("quest:   { shape: 'triangle'") >= 0;
+  })(), 'KIND_CAP · CLUSTER_DEG · ×N · plant/quest');
+
+  check('§637⑥ 世界元素：任务点（确定性选点 · 领取入档 · 3D 光柱）', (function () {
+    var wm = _r608('js/worldmark.js');
+    var m = _m3d608;
+    return wm.indexOf('WM.points = function (pid)') >= 0
+      && wm.indexOf('WM.openPoints = function (pid)') >= 0
+      && wm.indexOf('WM.take = function (ci, pid)') >= 0
+      && wm.indexOf("if (!s.marks || typeof s.marks !== 'object') s.marks = {};") >= 0
+      && wm.indexOf('WM.build = function (force)') >= 0
+      && wm.indexOf('WM.tick = function ()') >= 0
+      && m.indexOf('GAME.worldmark.build(false); GAME.worldmark.tick();') >= 0
+      && _r608('docs/世界元素目录.md').indexOf('任务链') >= 0;
+  })(), 'worldmark · points/take/build/tick · 目录文档');
+
+  check('§637⑦ 裁剪面单一出口：地表分支也更新（改前早退，从没更新过）', (function () {
+    var m = _m3d608;
+    return m.indexOf('function _setClip74(dd)') >= 0
+      && m.indexOf('_setClip74(d);') >= 0
+      && m.indexOf('_setClip74(d);\n      M._surfVis = true;') >= 0
+      && m.indexOf('var near = _srf ? Math.max(0.06, Math.min(0.6, dd * 0.002)) : Math.max(1, dd * 0.002);') >= 0;
+  })(), '_setClip74 · 地表分支调用 · near ≤0.6');
+
+  check('§637⑧ 右键菜单 / 左下相机坐标 / 底栏人物按钮', (function () {
+    var m = _m3d608;
+    var us = _r608('js/ui-space.js');
+    var mn = _mn608;
+    return m.indexOf('var _force74 = !!(opt && opt.force);') >= 0
+      && m.indexOf("M.pickAt(e.target, e.clientX, e.clientY, { force: true });") >= 0
+      && m.indexOf('M.cameraOffset = function ()') >= 0
+      && m.indexOf('📷 相机坐标 · 以') >= 0
+      && m.indexOf('M.focusOnFigure = function ()') >= 0
+      && us.indexOf('data-action="map-figure"') >= 0
+      && us.indexOf('data-action="open-outposts">🚩 前哨') < 0
+      && mn.indexOf("case 'map-figure':") >= 0;
+  })(), 'force · cameraOffset · focusOnFigure · 前哨退役');
+
+  check('§637⑨ 十六条验收探针在册（19 项，含两条实机图）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_v15874.js');
+    return pr.indexOf('地表近裁剪面') >= 0
+      && pr.indexOf('停车：速度逐帧递减') >= 0
+      && pr.indexOf('大气里松手掉速、真空里不掉速') >= 0
+      && pr.indexOf('星系同图') >= 0
+      && pr.indexOf('资产索引') >= 0
+      && pr.indexOf('海岛底座') >= 0
+      && pr.indexOf('右键单击 → 走 pickAt 并开面板') >= 0
+      && pr.indexOf('任务点：选点确定性') >= 0
+      && pr.indexOf('v15874-A-surf.png') >= 0
+      && pr.indexOf('v15874-B-space.png') >= 0;
+  })(), 'p_v15874 · 19 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

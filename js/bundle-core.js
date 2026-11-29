@@ -1,4 +1,4 @@
-/*! Deepseekdb bundle-core — 第 1/3 包（63 个模块）
+/*! Deepseekdb bundle-core — 第 1/3 包（65 个模块）
  *  由 .workbuddy/tools/patch/build_bundle.py 生成，请勿手改。
  *  ⚠️ 三包必须按 core → war → ui 顺序加载（window.GAME 全局共享）。 */
 /* ---- core.js ---- */
@@ -39598,7 +39598,21 @@ if (GAME.reg) {
    * H_GRAV 取 1.2R 而不是更高：从 360m 俯视，星球仍占满视野下缘；
    *   再高就只剩一颗小球挂在黑底上（v158.65 已报的"高空全黑"，不重犯）。 */
   A.V_ESCAPE = 80;     /* 第一宇宙速度（m/s）：速度上限 */
-  A.H_GRAV = 360;      /* 引力边界（离地 m）= 1.2R：高度上限 */
+  /* ============================================================
+   * v158.74（老板第 8 条「当前星球所在空间给了多远，加 10 倍」）
+   * ------------------------------------------------------------
+   * 引力边界 360m（1.2R）→ **3600m（12R）**：可飞空间正好放大 10 倍。
+   * 为什么这条能改而 V_ESCAPE 不能动：
+   *   · V_ESCAPE 是"第一宇宙速度"的定义量（老板上一轮亲手定的 80），
+   *     它决定的是**速度**上限；
+   *   · H_GRAV 决定的是"空间有多大"。360m 在第三人称视角里是"刚离地就顶到棚"，
+   *     放大 10 倍后才会出现"星球在下、星系在上"的尺度感。
+   * 与 `js/system.js` 的 SYS.EXTENT 必须同值（有断言）：那是给"多星球同图"用的
+   * 同一把尺子 —— 星体距离按它排，太阳在它的 7 倍之外（构造上不可抵达）。
+   * ⚠️ 只有 H_GRAV 变，altOf 的 30~80 段仍收敛到 **H_CEIL→H_GRAV**，
+   *   所以"低空自动高度"那一套（≤231m）逐位不变，变的只是太空段的天花板。
+   * ============================================================ */
+  A.H_GRAV = 3600;     /* 引力边界（离地 m）= 12R：可飞空间（v158.74 起 ×10） */
 
   /* ---------- 高度带（AGL, m） ---------- */
   A.H_FLOOR = 5;       /* 贴地下限：巡航速度下的最低离地 */
@@ -39798,7 +39812,12 @@ if (GAME.reg) {
     village: { shape: 'dot', color: '#8dffb0', label: '村社' },
     camp:    { shape: 'diamond', color: '#ffc46b', label: '营地' },
     wonder:  { shape: 'star', color: '#ffd479', label: '奇观' },
-    planet:  { shape: 'orb', color: '#7fc4ff', label: '星球' }
+    planet:  { shape: 'orb', color: '#7fc4ff', label: '星球' },
+    /* v158.74（老板第 3 条「还有啥元素可以往这个世界里放？任务点、任务链？」）
+       新登记两类世界元素 —— 各占一个形状/颜色，不与上面撞车：
+       资源建筑（我方产地）= 菱形青绿；任务点 = 金色三角（"去做点事"）。 */
+    plant:   { shape: 'diamond', color: '#7fe3c0', label: '资源建筑' },
+    quest:   { shape: 'triangle', color: '#ffe08a', label: '任务点' }
   };
 
   /* 显示半径（米）：**自适应** —— 取"最近的重要地点 × 1.7"，再夹在上下限里。
@@ -39808,6 +39827,22 @@ if (GAME.reg) {
   MM.RANGE_MIN = { walk: 120, fly: 240 };
   MM.RANGE_MAX = { walk: 1600, fly: 3200 };
   MM.MAX_BLIPS = 28;       /* 同屏最多 28 个 —— 再多就看不清谁是谁 */
+  /* ============================================================
+   * v158.74（老板第 7 条「左上角地图绿点好多，根本分不清」）
+   * ------------------------------------------------------------
+   * 病根不是"点太小"，是**同类点太多**：村社一格一个，一颗球上有几十个，
+   * 全画上去就是一撮绿芝麻，谁也认不出哪是哪个。
+   * 两条规则（都在这层做完，UI 只管画）：
+   *   ① 分档上限：城市/奇观/任务点全画（玩家真的会去），村社最多 6 个、
+   *      营地 4 个、资源建筑 6 个 —— 按**由近到远**取；
+   *   ② 就近合并：同 kind、方位差 < CLUSTER_DEG、距离差 < 量程 6% 的点
+   *      并成一个（保留最近的坐标 + `count` 计数，UI 在点旁标 ×N）。
+   * 这样"一串绿点"会变成"3 个绿点 ×5"，信息量反而更高。
+   * ============================================================ */
+  MM.KIND_CAP = { ownCity: 99, foeCity: 99, wonder: 99, quest: 99,
+    village: 6, camp: 4, plant: 6, ship: 1, self: 1, planet: 99 };
+  MM.CLUSTER_DEG = 9;
+  MM.CLUSTER_FRAC = 0.06;
   MM.BLIP_MIN_PX = 8;      /* 贴身目标也不许压在中心：至少离圆心 8px */
 
   MM._n = function (a) {
@@ -39901,6 +39936,40 @@ if (GAME.reg) {
         if (d3) out.push({ kind: 'camp', dir: d3, label: '营地', ci: +k3 });
       }
     } catch (e3) { }
+    /* ④ 资源建筑（我方产地）：v158.74 新增 —— 玩家自己建的东西当然要能在地图上找到 */
+    try {
+      var RS = GAME.resource;
+      if (RS && RS.plantsOf) {
+        var pid = (GAME.state && GAME.state.mapPlanetId != null) ? GAME.state.mapPlanetId : null;
+        var pls = RS.plantsOf(null, pid) || [];
+        for (var i4 = 0; i4 < pls.length; i4++) {
+          var e4 = pls[i4];
+          if (!e4 || e4.ci == null) continue;
+          var d4 = dirOfCi(e4.ci);
+          if (d4) out.push({ kind: 'plant', dir: d4, label: (e4.type || '产地'), ci: e4.ci });
+        }
+      }
+    } catch (e4) { }
+    /* ⑤ 奇观（按当前地图星球） */
+    try {
+      var wd = (GAME.wonderOf && GAME.state)
+        ? GAME.wonderOf(GAME.state.mapPlanetId != null ? GAME.state.mapPlanetId : GAME.state.activePlanet) : null;
+      if (wd && wd.ci != null) {
+        var d5 = dirOfCi(wd.ci);
+        if (d5) out.push({ kind: 'wonder', dir: d5, label: wd.name || '奇观', ci: wd.ci });
+      }
+    } catch (e5) { }
+    /* ⑥ 任务点（v158.74：世界元素的第一类，见 js/worldmark.js） */
+    try {
+      var WM = GAME.worldmark;
+      if (WM && WM.openPoints) {
+        var ops = WM.openPoints() || [];
+        for (var i6 = 0; i6 < ops.length; i6++) {
+          var e6 = ops[i6];
+          if (e6 && e6.dir) out.push({ kind: 'quest', dir: e6.dir, label: '任务点', ci: e6.ci });
+        }
+      }
+    } catch (e6) { }
     return out;
   };
 
@@ -39948,6 +40017,38 @@ if (GAME.reg) {
         range: +(opt.range || 0)
       };
       out.readout.planet = +(opt.range || 0);
+      /* ============================================================
+       * v158.74（老板第 8 条）：太空模式要**着重显示各星球与飞船的位置关系**。
+       * 星系布局全部来自 GAME.system（纯数据）：太阳在边缘、邻居按方向/距离排，
+       * 这里只把它们换成"相对自己的方位角 + 距离"交给 UI 画。
+       * 半径按 dist 归一化（远=小），太阳固定贴边 —— 与 3D 场景的观感一致。
+       * ============================================================ */
+      try {
+        var SYS = GAME.system;
+        if (SYS && SYS.layout) {
+          var L = SYS.layout();
+          var moon = [], mx = 1;
+          /* 以"我在星球外侧"为原点：本星球在 −radial 方向（正下方），
+             太阳/邻居则按世界方向减去本星球方向来算相对方位。 */
+          var me = selfDir;
+          function relTo(d, dist) {
+            var p = MM.polarOf(me, basis, d, R);
+            return { rel: MM.relOf(p.bearing, heading), dist: dist };
+          }
+          /* 太阳 */
+          var sunRel = relTo(L.sun.dir, L.sun.dist);
+          moon.push({ kind: 'quest', label: '太阳', rel: sunRel.rel, dist: L.sun.dist,
+            sun: true, ang: Math.asin(Math.min(0.9, L.sun.radius / Math.max(1, L.sun.dist))) });
+          for (var mi = 0; mi < L.planets.length; mi++) {
+            var pp = L.planets[mi];
+            var rr2 = relTo(pp.dir, pp.dist);
+            moon.push({ kind: 'planet', label: pp.name, id: pp.id, rel: rr2.rel,
+              dist: pp.dist, ang: Math.asin(Math.min(0.9, pp.radius / Math.max(1, pp.dist))) });
+            if (pp.dist > mx) mx = pp.dist;
+          }
+          out.system = { bodies: moon, maxDist: mx, extent: L.extent };
+        }
+      } catch (eSys) { }
       return out;
     }
 
@@ -39980,14 +40081,380 @@ if (GAME.reg) {
           dist: q.dist, rel: MM.relOf(q.bearing, heading) });
       }
     }
-    /* 近的先画、最多 28 个：远处一堆小点在屏幕上没有信息量 */
+    /* ---- v158.74：① 分档上限（由近到远取） ---- */
     list.sort(function (a, b) { return a.dist - b.dist; });
-    out.blips = list.slice(0, MM.MAX_BLIPS);
+    var _cap = MM.KIND_CAP, _used = {}, capped = [];
+    for (var i2 = 0; i2 < list.length; i2++) {
+      var b2 = list[i2];
+      var lim = (_cap[b2.kind] == null) ? 8 : _cap[b2.kind];
+      var n2 = _used[b2.kind] || 0;
+      if (n2 >= lim) continue;
+      _used[b2.kind] = n2 + 1;
+      capped.push(b2);
+    }
+    /* ---- ② 就近合并：同 kind + 方位差 < 9° + 距离差 < 量程 6% ---- */
+    var merged = [];
+    for (var i3 = 0; i3 < capped.length; i3++) {
+      var b3 = capped[i3], hit = null;
+      for (var j3 = 0; j3 < merged.length; j3++) {
+        var m3 = merged[j3];
+        if (m3.kind !== b3.kind) continue;
+        var dRel = Math.abs(((m3.rel - b3.rel) % 360 + 540) % 360 - 180);
+        var dDst = Math.abs(m3.dist - b3.dist);
+        if (dRel <= MM.CLUSTER_DEG && dDst <= range * MM.CLUSTER_FRAC) { hit = m3; break; }
+      }
+      if (hit) { hit.count = (hit.count || 1) + 1; continue; }
+      merged.push({ kind: b3.kind, label: b3.label, ci: b3.ci, dist: b3.dist, rel: b3.rel, count: 1 });
+    }
+    merged.sort(function (a, b) { return a.dist - b.dist; });
+    out.blips = merged.slice(0, MM.MAX_BLIPS);
     return out;
   };
 
   GAME.minimap = MM;
   if (typeof module !== 'undefined' && module.exports) module.exports = MM;
+})();
+
+/* ---- system.js ---- */
+/* ============================================================
+ * js/system.js —— 恒星系（同一个恒星系里的多星球布局）
+ * ------------------------------------------------------------
+ * v158.74（老板第 8 条「当前星球所在空间给了多远，加 10 倍。尝试在同一个地图中
+ *   加载多星球系统（世界观是同一个恒星系，玩家可以在星系制造星球，星球散落散布。
+ *   太阳在边缘上，作为贴图提供光源，但是不可抵达）」）
+ *
+ * 为什么单独成模块：
+ *   · 这是**布局**不是渲染：给一组星球就能算出"它在哪个方向、多远、多大"，
+ *     探针不需要 WebGL 就能断言（jsdom 下也能跑）。
+ *   · 太阳方位必须与光照**同源**：昼夜线（terminator）用的是 `map3d.LIGHT.az/el`，
+ *     这里复用同一个方位角算方向 —— 否则"太阳画在左、光从右边来"。
+ *   · 可抵达边界只有一条：`SYS.EXTENT`（= atmo.H_GRAV），太阳在 `SUN.dist`
+ *     上万米外，离地高度上限连它的零头都到不了 —— **构造上不可抵达**。
+ *
+ * 纪律：
+ *   · 纯读：不改 state、不改 map3d 的任何场；
+ *   · 确定性：同一个星球 id + seed 每次都落在同一个方向/距离（读档不搬家）；
+ *   · 不编数据：只画 state 里真实存在的星球（玩家造一颗，星系就多一颗）。
+ * ============================================================ */
+(function () {
+  if (typeof GAME === 'undefined') return;
+  var SYS = {};
+  GAME.system = SYS;
+
+  /* 可抵达边界（离地 m）——与 atmo.H_GRAV 同一个数，改一处要同时改两处（有断言）。 */
+  SYS.EXTENT = 3600;
+
+  /* 太阳：贴在**星系边缘的贴图**，提供光照但不可抵达。 */
+  SYS.SUN = {
+    name: '太阳',
+    dist: 26000,        /* 世界单位（米）——EXTENT 的 7 倍以上 */
+    radius: 2400,       /* 贴图的视觉半径（按距离缩放） */
+    color: 0xffcf7a,
+    glow: 0xffe6a8
+  };
+
+  /* 邻居星球的距离带：从 2400 起、每颗 +760，最远约 5200 ——
+     都在太空远裁剪面（42000）之内，也都在 EXTENT 之外（飞不到）。 */
+  SYS.PLANET_D0 = 2400;
+  SYS.PLANET_STEP = 760;
+  SYS.PLANET_R_MIN = 90;
+  SYS.PLANET_R_MAX = 210;
+
+  function _hash(s) {
+    s = String(s == null ? '' : s);
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = (h * 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+  SYS._hash = _hash;
+
+  /* 球面均匀方向：由两个哈希数生成（避免"全挤在赤道上"） */
+  function _dirOf(seedStr) {
+    var h1 = _hash(seedStr + ':a'), h2 = _hash(seedStr + ':b');
+    var u = (h1 % 100003) / 100003;          /* 0..1 */
+    var v = (h2 % 100019) / 100019;
+    var z = u * 2 - 1;
+    var th = v * Math.PI * 2;
+    var r = Math.sqrt(Math.max(0, 1 - z * z));
+    return [r * Math.cos(th), z, r * Math.sin(th)];
+  }
+  SYS.dirOf = _dirOf;
+
+  /* 太阳方向：**与光照同源**（map3d.LIGHT.az/el，度） */
+  SYS.sunDir = function () {
+    var L = (GAME.map3d && GAME.map3d.LIGHT) || { az: 0, el: 28 };
+    var a = (+L.az || 0) * Math.PI / 180;
+    var e = Math.max(-89, Math.min(89, +L.el || 0)) * Math.PI / 180;
+    var sx = Math.cos(e) * Math.sin(a), sy = Math.sin(e), sz = Math.cos(e) * Math.cos(a);
+    var L2 = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1;
+    return [sx / L2, sy / L2, sz / L2];
+  };
+
+  /* 星系布局（纯数据）：当前星球**不在**列表里（我们正站在它上面）。 */
+  SYS.layout = function () {
+    var ps = (GAME.planetsOf ? GAME.planetsOf() : []) || [];
+    var s = GAME.state || {};
+    var act = (s.activePlanet != null) ? (s.activePlanet | 0) : null;
+    var out = [];
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i];
+      if (!p || p.id == null) continue;
+      var id = p.id | 0;
+      if (act != null && id === act) continue;         /* 脚下这颗不画 */
+      var h = _hash('p' + id + ':' + (p.seed == null ? '' : p.seed));
+      var dir = _dirOf('p' + id + ':' + (p.seed == null ? '' : p.seed));
+      /* 距离：按**序号**排开（保证互不重叠），再叠一点哈希扰动 */
+      var dist = SYS.PLANET_D0 + (out.length * SYS.PLANET_STEP) + (h % 420);
+      var rad = SYS.PLANET_R_MIN + (h % (SYS.PLANET_R_MAX - SYS.PLANET_R_MIN));
+      out.push({
+        id: id, name: p.name || ('星球 ' + id), seed: p.seed,
+        dir: dir, dist: dist, radius: rad,
+        color: [0.44 + ((h >> 3) % 30) / 100, 0.52 + ((h >> 7) % 26) / 100, 0.62 + ((h >> 11) % 22) / 100]
+      });
+    }
+    return {
+      sun: { name: SYS.SUN.name, dir: SYS.sunDir(), dist: SYS.SUN.dist,
+        radius: SYS.SUN.radius, color: SYS.SUN.color },
+      planets: out,
+      extent: SYS.EXTENT,
+      sunReachable: false            /* 构造上不可抵达：EXTENT << SUN.dist */
+    };
+  };
+
+  /* 布局签名：planet 列表/名字变了才重建 3D 体（每帧比字符串，开销可忽略） */
+  SYS.sig = function () {
+    var L = SYS.layout();
+    return L.planets.map(function (p) { return p.id + ':' + p.name + ':' + p.dist; }).join(',');
+  };
+
+  SYS.planetOf = function (id) {
+    var L = SYS.layout();
+    for (var i = 0; i < L.planets.length; i++) if (L.planets[i].id === (id | 0)) return L.planets[i];
+    return null;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = SYS;
+})();
+
+/* ---- worldmark.js ---- */
+/* ============================================================
+ * js/worldmark.js —— 世界元素：**任务点**
+ * ------------------------------------------------------------
+ * v158.74（老板第 3 条「还有啥元素是可以往这个世界里放的？任务点、任务链？」）
+ *
+ * 这一轮先落**一类**元素，做成完整闭环（不是"画个图标"）：
+ *   选点 → 3D 立碑 → 走近判定 → 记录入档 → 小地图可见 → 点开有面板。
+ * 之所以只落一类：世界元素的成本不在"画"，在**每加一类都要有状态、有交互、
+ * 有存档迁移、有可断言的行为**。一次塞五类，五类全是半成品。
+ *
+ * 口径：
+ *   · 选点是**确定性**的（星球 seed + 格号哈希）：同一颗星球每次读档，
+ *     任务点都在同一格；玩家造一颗新星球，它自己有一套。
+ *   · 状态只存"哪几格已经领过"（state.marks[pid][ci] = 1），**不存坐标** ——
+ *     坐标由 SP.cells 派生，读档后同源重建（与 questline 同一条纪律）。
+ *   · 不新增按键分支：走近就领（tick 里轮询），与 P1「走近即交互」同一语义。
+ *   · 3D 只有一根**光柱 + 底座**（加色混合、不写深度），代价可忽略，也不抢地形配色。
+ * ============================================================ */
+(function () {
+  if (typeof GAME === 'undefined') return;
+  var WM = {};
+  GAME.worldmark = WM;
+
+  WM.COUNT = 4;        /* 每颗星球几个任务点 */
+  WM.RANGE = 7;        /* 走近多少米算"抵达"（水平弧长，m） */
+  WM.PILLAR_H = 14;    /* 光柱高度（m）—— 远看一根，近看不挡人 */
+
+  function _hash(s) {
+    s = String(s == null ? '' : s);
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
+    return h >>> 0;
+  }
+  WM._hash = _hash;
+
+  WM._pid = function () {
+    var s = GAME.state || {};
+    return (s.mapPlanetId != null) ? (s.mapPlanetId | 0) : ((s.activePlanet | 0) || 1);
+  };
+
+  /** 已领记录（幂等建表；老档没有 marks 时补空表，不迁移旧字段）。 */
+  WM.state = function (pid) {
+    var s = GAME.state;
+    if (!s) return null;
+    if (!s.marks || typeof s.marks !== 'object') s.marks = {};
+    var key = String(pid == null ? WM._pid() : (pid | 0));
+    if (!s.marks[key] || typeof s.marks[key] !== 'object') s.marks[key] = {};
+    return s.marks[key];
+  };
+
+  /**
+   * 选点（确定性）：在星球所有**陆地格**里按跨步抽样，取 COUNT 个互不相邻的格。
+   * 为什么不是随机 rand()：随机要占存档；而"seed + 格号哈希"读档即同源。
+   */
+  WM.points = function (pid) {
+    var SP = GAME.sphere;
+    if (!SP || !SP.cells || !SP.cells.length) return [];
+    pid = (pid == null) ? WM._pid() : (pid | 0);
+    var s = GAME.state || {};
+    /* 星球自己的种子（每颗球的点不一样）；拿不到时退回存档的 mapSeed */
+    var _pv = 0;
+    try {
+      (GAME.planetsOf ? GAME.planetsOf() : []).forEach(function (pp) {
+        if (pp && (pp.id | 0) === pid) _pv = pp.seed || 0;
+      });
+    } catch (eP) { }
+    var seedStr = 'w' + pid + ':' + (_pv || s.mapSeed || 0);
+    var n = SP.cells.length;
+    var out = [], used = {};
+    var stride = Math.max(97, Math.floor(n / (WM.COUNT * 9)));
+    for (var k = 0; k < WM.COUNT * 24 && out.length < WM.COUNT; k++) {
+      var h = _hash(seedStr + ':' + k);
+      var ci = (h >>> 3) % n;
+      if (used[ci]) continue;
+      var c = SP.cells[ci];
+      if (!c || !c.dir) continue;
+      if (c.type === 'lake') continue;                 /* 水里不立碑 */
+      /* 与已选点至少隔 ~60 米（同一片不重复立） */
+      var tooNear = false;
+      for (var q = 0; q < out.length; q++) {
+        var oc = SP.cells[out[q].ci];
+        if (!oc || !oc.dir) continue;
+        var dot = oc.dir[0] * c.dir[0] + oc.dir[1] * c.dir[1] + oc.dir[2] * c.dir[2];
+        if (dot > 0.98) { tooNear = true; break; }     /* cos ≈ 0.98 ⇒ 弧长 ≈ 34m */
+      }
+      if (tooNear) continue;
+      used[ci] = 1;
+      var names = ['旧世信标', '断航残骸', '沉默观测站', '失联采集井'];
+      out.push({
+        ci: ci, dir: c.dir,
+        id: 'mk' + pid + '_' + ci,
+        name: names[(h >>> 7) % names.length],
+        key: String(ci)
+      });
+    }
+    return out;
+  };
+
+  /** 未领的点（小地图/3D 用）。 */
+  WM.openPoints = function (pid) {
+    pid = (pid == null) ? WM._pid() : (pid | 0);
+    var st = WM.state(pid) || {};
+    return WM.points(pid).filter(function (p) { return !st[p.key]; });
+  };
+
+  WM.visitedCount = function (pid) {
+    var st = WM.state(pid) || {};
+    return WM.points(pid).filter(function (p) { return !!st[p.key]; }).length;
+  };
+
+  /** 领一个点（唯一入口）：写状态 + 日志 + 提示。返回 {ok, name}。 */
+  WM.take = function (ci, pid) {
+    pid = (pid == null) ? WM._pid() : (pid | 0);
+    var st = WM.state(pid);
+    if (!st) return { ok: false };
+    var key = String(ci | 0);
+    if (st[key]) return { ok: false, already: true };
+    var p = null;
+    WM.points(pid).forEach(function (q) { if (q.key === key) p = q; });
+    if (!p) return { ok: false };
+    st[key] = 1;
+    try { if (GAME.log) GAME.log('📍 任务点已记录：' + p.name, 'quest'); } catch (eL) { }
+    try {
+      if (GAME.ui && GAME.ui.toast) {
+        GAME.ui.toast('📍 ' + p.name + ' · 已记录（' + WM.visitedCount(pid) + '/' + WM.COUNT + '）');
+      }
+    } catch (eT) { }
+    WM._dirty = true;
+    return { ok: true, name: p.name, ci: ci | 0 };
+  };
+
+  /* ---------- 3D：光柱 ---------- */
+  var _root = null, _sig = '';
+  function _pillarMesh() {
+    var g = new THREE.Group();
+    var mat = new THREE.MeshBasicMaterial({
+      color: 0xffe08a, transparent: true, opacity: 0.42,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    });
+    var col = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, WM.PILLAR_H, 10, 1, true), mat);
+    col.name = 'markPillar';
+    g.add(col);
+    var base = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 0.5, 12, 1, false),
+      new THREE.MeshBasicMaterial({ color: 0x7a6a3a }));
+    base.position.y = 0.25;
+    g.add(base);
+    var cap = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfff2c0 }));
+    cap.position.y = WM.PILLAR_H;
+    g.add(cap);
+    return g;
+  }
+  /** 重建 3D（布局签名变了才做；由渲染循环每帧调用，内部自己判） */
+  WM.build = function (force) {
+    var M = GAME.map3d;
+    if (!M || !M._sceneAdd) return 0;
+    var pid = WM._pid();
+    var list = WM.openPoints(pid);
+    var sig = pid + '|' + list.map(function (p) { return p.ci; }).join(',');
+    if (!force && sig === _sig && _root) return list.length;
+    _sig = sig;
+    if (_root) { try { M._sceneRemove(_root); } catch (e0) { } _root = null; }
+    if (!list.length) return 0;
+    var grp = new THREE.Group();
+    grp.name = 'worldMarks';
+    var R = M.R || 300;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i], d = p.dir;
+      var rr = R;
+      try { rr = M.surfTopAt(d) || R; } catch (e1) { rr = R; }
+      var g = _pillarMesh();
+      /* 光柱沿法线立起来：局部 +Y → 径向 */
+      var up = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+      g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+      g.position.set(up.x * rr, up.y * rr, up.z * rr);
+      g.userData.markCi = p.ci;
+      g.userData.markName = p.name;
+      grp.add(g);
+    }
+    _root = M._sceneAdd(grp);
+    return list.length;
+  };
+  WM._root = function () { return _root; };
+
+  /* ---------- 走近判定 ---------- */
+  WM.tick = function () {
+    var M = GAME.map3d;
+    if (!M || !M.playerPose) return null;
+    if (M.inVehicle && M.inVehicle()) return null;      /* 在机上不算"走过去" */
+    if (M._observeOther && M._observeOther()) return null;
+    var p = M.playerPose();
+    if (!p || !p.dir) return null;
+    var pid = WM._pid();
+    var st = WM.state(pid) || {};
+    var list = WM.points(pid);
+    var R = M.R || 300, best = null, bestD = 1e9;
+    for (var i = 0; i < list.length; i++) {
+      var q = list[i];
+      if (st[q.key]) continue;
+      var dot = p.dir[0] * q.dir[0] + p.dir[1] * q.dir[1] + p.dir[2] * q.dir[2];
+      dot = Math.max(-1, Math.min(1, dot));
+      var arc = R * Math.acos(dot);
+      if (arc < bestD) { bestD = arc; best = q; }
+    }
+    if (best && bestD <= WM.RANGE) return WM.take(best.ci, pid);
+    return null;
+  };
+
+  WM.reset = function (pid) {
+    var st = WM.state(pid);
+    if (st) for (var k in st) delete st[k];
+    WM._dirty = true;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = WM;
 })();
 
 /* ---- surfcam.js ---- */

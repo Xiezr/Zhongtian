@@ -762,7 +762,17 @@ import './ui.js';
         _nav99('', 'map-center', '回主城', _onAct99, '地图在看别颗星球 —— 回主城需先切回本城所在星球') +
         _nav99('', 'map-mycity', '回本城', _onAct99, '本城不在当前地图星球上 —— 回本城需先切回本城所在星球') +
         '<button class="btn sm" data-action="galaxy-open" title="星系总览（太阳 + 各星球绕行 · 点星球进入）">🌌 星系</button>' +
-        '<button class="btn sm" data-action="open-outposts">🚩 前哨</button>' +
+        /* ============================================================
+         * v158.74（老板第 12 条「下方菜单去掉前哨，目前已在行政。加一个人物菜单，
+         *   点击之后画面回到这个小人这里」）
+         * ------------------------------------------------------------
+         * 「🚩 前哨」退役：前哨总览现在只在**行政**页（`open-outposts` 的
+         *   主入口在 ui-craft / 行政面板里），底栏这一枚是重复入口，占位却
+         *   只跳到同一张表。
+         * 「🧍 人物」新增：它**不是** v158.20 退役的"人物模式"，而是一次
+         *   镜头归位（`map3d.focusOnFigure`）——不改状态、不切视图。
+         * ============================================================ */
+        '<button class="btn sm" data-action="map-figure" title="镜头回到人物（在机上时回到飞行器）">🧍 人物</button>' +
         /* ============================================================
          * v157v（老板：「下方的"建造"按钮改为建造模式、战略模式切换按钮」）
          * ------------------------------------------------------------
@@ -824,6 +834,16 @@ import './ui.js';
       '<div id="adm-search" class="adm-search open">' +
         '<button class="adm-toggle" id="adm-toggle" title="检索栏：展开 / 收起">🔍</button>' +
         '<div class="adm-fields">' +
+          /* ============================================================
+           * v158.74（老板第 9 条「玩家现有资产（多个星球，城市，英雄等）合并到
+           *   一张地图中。更改相应检索链接/引用，比如右上角的搜索框」）
+           * ------------------------------------------------------------
+           * 检索栏加一条**跨星球资产检索**：一个下拉里同时有星球 / 城市 / 英雄，
+           * 选中就跳过去（跨星球时自动把地图切到那颗球，但不切"当前城"）。
+           * 数据来自 ui.assetIndex()（同一份索引，别处也能用），不在这里另算。
+           * ============================================================ */
+          '<select id="adm-asset" title="资产检索：跨星球找 城市 / 英雄 / 星球">' +
+            '<option value="">资产检索…</option></select>' +
           '<select id="adm-planet"><option value="0">全球 · 星球 1</option></select>' +
           '<select id="adm-prov"></select>' +
           '<select id="adm-market"></select>' +
@@ -931,6 +951,50 @@ import './ui.js';
     }
   };
 
+  /* ============================================================
+   * v158.74（老板第 9 条）：**一份索引，所有人共用**
+   * ------------------------------------------------------------
+   * 之前"找城市"在检索栏、"找英雄"在军务页、"找星球"在星系总览 ——
+   * 三处各写一遍过滤，谁都不知道对方有什么。这里收成一份纯数据：
+   *   { k:'planet'|'city'|'gen', pid, ci, name, label, x, y, cityId }
+   * 读者：右上角资产检索（本轮）、以后的命令面板/成就页都能直接用。
+   * ⚠️ 只读 state，不改；pname 取 planetsOf() 的名字，不写死"老家"。
+   * ============================================================ */
+  ui.assetIndex = function () {
+    var out = [], pname = {};
+    try {
+      (GAME.planetsOf ? GAME.planetsOf() : []).forEach(function (p) {
+        if (!p) return;
+        pname[p.id | 0] = p.name || ('星球 ' + p.id);
+        out.push({ k: 'planet', pid: p.id | 0, name: p.name || ('星球 ' + p.id),
+          label: '🪐 ' + (p.name || ('星球 ' + p.id)) });
+      });
+    } catch (e1) { }
+    var _pn = function (pid) { return pname[pid | 0] || ('星球 ' + (pid | 0)); };
+    try {
+      ((GAME.state && GAME.state.cities) || []).forEach(function (c) {
+        if (!c || c.ci == null) return;
+        var pid = GAME.pidOf ? GAME.pidOf(c) : (c.pid | 0);
+        out.push({ k: 'city', pid: pid, ci: c.ci | 0, name: c.name || '城', x: c.x, y: c.y,
+          label: '🏙 ' + (c.name || '城') + '（' + _pn(pid) + '）' });
+      });
+    } catch (e2) { }
+    try {
+      var byId = {};
+      ((GAME.state && GAME.state.cities) || []).forEach(function (c) { if (c && c.id != null) byId[c.id] = c; });
+      ((GAME.state && GAME.state.generals) || []).forEach(function (g) {
+        if (!g || g.name == null) return;
+        var c = (g.cityId != null) ? byId[g.cityId] : null;
+        var pid = c ? (GAME.pidOf ? GAME.pidOf(c) : (c.pid | 0)) : null;
+        out.push({ k: 'gen', pid: pid, name: g.name, cityId: g.cityId == null ? null : g.cityId,
+          ci: c && c.ci != null ? (c.ci | 0) : null, x: c ? c.x : null, y: c ? c.y : null,
+          status: g.status || 'idle',
+          label: '🎖 ' + g.name + (c ? ('（在 ' + (c.name || '城') + '）') : '（闲置）') });
+      });
+    } catch (e3) { }
+    return out;
+  };
+
   ui.fillAdmSearch = function () {
     /* v90.99：行政检索读的是**地图星球的行政表**（`_settle`，genSettlements 生成）——
        切星球后须**先重绘地图**（重建该星球的 _settle.package table）再读，否则拿到上一颗星球的省市。 */
@@ -951,6 +1015,25 @@ import './ui.js';
         plEl.innerHTML = '<option value="-1">全球 · 星球…</option>' + _planets.map(function (p) {
           return '<option value="' + p.id + '"' + (_mp && p.id === _mp.id ? ' selected' : '') + '>🪐 ' + U.escape(p.name) + '</option>';
         }).join('');
+      }
+    }
+    /* v158.74：资产检索先填（它在 `T` 判空之前，没地图数据也要能找东西） */
+    var asEl = g('adm-asset');
+    if (asEl) {
+      var _ai = ui.assetIndex();
+      var _asig = _ai.length + ':' + _ai.map(function (e) { return e.k + (e.ci == null ? '' : e.ci); }).join(',');
+      if (asEl.getAttribute('data-sig') !== _asig) {
+        asEl.setAttribute('data-sig', _asig);
+        var _grp = { planet: [], city: [], gen: [] };
+        _ai.forEach(function (e, i) { e._i = i; _grp[e.k].push(e); });
+        var _opt = function (e) {
+          return '<option value="' + e._i + '">' + U.escape(e.label) + '</option>';
+        };
+        asEl.innerHTML = '<option value="">资产检索…</option>'
+          + (_grp.planet.length ? '<optgroup label="星球">' + _grp.planet.map(_opt).join('') + '</optgroup>' : '')
+          + (_grp.city.length ? '<optgroup label="城市">' + _grp.city.map(_opt).join('') + '</optgroup>' : '')
+          + (_grp.gen.length ? '<optgroup label="英雄">' + _grp.gen.map(_opt).join('') + '</optgroup>' : '');
+        ui._assetList = _ai;
       }
     }
     if (!provEl || !T) return;
@@ -1021,6 +1104,25 @@ import './ui.js';
       var ocEl = g('adm-owncity'), owEl = g('adm-ownwild');
       function _beam(v) { if (!v) { GAME.map3d.beamTo(null); return; } var p = v.split(','); GAME.map3d.beamTo(+p[0], +p[1]); }
       ocEl && ocEl.addEventListener('change', function () { _beam(ocEl.value); });
+      /* v158.74（第 9 条）：资产检索 → 跳过去。跨星球时先切地图球面（不切当前城）。 */
+      asEl && asEl.addEventListener('change', function () {
+        var idx = +asEl.value;
+        var e = (ui._assetList || [])[idx];
+        if (!e) return;
+        var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+        var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
+        if (_needSwitch) {
+          GAME.setMapPlanet(e.pid);
+          GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
+        }
+        if (e.k === 'planet') { ui.toast('🪐 地图视角：' + e.name + '（城市不变）'); return; }
+        if (e.x != null && e.y != null && GAME.map3d && GAME.map3d.beamTo) {
+          GAME.map3d.beamTo(+e.x, +e.y);
+          ui.toast((e.k === 'gen' ? '🎖 ' : '🏙 ') + e.name + ' · 已定位');
+        } else if (e.k === 'gen') {
+          ui.toast('🎖 ' + e.name + ' 目前闲置（没有所在城）');
+        }
+      });
       owEl && owEl.addEventListener('change', function () { _beam(owEl.value); });
       /* v90.68：收纳按钮 —— 静止 10 秒（无任何下拉操作）自动收进侧边；点按钮展开/收起。 */
       var tog = g('adm-toggle');

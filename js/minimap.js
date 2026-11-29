@@ -38,7 +38,12 @@
     village: { shape: 'dot', color: '#8dffb0', label: '村社' },
     camp:    { shape: 'diamond', color: '#ffc46b', label: '营地' },
     wonder:  { shape: 'star', color: '#ffd479', label: '奇观' },
-    planet:  { shape: 'orb', color: '#7fc4ff', label: '星球' }
+    planet:  { shape: 'orb', color: '#7fc4ff', label: '星球' },
+    /* v158.74（老板第 3 条「还有啥元素可以往这个世界里放？任务点、任务链？」）
+       新登记两类世界元素 —— 各占一个形状/颜色，不与上面撞车：
+       资源建筑（我方产地）= 菱形青绿；任务点 = 金色三角（"去做点事"）。 */
+    plant:   { shape: 'diamond', color: '#7fe3c0', label: '资源建筑' },
+    quest:   { shape: 'triangle', color: '#ffe08a', label: '任务点' }
   };
 
   /* 显示半径（米）：**自适应** —— 取"最近的重要地点 × 1.7"，再夹在上下限里。
@@ -48,6 +53,22 @@
   MM.RANGE_MIN = { walk: 120, fly: 240 };
   MM.RANGE_MAX = { walk: 1600, fly: 3200 };
   MM.MAX_BLIPS = 28;       /* 同屏最多 28 个 —— 再多就看不清谁是谁 */
+  /* ============================================================
+   * v158.74（老板第 7 条「左上角地图绿点好多，根本分不清」）
+   * ------------------------------------------------------------
+   * 病根不是"点太小"，是**同类点太多**：村社一格一个，一颗球上有几十个，
+   * 全画上去就是一撮绿芝麻，谁也认不出哪是哪个。
+   * 两条规则（都在这层做完，UI 只管画）：
+   *   ① 分档上限：城市/奇观/任务点全画（玩家真的会去），村社最多 6 个、
+   *      营地 4 个、资源建筑 6 个 —— 按**由近到远**取；
+   *   ② 就近合并：同 kind、方位差 < CLUSTER_DEG、距离差 < 量程 6% 的点
+   *      并成一个（保留最近的坐标 + `count` 计数，UI 在点旁标 ×N）。
+   * 这样"一串绿点"会变成"3 个绿点 ×5"，信息量反而更高。
+   * ============================================================ */
+  MM.KIND_CAP = { ownCity: 99, foeCity: 99, wonder: 99, quest: 99,
+    village: 6, camp: 4, plant: 6, ship: 1, self: 1, planet: 99 };
+  MM.CLUSTER_DEG = 9;
+  MM.CLUSTER_FRAC = 0.06;
   MM.BLIP_MIN_PX = 8;      /* 贴身目标也不许压在中心：至少离圆心 8px */
 
   MM._n = function (a) {
@@ -141,6 +162,40 @@
         if (d3) out.push({ kind: 'camp', dir: d3, label: '营地', ci: +k3 });
       }
     } catch (e3) { }
+    /* ④ 资源建筑（我方产地）：v158.74 新增 —— 玩家自己建的东西当然要能在地图上找到 */
+    try {
+      var RS = GAME.resource;
+      if (RS && RS.plantsOf) {
+        var pid = (GAME.state && GAME.state.mapPlanetId != null) ? GAME.state.mapPlanetId : null;
+        var pls = RS.plantsOf(null, pid) || [];
+        for (var i4 = 0; i4 < pls.length; i4++) {
+          var e4 = pls[i4];
+          if (!e4 || e4.ci == null) continue;
+          var d4 = dirOfCi(e4.ci);
+          if (d4) out.push({ kind: 'plant', dir: d4, label: (e4.type || '产地'), ci: e4.ci });
+        }
+      }
+    } catch (e4) { }
+    /* ⑤ 奇观（按当前地图星球） */
+    try {
+      var wd = (GAME.wonderOf && GAME.state)
+        ? GAME.wonderOf(GAME.state.mapPlanetId != null ? GAME.state.mapPlanetId : GAME.state.activePlanet) : null;
+      if (wd && wd.ci != null) {
+        var d5 = dirOfCi(wd.ci);
+        if (d5) out.push({ kind: 'wonder', dir: d5, label: wd.name || '奇观', ci: wd.ci });
+      }
+    } catch (e5) { }
+    /* ⑥ 任务点（v158.74：世界元素的第一类，见 js/worldmark.js） */
+    try {
+      var WM = GAME.worldmark;
+      if (WM && WM.openPoints) {
+        var ops = WM.openPoints() || [];
+        for (var i6 = 0; i6 < ops.length; i6++) {
+          var e6 = ops[i6];
+          if (e6 && e6.dir) out.push({ kind: 'quest', dir: e6.dir, label: '任务点', ci: e6.ci });
+        }
+      }
+    } catch (e6) { }
     return out;
   };
 
@@ -188,6 +243,38 @@
         range: +(opt.range || 0)
       };
       out.readout.planet = +(opt.range || 0);
+      /* ============================================================
+       * v158.74（老板第 8 条）：太空模式要**着重显示各星球与飞船的位置关系**。
+       * 星系布局全部来自 GAME.system（纯数据）：太阳在边缘、邻居按方向/距离排，
+       * 这里只把它们换成"相对自己的方位角 + 距离"交给 UI 画。
+       * 半径按 dist 归一化（远=小），太阳固定贴边 —— 与 3D 场景的观感一致。
+       * ============================================================ */
+      try {
+        var SYS = GAME.system;
+        if (SYS && SYS.layout) {
+          var L = SYS.layout();
+          var moon = [], mx = 1;
+          /* 以"我在星球外侧"为原点：本星球在 −radial 方向（正下方），
+             太阳/邻居则按世界方向减去本星球方向来算相对方位。 */
+          var me = selfDir;
+          function relTo(d, dist) {
+            var p = MM.polarOf(me, basis, d, R);
+            return { rel: MM.relOf(p.bearing, heading), dist: dist };
+          }
+          /* 太阳 */
+          var sunRel = relTo(L.sun.dir, L.sun.dist);
+          moon.push({ kind: 'quest', label: '太阳', rel: sunRel.rel, dist: L.sun.dist,
+            sun: true, ang: Math.asin(Math.min(0.9, L.sun.radius / Math.max(1, L.sun.dist))) });
+          for (var mi = 0; mi < L.planets.length; mi++) {
+            var pp = L.planets[mi];
+            var rr2 = relTo(pp.dir, pp.dist);
+            moon.push({ kind: 'planet', label: pp.name, id: pp.id, rel: rr2.rel,
+              dist: pp.dist, ang: Math.asin(Math.min(0.9, pp.radius / Math.max(1, pp.dist))) });
+            if (pp.dist > mx) mx = pp.dist;
+          }
+          out.system = { bodies: moon, maxDist: mx, extent: L.extent };
+        }
+      } catch (eSys) { }
       return out;
     }
 
@@ -220,9 +307,33 @@
           dist: q.dist, rel: MM.relOf(q.bearing, heading) });
       }
     }
-    /* 近的先画、最多 28 个：远处一堆小点在屏幕上没有信息量 */
+    /* ---- v158.74：① 分档上限（由近到远取） ---- */
     list.sort(function (a, b) { return a.dist - b.dist; });
-    out.blips = list.slice(0, MM.MAX_BLIPS);
+    var _cap = MM.KIND_CAP, _used = {}, capped = [];
+    for (var i2 = 0; i2 < list.length; i2++) {
+      var b2 = list[i2];
+      var lim = (_cap[b2.kind] == null) ? 8 : _cap[b2.kind];
+      var n2 = _used[b2.kind] || 0;
+      if (n2 >= lim) continue;
+      _used[b2.kind] = n2 + 1;
+      capped.push(b2);
+    }
+    /* ---- ② 就近合并：同 kind + 方位差 < 9° + 距离差 < 量程 6% ---- */
+    var merged = [];
+    for (var i3 = 0; i3 < capped.length; i3++) {
+      var b3 = capped[i3], hit = null;
+      for (var j3 = 0; j3 < merged.length; j3++) {
+        var m3 = merged[j3];
+        if (m3.kind !== b3.kind) continue;
+        var dRel = Math.abs(((m3.rel - b3.rel) % 360 + 540) % 360 - 180);
+        var dDst = Math.abs(m3.dist - b3.dist);
+        if (dRel <= MM.CLUSTER_DEG && dDst <= range * MM.CLUSTER_FRAC) { hit = m3; break; }
+      }
+      if (hit) { hit.count = (hit.count || 1) + 1; continue; }
+      merged.push({ kind: b3.kind, label: b3.label, ci: b3.ci, dist: b3.dist, rel: b3.rel, count: 1 });
+    }
+    merged.sort(function (a, b) { return a.dist - b.dist; });
+    out.blips = merged.slice(0, MM.MAX_BLIPS);
     return out;
   };
 
