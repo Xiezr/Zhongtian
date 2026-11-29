@@ -39,14 +39,22 @@ const RAD = (d) => d * Math.PI / 180;
     ['FLY_LOW_ALT 常量', /M\.FLY_LOW_ALT = 90;/.test(src)],
     ['LAND_SINK 常量', /M\.FLY_LAND_SINK = 26;/.test(src)],
     ['贴回球面 setLength(holdR)', /pos\.setLength\(_holdR\);/.test(src)],
-    ['holdR 按 sink 推进', /_holdR -= _sink \* dt;/.test(src)],
-    ['高空 sink 公式 = 引力cos − v·sin', /var _sinkFree = \(M\.FLY_GRAV_SINK == null \? 1\.2 : M\.FLY_GRAV_SINK\) \* Math\.cos\(_p0\)/.test(src)],
-    ['pitch 重建机头', /head\.copy\(_tanH\)\.multiplyScalar\(Math\.cos\(_p0\)\)/.test(src)],
+    /* v158.66 规则变更（老板「为什么连飞行器方向自由都做不到」）：
+       旧模型把机头拆成"切向 + 俯仰角"再重建（pitch 封顶、松手回正），
+       现在 head/up 是自由姿态，俯仰就是绕 right 轴转出来的。判据改成
+       新模型的三条真身：三轴角速度斜坡 / 姿态施加 / 平飞辅助沿球面。 */
+    ['三轴角速度斜坡（偏航/俯仰/翻滚）', /fly\.rateYaw = _ramp\(fly\.rateYaw, _yawCmd\);/.test(src)
+      && /fly\.ratePitch = _ramp\(fly\.ratePitch, _pitCmd\);/.test(src)
+      && /fly\.rateRoll = _ramp\(fly\.rateRoll, _rolCmd\);/.test(src)],
+    ['姿态施加：俯仰绕 right、翻滚绕机头', /_qA\.setFromAxisAngle\(_right, fly\.ratePitch \* dt\);/.test(src)
+      && /_qA\.setFromAxisAngle\(head, fly\.rateRoll \* dt\);/.test(src)],
+    ['平飞辅助沿球面跟随', /var _follow = \(Math\.max\(0, fly\.v\) \* dt\) \/ Math\.max\(1, pos\.length\(\)\);/.test(src)
+      && /_qA|_qf/.test(src) && /setFromAxisAngle\(_right, -_follow\)/.test(src)],
     ['aimPitch 锁定值', /f\.aimPitch = pit;/.test(src)],
     ['偏航轴用当地径向', /q\.setFromAxisAngle\(rad, -yaw\)/.test(src)],
     /* v158.63 规则变更：低空不再自动着陆，改为**高度保持 + 油门换高度** */
-    ['低空高度保持带', /if \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\) \{/.test(src)],
-    ['油门换高度', /var _vr = -_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\);/.test(src)],
+    ['低空高度保持带（辅助态）', /var _thrAlt = \(_aglNow <= \(M\.FLY_LOW_ALT \|\| 90\)\)/.test(src)],
+    ['油门换高度（辅助态）', /\? \(-_thrDir \* \(M\.FLY_THR_ALT \|\| 2\.2\)\)/.test(src)],
     ['自动着陆退役', !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)],
     ['着陆时长按高度', /var _need = Math\.abs\(_r0 - _r1\) \/ Math\.max\(1, \(M\.FLY_LAND_SINK \|\| 26\)\)/.test(src)],
     ['HUD 下沉/仰角', um.indexOf('下沉') >= 0 && um.indexOf('仰角') >= 0],
@@ -102,6 +110,9 @@ const RAD = (d) => d * Math.PI / 180;
     f.v = arg.v; f.aim = null; f.aimPitch = null; f.pitch = 0;
     f.holdR = r; f.sink = 0;
     f.turnRate = 0; f.altRate = 0; f.lowOn = 0; f.parkWant = null;
+    /* v158.66：姿态自由之后，杆量与三轴角速度也必须归零 —— 否则上一条用例
+       留在屏幕边的鼠标位置会继续驱动俯仰（实测 2.2s 里"爬"了 140m）。 */
+    f.nx = 0; f.ny = 0; f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0;
     f.active = true; f.phase = 'cruise'; f.phaseT = 0;
     GAME._flyKeys = {};
     return { alt: r - 300, r };

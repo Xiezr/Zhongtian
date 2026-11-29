@@ -44,9 +44,13 @@ const ang = (a, b) => {
     ['FLY_CAM_TURN 在册', /M\.FLY_CAM_TURN = 4\.0;/.test(src)],
     ['FLY_BANK_TURN 退役', !/M\.FLY_BANK_TURN\s*=/.test(src)],
     ['FLY_AIM_RATE 退役', !/M\.FLY_AIM_RATE\s*=/.test(src)],
-    ['A=左转符号（进期望角速度）', /if \(a && !d\) _turnWant \+= _trMax;/.test(src)],
-    ['角加速度限幅', /var _trStep = \(_turnWant === 0 \? \(M\.FLY_TURN_DECAY \|\| 2\.2\) : \(M\.FLY_TURN_ACCEL \|\| 1\.5\)\) \* dt;/.test(src)],
-    ['A-D 清 aim', /if \(a \|\| d\) \{ fly\.aim = null; fly\.aimPitch = null; \}/.test(src)],
+    /* v158.66 规则变更（老板「飞行器方向自由」）：偏航从"期望角速度 + 切线"
+       改成三轴角速度斜坡，A/D 仍是 ±满舵的偏航命令，但不再清鼠标杆量
+       （操纵杆与按键可叠加；清掉等于把玩家的手从杆上掰开）。 */
+    ['A=左转符号（进期望角速度）', /if \(a && !d\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)],
+    ['角加速度斜坡（三轴共用）', /var step = \(Math\.abs\(want\) < 1e-4 \? _dec : _acc\) \* dt;/.test(src)],
+    ['A/D 不再清鼠标杆量（可叠加）', /if \(a && !d\) _yawCmd \+=/.test(src)
+      && !/if \(a \|\| d\) \{ fly\.aim = null/.test(src)],
     ['camTail 一阶跟随', /var _kC = \(M\.FLY_CAM_TURN \|\| 4\.0\) \* _dtC;/.test(src)],
     /* v158.65 规则变更（实机三轮 R1 抓出「机头 −41°，视线零跟随」）：
        机位不再直接用**切平面内**的 _tailV（那会把俯仰整个抹掉），而是先用
@@ -93,6 +97,7 @@ const ang = (a, b) => {
     f.v = arg.v; f.aim = null; f.aimPitch = null; f.pitch = 0;
     f.holdR = r; f.sink = 0; f.active = true; f.phase = 'cruise'; f.phaseT = 0;
     f.turnRate = 0; f.altRate = 0; f.lowOn = 0; f.parkWant = null;
+    f.nx = 0; f.ny = 0; f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0;   /* v158.66 */
     f.camTail = [-t[0], -t[1], -t[2]];
     GAME._flyKeys = {};
     return { alt: r - 300 };
@@ -136,8 +141,10 @@ const ang = (a, b) => {
   const sD = await sample();
   await p.keyboard.up('d');
   const dSide = sD.head[0] * s1.right[0] + sD.head[1] * s1.right[1] + sD.head[2] * s1.right[2];
-  ok('①b D 键让飞行器**右转**（right 分量为正、偏转 ≥20°）',
-    dSide > 0.05 && ang(s1.head, sD.head) >= 20,
+  /* v158.66：转向有建立时间（1.5 rad/s²），0.6s 只能到 ~11° —— 旧判据 ≥20°
+     是"按下即满舵"时代的数。方向（right 分量为正）不变，幅度按新速率重标。 */
+  ok('①b D 键让飞行器**右转**（right 分量为正、偏转 ≥9°）',
+    dSide > 0.05 && ang(s1.head, sD.head) >= 9,
     '偏转=' + ang(s1.head, sD.head).toFixed(1) + '° right分量=' + dSide.toFixed(3)
       + ' turnRate=' + sD.turnRate.toFixed(3));
 
@@ -178,13 +185,24 @@ const ang = (a, b) => {
   await p.mouse.move(CX, CY); await p.waitForTimeout(120);
   await p.mouse.move(CX + 280, CY - 120);   /* 产生 aim */
   await p.waitForTimeout(300);
-  const aimBefore = await p.evaluate(() => !!GAME.map3d._fly.aim || !!GAME.map3d._fly.turnRate);
+  const aimBefore = await p.evaluate(() => {
+    const f = GAME.map3d._fly; return { nx: Math.abs(f.nx || 0), r: f.rateYaw || 0 };
+  });
   await p.keyboard.down('a');
-  await p.waitForTimeout(260);
-  const aimAfter = await p.evaluate(() => !!GAME.map3d._fly.aim);
+  await p.waitForTimeout(320);
+  const aimAfter = await p.evaluate(() => {
+    const f = GAME.map3d._fly; return { nx: Math.abs(f.nx || 0), r: f.rateYaw || 0 };
+  });
   await p.keyboard.up('a');
-  ok('④A/D 接管方向时清掉鼠标指示（否则下一帧 aim 会把机头拉回去）',
-    aimBefore === true && aimAfter === false, 'aim/转向 ' + aimBefore + ' → aim ' + aimAfter);
+  /* v158.66 规则变更：姿态自由后鼠标是**操纵杆**（杆量 nx/ny 常驻），
+     A/D 与它可叠加 —— 旧版"A/D 清 aim"是为了防绝对指示把机头拉回去，
+     现在没有绝对指示了，清杆量反而等于抢玩家的手。 */
+  /* 鼠标在右侧 → 偏航率本来是负的；按住 A 之后必须**翻成正的**（A=左转叠加），
+     同时杆量不被清。这就是"可叠加"的可测形态（比 abs 大小更可靠）。 */
+  ok('④A/D 与鼠标可叠加：杆量不被清，偏航率被 A 从"右转"翻成"左转"',
+    aimBefore.nx > 0.2 && aimAfter.nx > 0.2 && aimBefore.r < -0.1 && aimAfter.r > 0.05,
+    '杆量 ' + aimBefore.nx.toFixed(2) + ' → ' + aimAfter.nx.toFixed(2)
+      + '，偏航率 ' + aimBefore.r.toFixed(2) + ' → ' + aimAfter.r.toFixed(2));
 
   /* ---------- ⑤ 相机落点没被打破 ---------- */
   await setLevel(60, 200);

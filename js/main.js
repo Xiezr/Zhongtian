@@ -4164,11 +4164,13 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       { s: '地面', k: 'E', c: ['KeyE'], t: '交互：开地块 / 上车 / 对话' },
       { s: '地面', k: 'F', c: ['KeyF'], t: '登机 / 下机（切换操纵对象）' },
       { s: '地面', k: 'Q', c: ['KeyQ'], t: '退出街区（街区态）' },
-      { s: '空中', k: '鼠标移动', c: [], t: '指示航向（机头缓慢追过去）' },
-      { s: '空中', k: '右键拖动', c: [], t: '改目标航向（可累计）；双击回正平飞' },
+      { s: '空中', k: '鼠标移动', c: [], t: '操纵杆：离中心越远转得越快，按住可翻筋斗' },
+      { s: '空中', k: '右键拖动', c: [], t: '朝拖动方向慢慢转（含俯仰）；双击回正平飞' },
+      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '翻滚（翻多少留多少，可倒飞）' },
       { s: '空中', k: 'W S · ↑ ↓ · ← →', c: ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown',
         'ArrowLeft', 'ArrowRight'], t: '加减速（近地面时同时是爬升 / 下降）' },
       { s: '空中', k: 'A D', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
+      { s: '空中', k: '俯仰', c: [], t: '不封顶、不自动回正：垂直爬升 / 俯冲都做得到' },
       { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
       { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
       { s: '建造', k: '左键', c: [], t: '放置手持物 / 拖刷整平' },
@@ -4364,6 +4366,10 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
         else if (_avCode === 'ArrowUp') _flyK52 = 'up';
         else if (_avCode === 'ArrowDown') _flyK52 = 'down';
         else if (/^Key[WASD]$/.test(_avCode)) _flyK52 = _avCode.charAt(3).toLowerCase();
+        /* v158.66（老板「飞行器方向自由」）：Q/E = 翻滚。写成显式比较而不是塞进
+           上面的字符类 —— 键位表自检（§628③）按字面 `KeyQ` / `KeyE` 找处理点。 */
+        else if (_avCode === 'KeyQ') _flyK52 = 'q';
+        else if (_avCode === 'KeyE') _flyK52 = 'e';
         if (!_mkAv.FOLLOW && !_mkAv._surf && _flyK52
             && !(_mkAv.DISTRICT && GAME.district && GAME.district.active)
             && !(GAME.vehicle && GAME.vehicle.mounted)) {
@@ -4462,6 +4468,7 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
          拿它判不到 ArrowLeft/Right/Up/Down（老坑复现）。 */
       var _fc52 = _c0 === 'ArrowLeft' ? 'left' : _c0 === 'ArrowRight' ? 'right'
         : _c0 === 'ArrowUp' ? 'up' : _c0 === 'ArrowDown' ? 'down'
+        : _c0 === 'KeyQ' ? 'q' : _c0 === 'KeyE' ? 'e'
         : (/^Key[WASD]$/.test(_c) ? _c.charAt(3).toLowerCase() : null);
       if (_fc52 && GAME._flyKeys) GAME._flyKeys[_fc52] = 0;
     });

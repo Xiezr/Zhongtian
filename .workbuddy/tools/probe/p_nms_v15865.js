@@ -87,6 +87,9 @@ const ang = (a, b) => {
     f.head = [fw.x, fw.y, fw.z]; f.up = [u.x, u.y, u.z];
     f.holdR = r; f.v = 0; f.sink = 0; f.altRate = 0; f.lowOn = 0;
     f.aim = null; f.aimPitch = null; f.parkWant = null; f.turnRate = 0;
+    /* v158.66：姿态自由后必须清杆量与三轴角速度 —— 否则上一条用例留在屏幕边
+       的鼠标位置会继续驱动俯仰（R2-B5b 实测"爬"了 140m）。 */
+    f.nx = 0; f.ny = 0; f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0;
     f.active = true; f.phase = 'cruise'; f.phaseT = 0; f.pitch = 0;
     f.camTail = [-fw.x, -fw.y, -fw.z];
     M._lastAct = Date.now();
@@ -228,9 +231,12 @@ const ang = (a, b) => {
   ok('R1-B2b 松舵回收：松开 A 1.1s 后角速度回落到 <0.15 rad/s（不硬停、不残留）',
     Math.abs(t3.turnRate) < 0.15, 'turnRate=' + t3.turnRate.toFixed(3));
 
-  /* B3 协调转弯：转弯时机身侧倾 */
-  ok('R1-B3 协调转弯：转向中机身滚转 > 2°（龙转耦合，不是平地摇头）',
-    bankMax > 2, 'bank=' + bankMax.toFixed(1) + '°');
+  /* B3 v158.66 规则变更：姿态自由之后，转向**不再**强行带滚转 —— 旧版那个
+     "转向中机身侧倾 30°"是假滚转（每帧被拉回径向、也不影响航向）。
+     现在滚转是玩家自己的（Q/E），所以这条改成反向证据：转弯不许偷偷改姿态。
+     真正的滚转能力由 p_free_v15866 ③/③b 验。 */
+  ok('R1-B3 转向不抢姿态：按 A 0.3s 期间机体滚转 <8°（滚转归 Q/E，不再假倾）',
+    bankMax < 8, 'bank=' + bankMax.toFixed(1) + '°');
 
   /* B4 惯性：加速后松键，速度不衰减 */
   await placeFlight(0, 900);

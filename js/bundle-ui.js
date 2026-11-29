@@ -7070,6 +7070,22 @@
   M.FLY_YAW_RATE = 0.62;   /* 转向角速度上限（rad/s ≈36°/s）：转 90° 约 2.5 秒 */
   M.FLY_TURN_ACCEL = 1.5;  /* 角加速度（rad/s²）：0 → 满舵 ≈0.42 秒 */
   M.FLY_TURN_DECAY = 2.2;  /* 无转向需求时的回收（rad/s²）：松手缓慢回正，不急停 */
+  /* ============================================================
+   * v158.66（老板「为什么连飞行器方向自由都做不到」）—— 姿态自由
+   * ------------------------------------------------------------
+   * 旧模型是"球面炮塔"：偏航只在切平面、俯仰封顶 48.7°、松手自动回平、
+   *   机体 up 被硬拉回径向。于是不能垂直爬升、不能俯冲、不能翻滚、不能倒飞。
+   * 现在 head/up 是自由正交姿态，三条轴各有角速度上限：
+   *   · 偏航 FLY_YAW_RATE（A/D 与鼠标横向）
+   *   · 俯仰 FLY_PITCH_RATE_MAX（鼠标纵向；**不封顶、不回正**，可翻筋斗）
+   *   · 翻滚 FLY_ROLL_RATE（Q/E；翻多少留多少，可倒飞）
+   * FLY_ASSIST：机头接近水平时自动贴球面（平飞不掉高也不飞出去），
+   *   一旦压杆俯仰就完全交给机头 —— 「辅助」不是「限制」。
+   * ============================================================ */
+  M.FLY_PITCH_RATE_MAX = 1.15;  /* 鼠标纵向满偏的俯仰角速度（rad/s ≈66°/s） */
+  M.FLY_ROLL_RATE = 1.9;        /* Q/E 翻滚角速度（rad/s ≈109°/s）：2 秒翻一圈 */
+  M.FLY_ASSIST = 1;             /* 平飞辅助（贴球面）总开关：0 = 纯自由飞行 */
+  M.FLY_ASSIST_LEVEL = 0.30;    /* |机头·径向| < 0.30（≈17°）才算"平飞"，才吃辅助 */
   M.FLY_PARK_RATE = 0.32;  /* 地面指引的停机转向率（rad/s ≈18°/s） */
   /* ⚠️ 必须是**一阶跟随（时间常数）**而不是限速：限速只要快过偏航率就永远
      追得上，测不出滞后（首轮 FLY_CAM_TURN=2.2 rad/s 实测残差 0.0°）。
@@ -7664,7 +7680,8 @@
     var l = !!(keys && keys.left), r = !!(keys && keys.right),
         u = !!(keys && keys.up), dn = !!(keys && keys.down),
         w = !!(keys && keys.w), s = !!(keys && keys.s),
-        a = !!(keys && keys.a), d = !!(keys && keys.d);
+        a = !!(keys && keys.a), d = !!(keys && keys.d),
+        q = !!(keys && keys.q), e = !!(keys && keys.e);   /* v158.66：Q/E 翻滚 */
     if (!fly.pos || !fly.head || !fly.vel) {
       var _dd = camO.dist;
       /* v158.52 · 启动瞬态兜底：camO.dir 在首帧 placeCamera 之前是 null，
@@ -7703,6 +7720,7 @@
     if (fly.phase === 'landed' || fly.phase === 'boarded') {
       fly.v = 0; fly.sink = 0; fly.turnRate = 0; fly.altRate = 0;
       fly.aim = null; fly.aimPitch = null;      /* v158.63：地面上不残留"目标航向" */
+      fly.rateYaw = 0; fly.ratePitch = 0; fly.rateRoll = 0; fly.nx = 0; fly.ny = 0;
       _parkTurn(dt);                            /* 地面指引：机头缓慢转向 parkWant */
       var _lp2 = _flyVec(fly.pos), _lh2 = _flyVec(fly.head).normalize();
       var _lrad2 = _lp2.clone().normalize();
@@ -7750,94 +7768,100 @@
      *   ③ 横滚只跟**真实角速度**联动（不是跟按键），松舵后角速度衰减，
      *      机身自己回正。
      * ============================================================ */
-    var _bank = fly.up ? _flyVec(fly.up).normalize() : radial.clone();
-    var _trMax = (M.FLY_YAW_RATE || 0.62);
-    /* A/D 接管方向：清掉鼠标指示，否则下一帧 aim 会把机头拉回旧方向 */
-    if (a || d) { fly.aim = null; fly.aimPitch = null; }
-    /* 当前切向（航向在切平面内的投影）—— 转向只在这个平面里发生 */
-    var _tanCur = head.clone().addScaledVector(radial, -head.dot(radial));
-    if (_tanCur.lengthSq() < 1e-8) {
-      _tanCur.crossVectors(radial, new THREE.Vector3(0, 1, 0));
-      if (_tanCur.lengthSq() < 1e-8) _tanCur.set(1, 0, 0);
-    }
-    _tanCur.normalize();
-    var _turnWant = 0;
-    if (a && !d) _turnWant += _trMax;
-    if (d && !a) _turnWant -= _trMax;
-    if (!a && !d && fly.aim) {
-      var _aim3 = _flyVec(fly.aim).normalize();
-      var _tanAim = _aim3.clone().addScaledVector(radial, -_aim3.dot(radial));
-      if (_tanAim.lengthSq() > 1e-8) {
-        _tanAim.normalize();
-        /* 有符号夹角（+ = 需要左转）：cross(当前, 目标)·径向 与绕径向正向
-           旋转同号（右手定则，与 A = 左转的既有口径一致）。 */
-        var _cr = new THREE.Vector3().crossVectors(_tanCur, _tanAim);
-        var _err = Math.atan2(_cr.dot(radial), _tanCur.dot(_tanAim));
-        /* 到位（<0.5°）就清指示：否则角速度永远是个 1e-4 量级的尾差，
-           横滚的"松舵回正"分支（_turnWant === 0）永远进不去，机身会一直歪着。 */
-        /* 到位（<0.5°）只把期望角速度归零 —— **不清 aim**：
-           aim 里还带着俯仰目标（aimPitch），清了就等于"只抬头不转向"
-           时拉杆立刻失效（p_fly_v15857 ④⑤ 实测俯仰 0.0°）。
-           横滚的"松舵回正"分支照样进得去（判据是 _turnWant === 0）。 */
-        if (Math.abs(_err) < 0.0087) {
-          _turnWant = 0;
-        } else {
-          _turnWant = Math.max(-1, Math.min(1, _err * 2.2)) * _trMax;
-        }
-      }
-    }
-    if (_turnWant > _trMax) _turnWant = _trMax;
-    if (_turnWant < -_trMax) _turnWant = -_trMax;
-    var _tr = fly.turnRate || 0;
-    var _trStep = (_turnWant === 0 ? (M.FLY_TURN_DECAY || 2.2) : (M.FLY_TURN_ACCEL || 1.5)) * dt;
-    if (_tr < _turnWant) _tr = Math.min(_turnWant, _tr + _trStep);
-    else if (_tr > _turnWant) _tr = Math.max(_turnWant, _tr - _trStep);
-    if (_tr > _trMax) _tr = _trMax;
-    if (_tr < -_trMax) _tr = -_trMax;
-    fly.turnRate = _tr;
-    if (Math.abs(_tr) > 1e-5) {
-      head.copy(_tanCur.clone().applyAxisAngle(radial, _tr * dt));
-      /* 视觉横滚跟真实角速度联动：左转左倾、右转右倾（姿态不参与方向） */
-      _bank.applyAxisAngle(head, -(_tr / _trMax) * (M.FLY_ROLL || 1.7) * dt);
-      /* 坡度上限（FLY_BANK_MAX）：长时间满舵不会越滚越倒 */
-      var _bankAng = Math.acos(Math.max(-1, Math.min(1, _bank.dot(radial))));
-      if (_bankAng > (M.FLY_BANK_MAX || 0.55)) _bank.lerp(radial, Math.min(1, 6.0 * dt));
-    } else {
-      /* 松舵：机体 up 慢慢回到径向（脚底朝星球），转回平飞 */
-      _bank.lerp(radial, Math.min(1, 0.8 * dt));
-    }
-    _bank.normalize();
-    head.normalize();
     /* ============================================================
-     * ③b v158.57：**俯仰与水平转向分离**（老板「不改变海拔时应该相对固定
-     *     高度」）。机头拆成「切向方向（往哪飞）」+「俯仰角 fly.pitch
-     *     （相对当地水平面）」，俯仰单独按 FLY_PITCH_RATE 配平：
-     *       · 有鼠标指示 → 目标俯仰 = aim 相对当地水平面的仰角；
-     *       · 松手 → 回 FLY_TRIM（≈1.15° 的配平迎角，用 v·sinθ 抵消引力）；
-     *       · 重建 head = 切向×cos(pitch) + 径向×sin(pitch)。
-     *     这样"左右转"永远留在切平面内，不会再像旧版那样一转就爬高
-     *     （诊断 C：鼠标纯水平右移，机头却抬头 37.7°）。
+     * ③ v158.66（老板「为什么连飞行器方向自由都做不到」）—— **姿态自由**
+     * ------------------------------------------------------------
+     * 旧模型是"球面炮塔"，四条硬限制叠在一起，方向永远不可能自由：
+     *   ① 偏航只在**切平面**里转（绕径向）→ 一俯仰就再也转不动；
+     *   ② 俯仰封顶 FLY_AIM_PITCH(48.7°)，垂直爬升/俯冲做不到；
+     *   ③ 松手俯仰回 FLY_TRIM(0) → 机头自己回平，握不住姿态；
+     *   ④ 机体 up 被硬拉回径向 → 只能"平地摇头"，不能翻滚、不能倒飞。
+     * 现在 head/up 是自由正交姿态：
+     *   · 偏航：A/D 与鼠标横向 → 绕**机体 up**（不是径向；倒飞时方向才对）；
+     *   · 俯仰：鼠标纵向 → 绕 right 轴，**不封顶、不自动回正**（能翻筋斗）；
+     *   · 翻滚：Q/E → 绕机头轴，翻多少留多少（能倒飞）。
+     * 三条角速度共用 v158.63 的"建立/回收"斜坡（FLY_TURN_ACCEL/DECAY），
+     *   机体仍是有质量的，不是甩镜头。
+     * 右键拖（`fly.aim`）保留：拖到哪就按最短弧慢慢转到那个**世界方向**。
      * ============================================================ */
-    var _aimPitch = (fly.aim && fly.aimPitch != null)
-      ? fly.aimPitch : (M.FLY_TRIM == null ? 0 : M.FLY_TRIM);
-    var _p0 = (fly.pitch == null) ? 0 : fly.pitch;
-    var _pr = (M.FLY_PITCH_RATE || 0.9) * dt;
-    var _dp = _aimPitch - _p0;
-    _p0 += Math.max(-_pr, Math.min(_pr, _dp));
-    fly.pitch = _p0;
-    var _tanH = head.clone().addScaledVector(radial, -head.dot(radial));
-    if (_tanH.lengthSq() < 1e-6) {
-      _tanH.crossVectors(radial, new THREE.Vector3(0, 1, 0));
-      if (_tanH.lengthSq() < 1e-6) _tanH.set(1, 0, 0);
-    }
-    _tanH.normalize();
-    head.copy(_tanH).multiplyScalar(Math.cos(_p0))
-      .addScaledVector(radial, Math.sin(_p0)).normalize();
-    /* v158.57：俯仰改了 head，机体 up 必须跟着重新正交化 —— 否则 head·up
-       不再是 0（探针 v15855⑤ 实测 0.68），HUD 的 right 基与横滚角都会偏。 */
+    var _bank = fly.up ? _flyVec(fly.up).normalize() : radial.clone();
     _bank.addScaledVector(head, -_bank.dot(head));
     if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
     _bank.normalize();
+    var _right = new THREE.Vector3().crossVectors(head, _bank);
+    if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);
+    if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
+    _right.normalize();
+
+    /* 输入 → 期望角速度（rad/s） */
+    var _yawCmd = 0, _pitCmd = 0, _rolCmd = 0, _rollCmdSign = 1;
+    if (a && !d) _yawCmd += (M.FLY_YAW_RATE || 0.62);
+    if (d && !a) _yawCmd -= (M.FLY_YAW_RATE || 0.62);
+    /* 鼠标位置 = 操纵杆：离中心越远转得越快，按住不放就会一直转（能翻筋斗）。
+       ⚠️ 与 v158.63 的"绝对指示"不同 —— 绝对指示下机头追到 66° 就停，
+          永远翻不了圈，这就是"方向不自由"的第二个来源。 */
+    if (!M._rmbLook && (fly.nx || fly.ny)) {
+      _yawCmd -= (fly.nx || 0) * (M.FLY_YAW_RATE || 0.62);
+      _pitCmd -= (fly.ny || 0) * (M.FLY_PITCH_RATE_MAX || 1.15);
+    }
+    /* 右键拖：朝目标世界方向的**最短弧**转（含俯仰，不再只有水平分量） */
+    if (fly.aim && M._rmbLook) {
+      var _wantA = _flyVec(fly.aim).normalize();
+      var _axisA = new THREE.Vector3().crossVectors(head, _wantA);
+      var _angA = Math.atan2(_axisA.length(), Math.max(-1, Math.min(1, head.dot(_wantA))));
+      if (_angA > 1e-4) {
+        _axisA.normalize();
+        var _kA = Math.min(1, _angA / 0.35);
+        _yawCmd = _axisA.dot(_bank) * (M.FLY_YAW_RATE || 0.62) * _kA;
+        _pitCmd = _axisA.dot(_right) * (M.FLY_PITCH_RATE_MAX || 1.15) * _kA;
+      } else {
+        _yawCmd = 0; _pitCmd = 0;
+      }
+    }
+    /* Q = 左滚、E = 右滚（up 往哪边倒就是往哪边滚） */
+    if (q && !e) _rolCmd -= (M.FLY_ROLL_RATE || 1.9);
+    if (e && !q) _rolCmd += (M.FLY_ROLL_RATE || 1.9);
+
+    /* 建立/回收斜坡：三条轴同一套，手感一致 */
+    var _acc = M.FLY_TURN_ACCEL || 1.5, _dec = M.FLY_TURN_DECAY || 2.2;
+    var _ramp = function (cur, want) {
+      cur = cur || 0;
+      var step = (Math.abs(want) < 1e-4 ? _dec : _acc) * dt;
+      if (cur < want) return Math.min(want, cur + step);
+      if (cur > want) return Math.max(want, cur - step);
+      return cur;
+    };
+    fly.rateYaw = _ramp(fly.rateYaw, _yawCmd);
+    fly.ratePitch = _ramp(fly.ratePitch, _pitCmd);
+    fly.rateRoll = _ramp(fly.rateRoll, _rolCmd);
+    fly.turnRate = fly.rateYaw;              /* HUD/探针沿用：偏航角速度（rad/s） */
+
+    /* 施加到姿态：偏航 → 俯仰 → 翻滚，每步重建正交基 */
+    var _qA = new THREE.Quaternion();
+    if (Math.abs(fly.rateYaw) > 1e-5) {
+      _qA.setFromAxisAngle(_bank, fly.rateYaw * dt);
+      head.applyQuaternion(_qA); _bank.applyQuaternion(_qA);
+    }
+    _right.crossVectors(head, _bank);
+    if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);
+    if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
+    _right.normalize();
+    if (Math.abs(fly.ratePitch) > 1e-5) {
+      _qA.setFromAxisAngle(_right, fly.ratePitch * dt);
+      head.applyQuaternion(_qA); _bank.applyQuaternion(_qA);
+    }
+    if (Math.abs(fly.rateRoll) > 1e-5) {
+      _qA.setFromAxisAngle(head, fly.rateRoll * dt);
+      _bank.applyQuaternion(_qA);
+    }
+    head.normalize();
+    _bank.addScaledVector(head, -_bank.dot(head));
+    if (_bank.lengthSq() < 1e-8) _bank.copy(radial).addScaledVector(head, -radial.dot(head));
+    if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
+    _bank.normalize();
+    /* 姿态角（HUD/探针）：pitch 抬头为正；rollAng = 机体 up 偏离径向多少 */
+    fly.pitch = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
+    fly.rollAng = Math.acos(Math.max(-1, Math.min(1, _bank.dot(radial))));
 
     /* ⑤ 速度瞬时对齐机头（v158.53 规则变更）：
        旧"有限追随"实测 0.5s 侧滑 20.8° —— 推了舵还往原方向飘，老板原话
@@ -7856,62 +7880,62 @@
      *   低头 → sink 变大 → 快速下降。
      * ============================================================ */
     var _holdR = (fly.holdR == null) ? pos.length() : fly.holdR;
-    /* v158.57：下限必须吃**地形高**。实机图 v15857-C 抓出：定值下限
-       R+2.7m 让飞行器在 22m 高度直接钻进山里，战舰被地形完全遮住。
-       高度只认球心距是不够的 —— 山下 22m 是空中，山上 22m 是土里。 */
     var _terr = 0;
     try {
       _terr = (M.camFloorAt ? M.camFloorAt([radial.x, radial.y, radial.z]) : 0) || 0;
     } catch (eT57) { _terr = 0; }
     /* ============================================================
-     * ⑥ v158.63（规则变更，对 v158.57 的「引力逐步下降 + 低空自动着陆」）
+     * ⑤b v158.66：高度通道分「辅助」与「自由」两种
      * ------------------------------------------------------------
-     * 老板「近地面飞行时启用自动高度保持，加速时高度缓慢爬升，减速时缓慢下降。
-     *      不自动着陆」—— 于是竖直通道分两段：
-     *   · 高空（离地 > FLY_LOW_ALT）：仍是物理式
-     *       sink = GRAV_SINK·cos(pitch) − v·sin(pitch)
-     *     平飞慢慢掉高、抬头才爬升；
-     *   · 低空（≤ FLY_LOW_ALT）：**高度保持**，竖直速率改由油门决定
-     *       sink = −油门方向 × FLY_THR_ALT（加速 → 负 sink = 爬升；
-     *                                      减速 → 正 sink = 下降；不给 → 0 = 保持）
-     *     并用一阶跟随（FLY_ALT_HOLD_K）过渡 —— 从高空落进低空带不会"啪"地
-     *     停住，减速换挡也不会突跳。
-     * ⛔ 自动着陆整条退役：低空最多贴到地形 4m 悬停，落地只由 R 触发。
+     * 姿态自由之后，高度**不能**再由 holdR 强制执行（那等于把俯仰锁回球面）。
+     *   · 辅助（机头接近水平、且没有俯仰输入）：沿球面跟随 —— 机头按 v/R
+     *     的角速度自然下压，半径不变；低空带吃油门升降偏置（沿用 v158.63
+     *     的"加速缓慢爬升 / 减速缓慢下降"），高空保持原来的"引力慢慢沉"。
+     *   · 自由（压着杆 / 已大角度）：半径完全由机头决定，想冲就冲、想爬就爬。
+     * 边界用 FLY_ASSIST_LEVEL（机头与水平面夹角 ≈17°）衔接，不会硬断。
      * ============================================================ */
-    var _sinkFree = (M.FLY_GRAV_SINK == null ? 1.2 : M.FLY_GRAV_SINK) * Math.cos(_p0)
-      - fly.v * Math.sin(_p0);
-    /* ⚠️ `_terr` 是 camFloorAt 的返回值 = **球心距**（R + 地形 + 眼高），
-       不是离地高度 —— 所以 AGL 直接减它，不能再叠一个 R（叠了会恒为负，
-       低空带就永远成立，高空也变成"高度保持"）。 */
     var _aglNow = Math.max(0, _holdR - _terr);
-    var _sink = _sinkFree;
-    if (_aglNow <= (M.FLY_LOW_ALT || 90)) {
-      /* 刚进低空带：竖直速率从"引力项"接续（= 进带前一帧的 GRAV·cos），
-         再由 FLY_ALT_HOLD_K 一阶收到"油门项" —— 于是穿过 90m 边界时高度
-         变化是连续的，不会"啪"地停住。 */
-      if (!fly.lowOn) fly.altRate = (M.FLY_GRAV_SINK == null ? 1.0 : M.FLY_GRAV_SINK) * Math.cos(_p0);
-      var _vr = -_thrDir * (M.FLY_THR_ALT || 2.2);        /* 油门项：加速 = 负 sink = 爬升 */
-      var _ka = Math.min(1, (M.FLY_ALT_HOLD_K || 2.4) * dt);
-      fly.altRate = (fly.altRate || 0) + (_vr - (fly.altRate || 0)) * _ka;
-      /* 俯仰项照旧保留：抬头仍然能爬升（否则"拉杆没反应"比掉高更难受）。
-         俯仰本身已有 FLY_PITCH_RATE 限速，不再叠斜坡。 */
-      _sink = fly.altRate - fly.v * Math.sin(_p0);
-      fly.lowOn = 1;
+    var _radV = head.dot(radial);
+    var _pitchCmdOn = Math.abs(_pitCmd) > 1e-3 || Math.abs(fly.ratePitch || 0) > 0.03;
+    var _assist = !!(M.FLY_ASSIST) && !_pitchCmdOn
+      && Math.abs(_radV) < (M.FLY_ASSIST_LEVEL || 0.30);
+    var _sink = 0;
+    if (_assist) {
+      /* 沿球面跟随：绕 right 轴把机头往下压 v·dt/r —— 平飞既不掉高也不飞出去 */
+      var _follow = (Math.max(0, fly.v) * dt) / Math.max(1, pos.length());
+      if (_follow > 1e-6) {
+        var _qf = new THREE.Quaternion().setFromAxisAngle(_right, -_follow);
+        head.applyQuaternion(_qf); _bank.applyQuaternion(_qf);
+        head.normalize();
+        _bank.addScaledVector(head, -_bank.dot(head));
+        if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
+        _bank.normalize();
+      }
+      /* ⚠️ 口径统一：altRate = **下沉率**（正 = 掉高），所以 holdR 是"减"。
+         首版写成 `_holdR +=` 而油门项又是 -thrDir → 加速反而掉高（探针⑥c 抓到）。 */
+      var _thrAlt = (_aglNow <= (M.FLY_LOW_ALT || 90))
+        ? (-_thrDir * (M.FLY_THR_ALT || 2.2))              /* 低空：油门换高度（加速=负下沉=爬升） */
+        : (M.FLY_GRAV_SINK == null ? 1.0 : M.FLY_GRAV_SINK); /* 高空：引力慢沉 */
+      fly.altRate = (fly.altRate || 0) + (_thrAlt - (fly.altRate || 0))
+        * Math.min(1, (M.FLY_ALT_HOLD_K || 2.4) * dt);
+      _holdR -= fly.altRate * dt;
+      fly.lowOn = (_aglNow <= (M.FLY_LOW_ALT || 90)) ? 1 : 0;
+      _sink = fly.altRate;                                  /* 旧口径：正值 = 下沉 */
     } else {
-      fly.lowOn = 0;
-      fly.altRate = 0;
+      /* 自由飞行：半径就是实际位置，不做任何投影 */
+      fly.lowOn = 0; fly.altRate = 0;
+      _holdR = pos.length();
+      _sink = -_radV * fly.v;
     }
-    _holdR -= _sink * dt;
-    var _rMin = Math.max(R + (M.SURF_EYE || 1.7) * 1.6, _terr + 4);
     var _rMax = M.ZOOM_MAX || R * 50;
-    var _rPre = _holdR;
-    _holdR = Math.max(_rMin, Math.min(_rMax, _holdR));
-    /* 触底/触顶：竖直速率清零，否则下一帧积压的速率会让机身抖一下 */
-    if (_holdR !== _rPre) { _sink = 0; fly.altRate = 0; }
+    if (_holdR > _rMax) { _holdR = _rMax; fly.altRate = 0; }
+    var _rMin = Math.max(R + (M.SURF_EYE || 1.7) * 1.6, _terr + 4);
+    if (_holdR < _rMin) { _holdR = _rMin; fly.altRate = 0; _sink = 0; }
     pos.setLength(_holdR);
     fly.holdR = _holdR;
     fly.sink = _sink;
-    /* v158.63：不再自动抢操纵 —— 只标"可以落了"，由 UI 提示 R，落不落玩家决定 */
+    fly.pitch = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
+    fly.assistOn = _assist ? 1 : 0;
     fly.landHint = (Math.max(0, _holdR - _terr) <= (M.FLY_LAND_HINT_ALT || 45)) ? 1 : 0;
     _commitFlight(fly, pos, head, _bank, dt);
     return !!(l || r || u || dn || w || s || a || d || fly.v);
@@ -7949,6 +7973,10 @@
       holdAlt: f.holdR == null ? null : (f.holdR - R),
       /* v158.63：转向角速度 / 竖直速率 / 低空带 / 地面指引目标 / 着陆提示 */
       turnRate: f.turnRate || 0, altRate: f.altRate || 0, lowOn: f.lowOn || 0,
+      /* v158.66：姿态自由的只读快照（杆量 / 三轴角速度 / 辅助开关） */
+      nx: f.nx || 0, ny: f.ny || 0,
+      rateYaw: f.rateYaw || 0, ratePitch: f.ratePitch || 0, rateRoll: f.rateRoll || 0,
+      assistOn: f.assistOn || 0, rollAng: f.rollAng || 0,
       /* v158.65：起飞两段式（竖直拔高 + 地形下限）只读快照 */
       takeoffLift: M.FLY_TAKEOFF_LIFT, takeoffLiftK: M.FLY_TAKEOFF_LIFT_K,
       takeoffClear: M.FLY_TAKEOFF_CLEAR,
@@ -7976,7 +8004,7 @@
        右键正在拖机头时（`_rmbLook`）由拖动独占目标，鼠标位置不再抢。 */
     if (!f.active || f.phase === 'boarded' || M._rmbLook
         || M._surf || !f.pos || !f.head) {
-      f.aim = null; f.aimPitch = null; return null;
+      f.aim = null; f.aimPitch = null; f.nx = 0; f.ny = 0; return null;
     }
     /* ⚠️ canvas 是 M.bindControls(canvas) 的**形参**，模块作用域没有它 ——
        直接引用会抛 ReferenceError 并被外层 try/catch 吞掉（探针④实测 aim 恒 null）。
@@ -7994,9 +8022,18 @@
     var ny = ((py - oy) / Math.max(1, h) - 0.5) * 2;
     var mag = Math.hypot(nx, ny);
     var dead = (M.FLY_AIM_DEAD == null ? 0.10 : M.FLY_AIM_DEAD);
-    if (mag <= dead) { f.aim = null; f.aimPitch = null; return null; }   /* 回中 = 保持航向 */
+    if (mag <= dead) {
+      f.aim = null; f.aimPitch = null;
+      f.nx = 0; f.ny = 0;                 /* v158.66：回中 = 不再给角速度（姿态保持） */
+      return null;
+    }
     /* 死区外重新标定到 0..1：刚出死区是小角度，靠边才是满偏 */
     var k = Math.min(1, (mag - dead) / Math.max(1e-6, 1 - dead)) / mag;
+    /* v158.66：**操纵杆偏移**（-1..1，边缘 = 满舵）。姿态自由必须靠它：
+       旧版只存一个绝对 aim，机头追到 66° 就停 —— 永远翻不了圈、也压不满俯仰。
+       这里存的是"杆量"，_tickFlight 每帧换算成角速度，按住就一直转。 */
+    f.nx = nx * k;
+    f.ny = ny * k;
     var yaw = nx * k * (M.FLY_AIM_MAX == null ? 1.15 : M.FLY_AIM_MAX);
     var pit = -ny * k * (M.FLY_AIM_PITCH == null ? 0.85 : M.FLY_AIM_PITCH);
     var hd = _flyVec(f.head).normalize();
@@ -8053,6 +8090,7 @@
       f.phase = 'takeoff'; f.phaseT = 0; f.v = 0; f.sink = 0;
       f.aim = null; f.aimPitch = null;
       f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
+      f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
       f.launchHead = f.head.slice();
       f.landR0 = null;
       f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
@@ -8107,6 +8145,7 @@
     if (!f || !f.active || M._surf) return false;
     if (f.phase === 'takeoff' || f.phase === 'landing') return false;
     f.phase = 'landing'; f.phaseT = 0; f.aim = null;
+    f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
     f.landR0 = f.pos ? Math.hypot(f.pos[0], f.pos[1], f.pos[2]) : (camO.dist || R * 2);
     /* v158.59：记下**降落前的水平朝向**。降落程序会把机头压向球心（−73°），
        直接用落地那一刻的 head 当停放姿态，飞行器会竖直插在地上
@@ -8217,6 +8256,7 @@
     if (f.phase !== 'landed' && f.phase !== 'dock') return false;
     f.phase = 'boarded'; f.phaseT = 0;
     f.v = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
+    f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
     f.parkWant = null;                      /* v158.63：登机即结束地面指引 */
     f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
     f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
@@ -8914,11 +8954,19 @@
       var _hd = _flyVec(M._fly.head).normalize();
       var _rad = _sp.clone().normalize();
       var _mechUp = M._fly.up ? _flyVec(M._fly.up).normalize() : _rad.clone();
-      var _camUp = _rad.clone().addScaledVector(_mechUp, (M.FLY_CAM_MIX == null ? 0.3 : M.FLY_CAM_MIX));
+      /* v158.66：翻滚自由之后，相机 up 不能永远钉在径向 —— 倒飞时画面必须
+         跟着翻，否则"机腹朝天、世界却正着"根本判断不了姿态。
+         小坡度仍只轻微倾斜（老板 v158.56「画面本身只轻微倾斜」），
+         超过 ~35° 开始把机体 up 的权重拉满（180° 时完全跟随）。 */
+      var _bkA = Math.acos(Math.max(-1, Math.min(1, _mechUp.dot(_rad))));
+      var _mixP = (M.FLY_CAM_MIX == null ? 0.3 : M.FLY_CAM_MIX)
+        + (1 - (M.FLY_CAM_MIX == null ? 0.3 : M.FLY_CAM_MIX))
+        * Math.min(1, Math.max(0, (_bkA - 0.60) / 1.20));
+      var _camUp = _rad.clone().addScaledVector(_mechUp, _mixP);
       if (_camUp.lengthSq() < 1e-8) _camUp.copy(_rad);
       _camUp.normalize();
-      /* 姿态分离的兜底：径向与机体 up 反向（倒飞）时也别让 up 退化 */
-      if (_camUp.dot(_rad) < 0) _camUp.copy(_rad);
+      /* 姿态分离的兜底：小坡度下 up 反向才算退化（倒飞是有意的，不兜） */
+      if (_camUp.dot(_rad) < 0 && _bkA < 1.2) _camUp.copy(_rad);
       /* v158.58：机位沿**滞后尾向** camTail（不是 −head）——
          A/D 转向时相机慢半拍，飞行器才会在画面里偏出去。 */
       var _tailV = M._fly.camTail ? _flyVec(M._fly.camTail) : _hd.clone().negate();
@@ -35641,7 +35689,7 @@ ui.openDuel = function (fid, moveId) {
       + '</div>'
       + _navHtml
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + '鼠标 航向 · W/S ↑↓ 加减速 · A/D 转向 · R 起降 · F 上下机</div>';
+      + '鼠标 航向（压满可翻筋斗） · W/S ↑↓ 加减速 · A/D 转向 · Q/E 翻滚 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };
@@ -46211,11 +46259,13 @@ ui.openDuel = function (fid, moveId) {
       { s: '地面', k: 'E', c: ['KeyE'], t: '交互：开地块 / 上车 / 对话' },
       { s: '地面', k: 'F', c: ['KeyF'], t: '登机 / 下机（切换操纵对象）' },
       { s: '地面', k: 'Q', c: ['KeyQ'], t: '退出街区（街区态）' },
-      { s: '空中', k: '鼠标移动', c: [], t: '指示航向（机头缓慢追过去）' },
-      { s: '空中', k: '右键拖动', c: [], t: '改目标航向（可累计）；双击回正平飞' },
+      { s: '空中', k: '鼠标移动', c: [], t: '操纵杆：离中心越远转得越快，按住可翻筋斗' },
+      { s: '空中', k: '右键拖动', c: [], t: '朝拖动方向慢慢转（含俯仰）；双击回正平飞' },
+      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '翻滚（翻多少留多少，可倒飞）' },
       { s: '空中', k: 'W S · ↑ ↓ · ← →', c: ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown',
         'ArrowLeft', 'ArrowRight'], t: '加减速（近地面时同时是爬升 / 下降）' },
       { s: '空中', k: 'A D', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
+      { s: '空中', k: '俯仰', c: [], t: '不封顶、不自动回正：垂直爬升 / 俯冲都做得到' },
       { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
       { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
       { s: '建造', k: '左键', c: [], t: '放置手持物 / 拖刷整平' },
@@ -46411,6 +46461,10 @@ ui.openDuel = function (fid, moveId) {
         else if (_avCode === 'ArrowUp') _flyK52 = 'up';
         else if (_avCode === 'ArrowDown') _flyK52 = 'down';
         else if (/^Key[WASD]$/.test(_avCode)) _flyK52 = _avCode.charAt(3).toLowerCase();
+        /* v158.66（老板「飞行器方向自由」）：Q/E = 翻滚。写成显式比较而不是塞进
+           上面的字符类 —— 键位表自检（§628③）按字面 `KeyQ` / `KeyE` 找处理点。 */
+        else if (_avCode === 'KeyQ') _flyK52 = 'q';
+        else if (_avCode === 'KeyE') _flyK52 = 'e';
         if (!_mkAv.FOLLOW && !_mkAv._surf && _flyK52
             && !(_mkAv.DISTRICT && GAME.district && GAME.district.active)
             && !(GAME.vehicle && GAME.vehicle.mounted)) {
@@ -46509,6 +46563,7 @@ ui.openDuel = function (fid, moveId) {
          拿它判不到 ArrowLeft/Right/Up/Down（老坑复现）。 */
       var _fc52 = _c0 === 'ArrowLeft' ? 'left' : _c0 === 'ArrowRight' ? 'right'
         : _c0 === 'ArrowUp' ? 'up' : _c0 === 'ArrowDown' ? 'down'
+        : _c0 === 'KeyQ' ? 'q' : _c0 === 'KeyE' ? 'e'
         : (/^Key[WASD]$/.test(_c) ? _c.charAt(3).toLowerCase() : null);
       if (_fc52 && GAME._flyKeys) GAME._flyKeys[_fc52] = 0;
     });

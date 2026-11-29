@@ -17273,7 +17273,7 @@ import './ui.js';
       + '</div>'
       + _navHtml
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + '鼠标 航向 · W/S ↑↓ 加减速 · A/D 转向 · R 起降 · F 上下机</div>';
+      + '鼠标 航向（压满可翻筋斗） · W/S ↑↓ 加减速 · A/D 转向 · Q/E 翻滚 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };
