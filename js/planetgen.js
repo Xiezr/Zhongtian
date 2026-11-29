@@ -37,6 +37,9 @@
   PG.SPEC = {
     /* L0 骨架 */
     seed: 1, radius: 300, tilt: 23, atmo: 1.0, starColor: 0xffe6b8, impact: 0,
+    /* v158.76：表面类型（js/surface.js）。放在 L0 —— 它决定地形函数本身，
+       比"海陆比/山脉"更靠上：换表面等于换一整套地貌规则。 */
+    surface: 'terran',
     /* ⛔ v158.63（老板「星球总以现实世界 12h 每自转一周自转」）：spinSec
        整条退役 —— 自转周期不再是**星球生成参数**，而是世界常量
        （map3d.SPIN_SEC = 43200s）。留着它就等于「能生成一颗不按 12h 转的星球」。 */
@@ -246,7 +249,8 @@
     var sp = {};
     ['radius', 'tilt', 'atmo', 'starColor', 'impact', 'seaFrac', 'contCount',
       'ridge', 'mountain', 'oceanDepth', 'detail', 'temp', 'tempBands', 'cloud',
-      'ecoNature', 'ecoCiv', 'ecoMood', 'ecoClassic', 'artifact'].forEach(function (k) {
+      'ecoNature', 'ecoCiv', 'ecoMood', 'ecoClassic', 'artifact',
+      'surface'].forEach(function (k) {
         if (ctx.spec[k] != null) sp[k] = ctx.spec[k];
       });
     s.setPlanet(ctx.spec.seed, sp);

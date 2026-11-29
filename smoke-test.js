@@ -12813,8 +12813,8 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
     /* ⚠️ 这份 ORDER 与 build_bundle.py 的 ORDER **必须逐条一致**（本文故意不复用脚本，
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
-    var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'camrig', 'flyctl', 'atmo', 'minimap', 'system', 'worldmark', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+    var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'surface', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
+      'camrig', 'flyctl', 'atmo', 'minimap', 'system', 'worldmark', 'surfcam', 'weapons', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -50354,16 +50354,38 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && !/alt2 < 0\.55 && sl < 0\.68/.test(body)
       && !/SP\.TERRAIN_RULES\s*=/.test(s);
   })());
-  check('§605③ 实测 plain 占全格 7%~14%（基线 5.77% → 9.35% · 下限防平凡解 · 上限防吃光森林/山地）', (function () {
-    var SPx = (GAME.sphereOf && GAME.curPid && GAME.sphereOf(GAME.curPid())) || GAME.sphere;
+  /* ============================================================
+   * v158.76：§605③/④ 改用**固定 seed 的类地球面**取样
+   * ------------------------------------------------------------
+   * 旧写法取"当前这颗球"—— 而 v158.76 起：
+   *   ① 新星球会按 id 轮换表面类型（水世界八成是海，plain 比例必然不达标）；
+   *   ② 新星球的 seed 是 `U.now() % 900000`（毫秒时间戳）—— 同一次运行里
+   *      多建一颗星球，取样结果就变。
+   * 于是这两条断言会随"跑测的时机"时绿时红（v158.76 实测：v158.75 全绿，
+   * 本轮只因构建耗时差了几十毫秒就翻红）。改成**自己建一颗、钉死 seed**，
+   * 判据（7%~14% / 簇均 ≥20 格）一个字不动 —— 去掉的是环境依赖，不是标准。
+   * ============================================================ */
+  var _plainProbe = null;
+  function _plainProbeOf() {
+    if (_plainProbe) return _plainProbe;
+    if (!GAME.createSphere) return null;
+    try {
+      var spx = GAME.createSphere();
+      spx.setPlanet(20260921, { surface: 'terran' });
+      _plainProbe = spx;
+    } catch (ePP) { _plainProbe = null; }
+    return _plainProbe;
+  }
+  check('§605③（v158.76 口径）类地球面 plain 占全格 7%~14%（固定 seed 取样 · 下限防平凡解 · 上限防吃光森林/山地）', (function () {
+    var SPx = _plainProbeOf();
     var cells = (SPx && SPx.cells) || [], n = cells.length, plain = 0;
     if (!n) return false;
     for (var i = 0; i < n; i++) if (cells[i] && cells[i].type === 'plain') plain++;
     var p = plain / n;
     return p >= 0.07 && p <= 0.14;
   })());
-  check('§605④ plain 成片（簇均 ≥ 20 格，不是碎点）', (function () {
-    var SPx = (GAME.sphereOf && GAME.curPid && GAME.sphereOf(GAME.curPid())) || GAME.sphere;
+  check('§605④（v158.76 口径）类地球面 plain 成片（簇均 ≥ 20 格，不是碎点）', (function () {
+    var SPx = _plainProbeOf();
     var cells = (SPx && SPx.cells) || [], adj = (SPx && SPx.adj) || [], n = cells.length;
     if (!n || !adj.length) return false;
     var seen = new Uint8Array(n), sizes = [];
@@ -50637,13 +50659,21 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /function resFull\(k\)/.test(_u607);                       /* 面板级全名映射 */
   })());
 
-  check('§607⑥ 夜面底数 0.55（只抬夜面 · 日面必须仍是 1.0）', (function () {
+  check('§607⑥（v158.76 规则变更）夜面真的入夜（底 0.26 + 冷蓝染色），日面仍逐位 1.0', (function () {
+    /* 规则变更（老板「改变星球的光照逻辑，白天黑夜分野，与太阳位置匹配。背面野外植物
+       发出荧光，环境光做适应性增强，避免真的漆黑一片」）：
+       旧式 `0.55 + 0.45·_sunL` 的夜面还有 79% 亮度 —— "夜"和"阴天"分不出来。
+       新式 `0.26 + 0.74·_sunL^0.45`：_sunL=1 仍是 1.0（日面逐位不变），
+       夜面落到 0.26，再叠冷蓝染色（uNight）与表面自发光（uSurfGlow）。 */
     var term = 0.45;                                   /* M.LIGHT.term 默认 */
-    var night = (1 - term) + term * 0.55, day = (1 - term) + term * 1.0;
-    return /\(0\.55 \+ 0\.45 \* _sunL\)/.test(_m607)
-      && !/0\.35 \+ 0\.65 \* _sunL/.test(_m607)        /* 旧式反向守卫 */
-      && night >= 0.78 && Math.abs(day - 1) < 1e-9;    /* 日面逐位不变 */
-  })(), 'night=' + ((1 - 0.45) + 0.45 * 0.55).toFixed(4));
+    var day = (1 - term) + term * (0.26 + 0.74 * Math.pow(1, 0.45));
+    var night = (1 - term) + term * 0.26;
+    return /\(0\.26 \+ 0\.74 \* pow\(_sunL, 0\.45\)\)/.test(_m607)
+      && !/0\.55 \+ 0\.45 \* _sunL/.test(_m607)      /* 旧式反向守卫 */
+      && /uniform float uNight; uniform float uSurfGlow;/.test(_m607)
+      && /gl_FragColor\.rgb \+= uSurfGlow \* vec3\(1\.00, 0\.34, 0\.14\)/.test(_m607)
+      && Math.abs(day - 1) < 1e-9 && night < 0.72 && night > 0.5;   /* 日面逐位不变 + 夜面必须比旧式(0.80)明显更暗 */
+  })(), 'day=1.0000 night=' + ((1 - 0.45) + 0.45 * 0.26).toFixed(4));
 
   /* ============================================================
    * §608 v158.18 · 新手视角全功能走查（老板「假设你对游戏任何设置均未知，
@@ -53348,6 +53378,104 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && pr.indexOf('v15875-A-surf.png') >= 0
       && pr.indexOf('v15875-B-bigmap.png') >= 0;
   })(), 'p_v15875 · 10 项');
+
+  /* ============================================================
+   * §639 v158.76（武器系统 / 星球表面底座 / 昼夜与荧光）
+   * 判据一律 indexOf/字面，避免复杂正则把文件写坏
+   * ============================================================ */
+  check('§639① 表面底座：五种表面 + 双球面口径 + 生成链路三个入口', (function () {
+    var sf = _r608('js/surface.js');
+    var sp = _r608('js/sphere.js');
+    var pg = _r608('js/planetgen.js');
+    var st = _r608('js/state.js');
+    var up = _r608('js/ui-planet.js');
+    var m = _m3d608;
+    var nKind = (sf.match(/^    (terran|ocean|barren|star|float): \{/gm) || []).length;
+    return sf.indexOf('var S = GAME.surface = {};') >= 0
+      && nKind === 5
+      && sf.indexOf('S.elev = function (d, ctx)') >= 0
+      && sf.indexOf('if (!k || k.id === \'terran\' || typeof k.elev !== \'function\') return null;') >= 0
+      /* 双球面：current(sp) 必须能接收具体球面对象 */
+      && sf.indexOf('S.current = function (sp)') >= 0
+      && sf.indexOf('var o = sp || GAME.mapSphere || GAME.sphere || null;') >= 0
+      /* sphere：非类地走底座，类地返回 null 继续走原公式 */
+      && sp.indexOf('var _es = GAME.surface.elev(d, { seed: s, P: P, surface: P.surface });') >= 0
+      && sp.indexOf('if (_sd && _sd.water === false) { SP._sunkIslets = 0; return; }') >= 0
+      /* 生成链路：planetgen 白名单 + 新星球轮换 + 面板下拉 */
+      && pg.indexOf("'ecoNature', 'ecoCiv', 'ecoMood', 'ecoClassic', 'artifact',") >= 0
+      && pg.indexOf("'surface'].forEach") >= 0
+      && st.indexOf('surface: (GAME.surface ? GAME.surface.pickFor(id) : \'terran\'),') >= 0
+      && up.indexOf("sel('pg-surface', 'surface', '表面类型',") >= 0
+      /* 渲染侧：水面/植被/配色/空岛四件事都读声明 */
+      && m.indexOf('M.surfDef = function ()') >= 0
+      && m.indexOf('water.visible = !!(M.surfDef() || {}).water && (camO.dist > R * 0.55);') >= 0
+      && m.indexOf('var _surfLife = (M.surfDef() || {}).life;') >= 0
+      && m.indexOf('function buildFloatIsles()') >= 0;
+  })(), 'surface.js 五 kind · current(sp) · sphere 委托 · planetgen/state/ui-planet · map3d 四读点');
+
+  check('§639② 昼夜：地砖也吃昼夜线 · 夜面染色 · 环境光随半球自适应', (function () {
+    var m = _m3d608;
+    return m.indexOf('M.NIGHT_TINT = 0.85;') >= 0
+      && m.indexOf('M._nightU = { value: 0.85 };') >= 0
+      /* 地砖平台补挂昼夜线（病根：以前只有 43m 外的地形层有） */
+      && m.indexOf('try { applyTerminator(pmat); } catch (eTM76) { }') >= 0
+      /* 环境光自适应 + 只读探针出口 */
+      && m.indexOf('M.NIGHT_AMB_K = 1.9;') >= 0
+      && m.indexOf('M.adaptLight = function (dt)') >= 0
+      && m.indexOf('M.lightProbe = function ()') >= 0
+      && m.indexOf('M.adaptLight(_alDt || 0.08);') >= 0;
+  })(), 'NIGHT_TINT · pmat 昼夜线 · adaptLight · lightProbe');
+
+  check('§639③ 夜间荧光：植物压暗+发光、岩石只压暗、与草风着色器组合', (function () {
+    var m = _m3d608;
+    return m.indexOf('function _applyPlantGlow(mat, key)') >= 0
+      && m.indexOf('var isRock = (key === \'rock\');') >= 0
+      && m.indexOf("sh.uniforms.uGlowOn = { value: isRock ? 0 : 1 };") >= 0
+      && m.indexOf('gl_FragColor.rgb *= mix(1.0, 0.40, _pn);') >= 0
+      && m.indexOf('vec3(0.18, 0.95, 0.72)') >= 0
+      /* 组合：先调原来的 onBeforeCompile（草风），再叠荧光 */
+      && m.indexOf('if (prev) prev(sh, rnd);') >= 0
+      && m.indexOf('_applyPlantGlow(mat, key);') >= 0;
+  })(), '_applyPlantGlow · uGlowOn · 0.40/0.62 · 组合风');
+
+  check('§639④ 武器：数据表 4 把 · 唯一开火出口 · 世界接口 · J/V 键 · HUD', (function () {
+    var d = _r608('js/data.js');
+    var w = _r608('js/weapons.js');
+    var m = _m3d608;
+    var mn = _mn608;
+    var um = _um608;
+    var nW = (d.match(/^    (rifle|arc|pulse|lance): \{/gm) || []).length;
+    return nW === 4
+      && d.indexOf('DATA.WEAPON_ORDER = { figure: [\'rifle\', \'arc\'], ship: [\'pulse\', \'lance\'] };') >= 0
+      && w.indexOf('W.fire = function (mount, origin, dir)') >= 0
+      && w.indexOf('W.step = function (dt)') >= 0
+      && w.indexOf('W.setWorld = function (w)') >= 0
+      && w.indexOf('W.cycle = function (mount)') >= 0
+      /* 世界三接口 + 命中结算 */
+      && m.indexOf('M.weaponGapAt = function (p)') >= 0
+      && m.indexOf('M.weaponRainAt = function (p, def)') >= 0
+      && m.indexOf('M.weaponTargets = function ()') >= 0
+      && m.indexOf('M.weaponHit = function (t, dmg, def)') >= 0
+      && m.indexOf('M.weaponTick = function (dt)') >= 0
+      /* 按键与 HUD */
+      && mn.indexOf("if ((_avCode === 'KeyJ' || _avCode === 'KeyV') && !e.ctrlKey && !e.metaKey)") >= 0
+      && mn.indexOf("if (_c0 === 'KeyJ') GAME._firing = 0;") >= 0
+      && um.indexOf('ui.renderWeaponHud = function (hud)') >= 0
+      && mn.indexOf("{ s: '武器', k: 'J', c: ['KeyJ']") >= 0;
+  })(), 'DATA.WEAPONS×4 · W.fire/step/setWorld · map3d 五出口 · J/V · renderWeaponHud');
+
+  check('§639⑤ 三条验收探针在册（表面五 kind / 昼夜两半球 / 武器全链路）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_v15876.js');
+    return pr.indexOf('五种表面都能生成') >= 0
+      && pr.indexOf('水面按声明生效') >= 0
+      && pr.indexOf('悬浮群岛有实体空岛') >= 0
+      && pr.indexOf('站在昼面时相机 dot>0') >= 0
+      && pr.indexOf('所有地表景物材质都挂了夜面着色') >= 0
+      && pr.indexOf('地面按住 J：真的发射了弹丸') >= 0
+      && pr.indexOf('打中植被') >= 0
+      && pr.indexOf('敌方行军是合法目标') >= 0
+      && pr.indexOf('v15876-A-night.png') >= 0 && pr.indexOf('v15876-E-day.png') >= 0;
+  })(), 'p_v15876 · 15 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

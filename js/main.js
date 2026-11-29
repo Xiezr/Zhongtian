@@ -4167,6 +4167,9 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
       /* v158.75（老板「M 键三档轮转」） */
       { s: '地图', k: 'M', c: ['KeyM'], t: '地图三档：无 → 小地图 → 大地图（只用一个键轮转）' },
+      /* v158.76（老板「建立武器库及资产，建立操纵方式」） */
+      { s: '武器', k: 'J', c: ['KeyJ'], t: '开火（按住连发；地面用随身武器，登机后自动切舰载武器）' },
+      { s: '武器', k: 'V', c: ['KeyV'], t: '切换当前槽位的武器（随身 / 舰载 各两把）' },
       { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
         'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
       /* v158.73（老板「增加人物动作：空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」） */
@@ -4323,6 +4326,34 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       var _mkAv = GAME.map3d;
       if (_mkAv && _mkAv.PLAYER_AVATAR && ui.view === 'map') {
         var _avCode = e.code || '';
+        /* ============================================================
+         * v158.76（老板「增加武器系统 …… 建立操纵方式」）
+         * ------------------------------------------------------------
+         * J = 开火（**按住连发**：置位 GAME._firing，由 map3d.weaponTick 每帧读，
+         *     冷却由武器层兜住 —— 靠 keydown 的 OS 重复率会时快时慢，手感不对）；
+         * V = 切换本槽位武器（人物槽 / 舰载槽各两把）。
+         * 放在最前面：武器与"在地面还是空中"无关，只看当前在哪个槽位。
+         * 空格/Shift 那条在后面 —— J/V 不参与走动，互不影响。
+         * ============================================================ */
+        if ((_avCode === 'KeyJ' || _avCode === 'KeyV') && !e.ctrlKey && !e.metaKey) {
+          var _tnW = (e.target && e.target.tagName) || '';
+          if (_tnW !== 'INPUT' && _tnW !== 'TEXTAREA' && _tnW !== 'SELECT') {
+            if (_avCode === 'KeyJ') {
+              GAME._firing = 1;
+              if (!GAME.weapon || !GAME.weapon.hudOf) { /* 武器模块缺失：静默 */ }
+            } else if (!e.repeat && GAME.weapon && GAME.weapon.cycle) {
+              var _mountW = (GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()) ? 'ship' : 'figure';
+              var _cw = GAME.weapon.cycle(_mountW);
+              if (ui.toast) {
+                ui.toast(_cw.ok
+                  ? ('🔧 ' + (_mountW === 'ship' ? '舰载' : '随身') + '：' + _cw.name)
+                  : _cw.msg);
+              }
+            }
+            e.preventDefault();
+            return;
+          }
+        }
         /* ⛔ v158.20（老板「去掉人物模式 · 只提示人物位置」）：`Tab → setFollow(!FOLLOW)`
            整条退役 —— "人物视角"不再是玩家要切的一个模式。现在点地图就让小人真的走过去
            （map3d.walkTo / stepWalkTo），地图上一直有小人标着位置。 */
@@ -4533,6 +4564,8 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       if (/^Key[WASD]$/.test(_c) && GAME._keys) GAME._keys[_c.charAt(3).toLowerCase()] = 0;
       /* v158.73：Shift 松开要清疾跑位（否则松手还在跑） */
       if ((_c0 === 'ShiftLeft' || _c0 === 'ShiftRight') && GAME._keys) GAME._keys.shift = 0;
+      /* v158.76：J 松开要停火（按住连发，松手必须立刻停） */
+      if (_c0 === 'KeyJ') GAME._firing = 0;
       /* v158.2（P2）：街区态按键独立清，不借 GAME._keys —— 两级开关键状态互不串线 */
       if (/^Key[WASD]$/.test(_c) && GAME.district && GAME.district.keys) {
         GAME.district.keys[_c.charAt(3).toLowerCase()] = 0;

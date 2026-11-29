@@ -1,4 +1,4 @@
-/*! Deepseekdb bundle-core — 第 1/3 包（65 个模块）
+/*! Deepseekdb bundle-core — 第 1/3 包（67 个模块）
  *  由 .workbuddy/tools/patch/build_bundle.py 生成，请勿手改。
  *  ⚠️ 三包必须按 core → war → ui 顺序加载（window.GAME 全局共享）。 */
 /* ---- core.js ---- */
@@ -1070,6 +1070,57 @@ window.GAME = window.GAME || {};
               ] } },
   };
   DATA.EXT_BUILD_ORDER = ['farm', 'forest', 'quarry', 'mine'];
+
+  /* ============================================================
+   * v158.76 · 武器库（老板「增加武器系统：飞行器武器 + 人物武器。
+   *   建立武器库及资产，建立操纵方式」）
+   * ------------------------------------------------------------
+   * 为什么单独一张表：武器是**数据**（伤害/射速/弹速/射程/弹匣），
+   * 逻辑只有一条出口（js/weapons.js 的 W.fire）。加一把枪 = 加一条数据，
+   * 不动任何渲染/命中代码。
+   *
+   * 字段口径（全部是"玩家能感知"的量，不是内部参数）：
+   *   mount    figure=人物 / ship=飞行器（决定谁能用、挂在哪）
+   *   dmg      单发伤害（对景物 = 摧毁阈值；对行军 = dmg×TUNE.killPerDmg 人）
+   *   rate     每秒发射数
+   *   speed    弹速（m/s）—— 决定"打出去是瞬到还是要追"
+   *   range    有效射程（m）—— 超过就自行消散（不做无限远的流弹）
+   *   spread   散布（弧度）—— 0 = 指哪打哪
+   *   ammo     一个弹匣几发；reload 换弹秒数
+   *   color/size/trail  —— 渲染用（弹体颜色 / 粗细 / 拖尾长度倍率）
+   * ============================================================ */
+  DATA.WEAPONS = {
+    /* ---- 人物武器（步行时按 J 开火） ---- */
+    rifle: {
+      id: 'rifle', name: '脉冲步枪', icon: '🔫', mount: 'figure',
+      dmg: 9, rate: 4.5, speed: 190, range: 220, spread: 0.010,
+      ammo: 40, reload: 1.6, color: 0x9fe8ff, size: 0.10, trail: 1.0,
+      note: '基础连发，弹道快、散布小 —— 点树点石头够用'
+    },
+    arc: {
+      id: 'arc', name: '电弧枪', icon: '⚡', mount: 'figure',
+      dmg: 4, rate: 9, speed: 150, range: 120, spread: 0.055,
+      ammo: 120, reload: 1.2, color: 0x7fe3ff, size: 0.07, trail: 0.7,
+      note: '射速高、散布大、射程短 —— 近身清一片'
+    },
+    /* ---- 飞行器武器（登机后按 J 开火） ---- */
+    pulse: {
+      id: 'pulse', name: '舰载脉冲炮', icon: '🚀', mount: 'ship',
+      dmg: 14, rate: 5, speed: 320, range: 520, spread: 0.006,
+      ammo: 200, reload: 2.2, color: 0xffd479, size: 0.22, trail: 1.4,
+      note: '机头正前，弹速快，适合低空扫射'
+    },
+    lance: {
+      id: 'lance', name: '轨道长矛', icon: '🎯', mount: 'ship',
+      dmg: 60, rate: 0.8, speed: 520, range: 900, spread: 0,
+      ammo: 16, reload: 3.0, color: 0xff7ad9, size: 0.30, trail: 2.2,
+      note: '单发重炮，慢但一发打断一片；散布为 0'
+    }
+  };
+  DATA.WEAPON_ORDER = { figure: ['rifle', 'arc'], ship: ['pulse', 'lance'] };
+  /* 命中换算：1 点伤害 = 多少人马。定这个数而不是"每发杀人"，
+     是为了让"轻武器打不动重甲"这类差别能只靠数据表达。 */
+  DATA.WEAPON_TUNE = { killPerDmg: 12, maxProj: 64, propHp: 1 };
 
   /* ============================================================
    * 城外资源建筑自带的**露天堆场容量**（v89.141 建 · v89.148 改口径 · 老板 1）
@@ -8537,7 +8588,13 @@ window.GAME = window.GAME || {};
     var _env = (id === 1 || !_eo.length) ? 'none' : _eo[(id - 2) % _eo.length];
     var p = { id: id, name: opts.name || (id === 1 ? '老家' : ('星球 ' + id)), seed: (opts.seed != null ? (opts.seed | 0) : ((U.now() % 900000) || 1)),
       env: _env,
+      /* v158.76：新星球轮换**表面类型**（老家 = 类地，第 2 颗起按 surface.ORDER 轮）。
+         玩家在生成面板里显式选了表面时以玩家为准（opts.params.surface 优先）。 */
+      surface: (GAME.surface ? GAME.surface.pickFor(id) : 'terran'),
       params: opts.params || (GAME.sphere && GAME.sphere.PLANET ? { seaFrac: GAME.sphere.PLANET.seaFrac, ridge: GAME.sphere.PLANET.ridge, detail: GAME.sphere.PLANET.detail, temp: GAME.sphere.PLANET.temp } : { seaFrac: 0.45, ridge: 1.5, detail: 0.7, temp: 1.0 }) };
+    /* 表面类型落到 params 上（真正驱动地形的是 SP.PLANET.surface） */
+    p.params = p.params || {};
+    if (p.params.surface == null) p.params.surface = p.surface;
     ps.push(p);
     return p;
   };
@@ -29662,6 +29719,233 @@ window.GAME = window.GAME || {};
   /* 距离（曼哈顿） */
 })();
 
+/* ---- surface.js ---- */
+/* ============================================================
+ * js/surface.js —— 星球表面底座（v158.76）
+ * ------------------------------------------------------------
+ * 老板原话（v158.73 第 5 条）：
+ *   「完善星球架构底座，为不同类型的星球渲染建立共同底座。某些独特星体，
+ *     什么恒星红巨星、悬浮星球（很多空岛）、水上星球，等等。梳理当前星球的
+ *     生成机制，以便挂载不同的"表面"。」
+ *
+ * 为什么要有这一层
+ * ----------------
+ * 以前"一颗星球长什么样"是一段写死的数学（sphere.sphElev：大陆场 + 山脉 + 细节），
+ * 于是**所有星球都是类地星球**：换了 seed 只是换了一块大陆的形状，
+ * 但"水/陆/山/树"这套规则本身从来没变过。
+ *
+ * 这一层把"表面"抽成一份**声明**（S.KINDS 里的五条），每条只回答四个问题：
+ *   ① elev(d, ctx)  —— 这个方向的地面有多高（相对海平面，单位=地形层）
+ *   ② water         —— 有没有水（false 时 map3d 不画水面、不判湖）
+ *   ③ life          —— 长不长草木（false 时地表不撒树/草，省一半实例）
+ *   ④ tint          —— 配色偏移（乘在既有地类色上，不改地类表）
+ * 渲染侧（map3d）只读这份声明，**不再关心是哪种星球**。
+ *
+ * 纪律
+ * ----
+ *   · 类地（terran）**必须逐位沿用 sphere 原公式** —— 老档、老断言、老截图全都
+ *     建立在"这颗球长这样"上。所以 terran 的 elev 返回 null，调用方走原路径。
+ *   · 纯函数：只吃 (方向, seed, 参数)，不读 state、不写 state。jsdom 可跑、可断言。
+ *   · 确定性：同一 seed + 同一 kind，任何机器上算出来都一样（自己实现噪声，
+ *     不依赖 sphere 内部缓存）。
+ * ============================================================ */
+(function () {
+  'use strict';
+  var GAME = window.GAME = window.GAME || {};
+  var S = GAME.surface = {};
+
+  /* ============================================================
+   * 一、确定性噪声（自带，不借 sphere）
+   * ------------------------------------------------------------
+   * 为什么自己写：surface 要能被"还没 build 的球面"调用（星图/生成器预演），
+   * 而 sphere 的 fbm3 依赖它自己的 seed 缓存与 _seedOverride。
+   * 这里只吃 (x,y,z,seed)，纯函数。
+   * ============================================================ */
+  function h3(i, j, k, seed) {
+    var x = (i | 0) * 374761393 + (j | 0) * 668265263 + (k | 0) * 2147483647 + (seed | 0) * 1274126177;
+    x = (x ^ (x >>> 13)) >>> 0;
+    x = (x * 1274126177) >>> 0;
+    x = (x ^ (x >>> 16)) >>> 0;
+    return x / 4294967296;
+  }
+  function fade(t) { return t * t * (3 - 2 * t); }
+  /* 三维值噪声（三线性插值 + smoothstep） */
+  function vnoise(x, y, z, seed) {
+    var xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    var xf = fade(x - xi), yf = fade(y - yi), zf = fade(z - zi);
+    function c(dx, dy, dz) { return h3(xi + dx, yi + dy, zi + dz, seed); }
+    var x00 = c(0, 0, 0) + (c(1, 0, 0) - c(0, 0, 0)) * xf;
+    var x10 = c(0, 1, 0) + (c(1, 1, 0) - c(0, 1, 0)) * xf;
+    var x01 = c(0, 0, 1) + (c(1, 0, 1) - c(0, 0, 1)) * xf;
+    var x11 = c(0, 1, 1) + (c(1, 1, 1) - c(0, 1, 1)) * xf;
+    var y0 = x00 + (x10 - x00) * yf;
+    var y1 = x01 + (x11 - x01) * yf;
+    return y0 + (y1 - y0) * zf;
+  }
+  function fbm(d, freq, seed, oct) {
+    var sum = 0, amp = 0.5, f = freq, norm = 0;
+    oct = oct || 4;
+    for (var i = 0; i < oct; i++) {
+      sum += vnoise(d[0] * f + 11.3, d[1] * f + 7.7, d[2] * f + 3.1, seed + i * 977) * amp;
+      norm += amp; amp *= 0.52; f *= 2.07;
+    }
+    return sum / norm;                       /* 0..1 */
+  }
+  S.h3 = h3; S.vnoise = vnoise; S.fbm = fbm;
+
+  /* ============================================================
+   * 二、五种表面
+   * ------------------------------------------------------------
+   * 每个 kind：
+   *   id / name / icon   —— 文案（星球生成面板、体检报告都读它）
+   *   elev(d, ctx)       —— 地面高程（terran 返回 null = 走 sphere 原公式）
+   *   water / life       —— 有没有水 / 长不长草木
+   *   tint               —— 地类配色乘子（1 = 不变）
+   *   glow               —— 地表自发光强度（0 = 不自发光；红巨星 >0）
+   *   islands            —— 是否要在地表上方再放一批悬浮空岛
+   *   note               —— 一句话玩法说明（给玩家看的，不是给代码看的）
+   * ============================================================ */
+  S.KINDS = {
+    /* ---- 类地：与既有星球**逐位一致** ---- */
+    terran: {
+      id: 'terran', name: '类地', icon: '🌍',
+      water: true, life: true, glow: 0, islands: false,
+      tint: [1, 1, 1],
+      note: '海陆山俱全，草木正常生长 —— 老家的样子',
+      elev: function () { return null; }      /* null = 交给 sphere 原公式 */
+    },
+
+    /* ---- 水世界：八成是海，岛链零星 ---- */
+    ocean: {
+      id: 'ocean', name: '水世界', icon: '🌊',
+      water: true, life: true, glow: 0, islands: false,
+      tint: [0.80, 1.00, 1.18],
+      note: '几乎没有大陆，只有岛链；水面占绝对多数，船比车有用',
+      elev: function (d, ctx) {
+        var sd = ctx.seed;
+        var base = fbm(d, 2.2, sd + 401, 4);
+        /* 岛：把噪声的高分位抬起来 —— 只有 8% 左右的方向会冒出水面 */
+        var n2 = fbm(d, 3.1, sd + 733, 3);
+        /* 阈值 0.62：fbm 的分布集中在 0.5 附近，0.70 只会冒出几个"小土包"
+           （实测 400 个方向最高只有 0.72 = 19m）—— 改成 0.62 + 幂 1.2 才有"岛链" */
+        var isl = Math.max(0, n2 - 0.62);
+        var e = -0.66 + base * 0.92 + Math.pow(isl, 1.2) * 26;
+        /* 极地冰盖：给"水世界"一点轮廓（不然全是水看不出球） */
+        if (Math.abs(d[1]) > 0.86) e += (Math.abs(d[1]) - 0.86) * 6;
+        return Math.max(-0.6, e);
+      }
+    },
+
+    /* ---- 荒漠岩球：无水、无草木，脊状高地 ---- */
+    barren: {
+      id: 'barren', name: '荒漠岩球', icon: '🏜',
+      water: false, life: false, glow: 0, islands: false,
+      tint: [1.26, 0.96, 0.70],
+      note: '没有水也没有植被；只有岩脊与风蚀沟，昼夜温差极大',
+      elev: function (d, ctx) {
+        var sd = ctx.seed;
+        var r = 1 - Math.abs(2 * fbm(d, 1.9, sd + 211, 4) - 1);
+        var dune = fbm(d, 7.0, sd + 557, 2);
+        var e = 0.10 + r * r * 2.6 + (dune - 0.5) * 0.30;
+        return Math.max(0.02, e);
+      }
+    },
+
+    /* ---- 红巨星残骸：地壳裂开、岩浆自发光 ---- */
+    star: {
+      id: 'star', name: '红巨星残骸', icon: '☀',
+      water: false, life: false, glow: 0.85, islands: false,
+      tint: [1.62, 0.66, 0.36],
+      note: '冷却中的红巨星：地表是裂开的岩浆壳，夜面自己发暗红的光',
+      elev: function (d, ctx) {
+        var sd = ctx.seed;
+        /* 裂缝：正弦条纹 + 噪声扰动 → 成片的"板"与"沟" */
+        var warp = fbm(d, 2.4, sd + 61, 3) - 0.5;
+        var seam = Math.abs(Math.sin((d[0] * 3.1 + d[1] * 2.3 + d[2] * 1.7 + warp * 4.0) * 2.2));
+        var plate = 1 - Math.pow(1 - seam, 0.55);          /* 0 沟 → 1 板 */
+        var e = 0.22 + plate * 1.9 + (fbm(d, 8.0, sd + 907, 2) - 0.5) * 0.22;
+        return Math.max(0.04, e);
+      }
+    },
+
+    /* ---- 悬浮群岛：成片的"台地"，中间是深沟；地表上方另有空岛 ---- */
+    float: {
+      id: 'float', name: '悬浮群岛', icon: '🪨',
+      water: false, life: true, glow: 0.10, islands: true,
+      tint: [0.88, 1.02, 1.16],
+      note: '重力异常：地面碎成一块块台地，头顶还浮着一层空岛',
+      elev: function (d, ctx) {
+        var sd = ctx.seed;
+        var n = fbm(d, 1.7, sd + 313, 4);
+        /* 量化成六级台地：台阶感来自 floor（round 会把 0.2 抬到 0.25，最低一级永远不出现） */
+        var q = Math.floor(n * 6) / 6;
+        var e = 0.14 + q * 2.4 + (fbm(d, 9.0, sd + 1201, 2) - 0.5) * 0.18;
+        /* 台地之间是**深沟**：低分位按比例往下挖（不是只挖一档 —— 那样只有一条沟） */
+        if (q < 0.50) e -= (0.50 - q) * 2.6;
+        return Math.max(0.02, e);
+      }
+    }
+  };
+  /* 新星球按这个顺序轮换表面类型（老家固定 terran） */
+  S.ORDER = ['terran', 'ocean', 'barren', 'star', 'float'];
+  S.DEFAULT = 'terran';
+
+  S.normalize = function (id) {
+    id = String(id == null ? '' : id);
+    return S.KINDS[id] ? id : S.DEFAULT;
+  };
+  /* 从"星球 / params / SP.PLANET"里取表面类型 —— 一个入口，三种入参都认 */
+  S.kindOf = function (x) {
+    if (x && typeof x === 'object') {
+      if (x.surface) return S.normalize(x.surface);
+      if (x.params && x.params.surface) return S.normalize(x.params.surface);
+      if (x.kind && S.KINDS[x.kind]) return S.normalize(x.kind);
+      return S.DEFAULT;
+    }
+    return S.normalize(x);
+  };
+  S.of = function (x) { return S.KINDS[S.kindOf(x)]; };
+  /* 某颗球面对象的表面（默认 = **被渲染的那颗**：mapSphere）
+     ⚠️ 这个区分是必须的：本项目有**两个球面实例**（逻辑 `GAME.sphere` /
+     地图 `GAME.mapSphere`）。渲染读的永远后者 —— 只读 GAME.sphere 会出现
+     "地表说是荒漠、格子还是上一颗星球的海"（v158.76 实测踩到）。 */
+  S.ofPlanet = function (P) { return S.of(P && P.surface); };
+  S.current = function (sp) {
+    var o = sp || GAME.mapSphere || GAME.sphere || null;
+    return S.ofPlanet(o && o.PLANET);
+  };
+  S.currentKind = function () { return S.current().id; };
+
+  /* 地面高程：只有非类地会真的算；类地返回 null 让调用方走原公式 */
+  S.elev = function (d, ctx) {
+    var k = S.of(ctx && ctx.surface);
+    if (!k || k.id === 'terran' || typeof k.elev !== 'function') return null;
+    return k.elev(d, ctx || {});
+  };
+
+  /* 一种"给玩家看"的摘要（星球生成面板 / 体检报告共用） */
+  S.lineOf = function (id) {
+    var k = S.of(id);
+    return k.icon + ' ' + k.name + ' —— ' + k.note
+      + '（水：' + (k.water ? '有' : '无') + ' · 植被：' + (k.life ? '有' : '无') + '）';
+  };
+  /* 生成新星球时轮换一面（按 id 递增，确定性） */
+  S.pickFor = function (id) {
+    var n = Math.max(1, id | 0);
+    if (n === 1) return S.DEFAULT;                     /* 老家永远是类地 */
+    return S.ORDER[(n - 1) % S.ORDER.length];
+  };
+  /* 唯一写入口：把某颗星球的表面类型改掉（改完要 weight：重建球面由调用方负责） */
+  S.setKind = function (planet, kind) {
+    if (!planet || typeof planet !== 'object') return { ok: false, msg: '没有星球' };
+    var id = S.normalize(kind);
+    planet.params = planet.params || {};
+    planet.params.surface = id;
+    planet.surface = id;
+    return { ok: true, kind: id, planet: planet };
+  };
+})();
+
 /* ---- sphere.js ---- */
 /* ============================================================
  * sphere.js — **球面世界内核**（纯 JS · 无 THREE · 逻辑与渲染共用 SSOT）
@@ -29721,7 +30005,12 @@ window.GAME = window.GAME || {};
     /* L3 生态标签（3 轴 + 经典）*/
     ecoNature: '', ecoCiv: '', ecoMood: '', ecoClassic: '',
     /* L4 游戏性 */
-    artifact: ''            /* 奇观 */
+    artifact: '',           /* 奇观 */
+    /* v158.76：表面类型（js/surface.js 的 S.KINDS）—— 决定地形函数/水/植被/配色。
+       为什么挂在 PLANET 上：setPlanet 会把 params 合并进来，于是"换一颗星球"
+       等于"换一份表面"，不需要任何额外接口；同时 `_pverOf` 会把它算进版本串，
+       切类型时球面自动重建。 */
+    surface: 'terran'
   };
 
   function mw() { return (GAME.DATA && GAME.DATA.MAP_W) || 500; }
@@ -29834,6 +30123,17 @@ window.GAME = window.GAME || {};
   function sphElev(d) {
     var s = seed3();
     var P = SP.PLANET || {};
+    /* ============================================================
+     * v158.76：**表面底座**的唯一挂载点
+     * ------------------------------------------------------------
+     * 非类地表面（水世界 / 荒漠岩球 / 红巨星残骸 / 悬浮群岛）走 surface.js
+     * 各自的高程函数，直接返回；类地（terran）返回 null → 继续走下面这段
+     * 从 v90.81 起就没变过的原公式，保证老档/老截图/老断言逐位不变。
+     * ============================================================ */
+    if (GAME.surface && GAME.surface.elev) {
+      var _es = GAME.surface.elev(d, { seed: s, P: P, surface: P.surface });
+      if (_es != null) return Math.max(-0.6, _es);
+    }
     var cont = contField(d, s);                           /* 大陆场（含 N 块掩膜；与 seaLevel 同源）*/
     var sea = seaLevel();
     var land = Math.max(0, cont - sea);
@@ -30188,6 +30488,13 @@ window.GAME = window.GAME || {};
      *   野地等级按"离类型边界多远"算，淹没晚了就会给已经不存在的岛评等级。
      * ============================================================ */
     (function _sinkIslets() {
+      /* v158.76：**没有水的表面不沉岛** —— 这条规则的前提是"四周是海"。
+         荒漠岩球 / 红巨星 / 悬浮群岛上没有海，把零散小块改判 lake 会：
+         ① 出现蓝斑（water 关掉后只剩"一块深色地"）；② `cellType` 判出 lake
+         导致资源/营地/散布全部按"水面"处理（实测 barren 冒出 12 个 lake 格）。 */
+      /* 传自己（这颗正在 build 的球面）—— 不能读默认的"正在渲染那颗" */
+      var _sd = (GAME.surface && GAME.surface.current) ? GAME.surface.current(SP) : null;
+      if (_sd && _sd.water === false) { SP._sunkIslets = 0; return; }
       var maxN = (SP.ISLET_MAX == null ? 6 : SP.ISLET_MAX);
       var seen = new Uint8Array(nv), sink = [];
       for (var a = 0; a < nv; a++) {
@@ -40650,6 +40957,279 @@ if (GAME.reg) {
   if (typeof module !== 'undefined' && module.exports) module.exports = M;   /* 单测直取 */
 })(typeof GAME !== 'undefined' ? GAME : (typeof window !== 'undefined' ? window : globalThis));
 
+/* ---- weapons.js ---- */
+/* ============================================================
+ * js/weapons.js —— 武器系统（v158.76）
+ * ------------------------------------------------------------
+ * 老板原话（v158.73 第 4 条）：
+ *   「增加武器系统：1）飞行器武器，2）人物武器。建立武器库及资产，建立操纵方式。」
+ *
+ * 这一层只做**发射**这件事，不碰渲染也不碰世界：
+ *   ① 武器库（数据在 DATA.WEAPONS）、槽位（人物 / 飞行器）、弹药与换弹、冷却；
+ *   ② 弹道积分（每帧推进，按射程消散）；
+ *   ③ 命中判定：先问"贴地了没"（world.surfaceGap），再问"有目标没"（world.targets）。
+ *
+ * 与世界的接口只有三个回调（map3d 注册，jsdom 下可以不注册 —— 探针能单测弹道）：
+ *   world.surfaceGap(p) → 离地高度（m）；<=0 视为命中地面
+ *   world.rain(p, weaponDef) → { destroyed, kind, ci } 命中地面后由渲染层决定"打掉了什么"
+ *   world.targets() → [{ id, pos:[x,y,z], r, kind }] 当前可命中的目标（敌方行军等）
+ *   world.hit(target, dmg, weaponDef) → { killed } 施加伤害（由世界层决定怎么结算）
+ *
+ * 纪律
+ * ----
+ *   · **唯一开火出口** `W.fire()`：人物和舰载共用同一条链路，差别只在 mount；
+ *     这样"射速/弹药/命中"只实现一次，不会出现"人开枪有冷却、机炮没有"。
+ *   · 弹药与当前武器**进存档**（state.weapons），换弹进度不进 —— 读档不该在换弹中途。
+ *   · 不写世界状态：伤害怎么结算由 world.hit 决定（武器层不知道什么是"兵"）。
+ * ============================================================ */
+(function () {
+  'use strict';
+  var GAME = window.GAME = window.GAME || {};
+  var W = GAME.weapon = {};
+
+  function DEFS() { return (GAME.DATA && GAME.DATA.WEAPONS) || {}; }
+  function ORDER() { return (GAME.DATA && GAME.DATA.WEAPON_ORDER) || { figure: [], ship: [] }; }
+  function TUNE() { return (GAME.DATA && GAME.DATA.WEAPON_TUNE) || {}; }
+  function DEF(id) { return DEFS()[id] || null; }
+  W.DEF = DEF;
+  W.MOUNTS = ['figure', 'ship'];
+
+  /* 存档容器（state.weapons）：只在真正用到时创建，老档不会因为没这个字段而报错 */
+  function rec() {
+    var s = GAME.state;
+    if (!s) return { eq: {}, ammo: {} };
+    if (!s.weapons || typeof s.weapons !== 'object') s.weapons = {};
+    if (!s.weapons.eq || typeof s.weapons.eq !== 'object') s.weapons.eq = {};
+    if (!s.weapons.ammo || typeof s.weapons.ammo !== 'object') s.weapons.ammo = {};
+    return s.weapons;
+  }
+
+  /* ---- 运行态（不进存档） ---- */
+  W._proj = [];          /* 在飞弹丸 */
+  W._cd = {};            /* 各武器冷却剩余（s） */
+  W._reload = {};        /* 各武器换弹剩余（s），0/缺失 = 不在换弹 */
+  W._world = null;       /* map3d 注册的世界接口 */
+  W._last = null;        /* 最近一次开火/命中的结果（HUD 与探针读） */
+  W._fx = [];            /* 渲染层消费的效果事件（落在哪里、什么颜色） */
+  W.stats = { shots: 0, hits: 0, kills: 0, props: 0, ground: 0, drops: 0 };
+
+  /* ============================================================
+   * 一、槽位与弹药
+   * ============================================================ */
+  W.equipped = function (mount) {
+    mount = (mount === 'ship') ? 'ship' : 'figure';
+    var r = rec();
+    var id = r.eq[mount];
+    if (!id || !DEF(id) || DEF(id).mount !== mount) {
+      var list = ORDER()[mount] || [];
+      id = list[0] || null;
+      if (id) r.eq[mount] = id;
+    }
+    return id;
+  };
+  /* 切到本槽位的下一把（V 键） */
+  W.cycle = function (mount) {
+    mount = (mount === 'ship') ? 'ship' : 'figure';
+    var list = ORDER()[mount] || [];
+    if (list.length < 2) return { ok: false, msg: '这个槽位只有一把武器', id: W.equipped(mount) };
+    var cur = W.equipped(mount);
+    var i = list.indexOf(cur);
+    var next = list[(i + 1 + list.length) % list.length];
+    rec().eq[mount] = next;
+    W._last = { at: Date.now(), kind: 'equip', id: next, mount: mount };
+    return { ok: true, id: next, name: DEF(next) ? DEF(next).name : next, mount: mount };
+  };
+  W.ammoOf = function (id) {
+    var d = DEF(id);
+    if (!d) return 0;
+    var r = rec();
+    if (r.ammo[id] == null) r.ammo[id] = d.ammo;
+    return Math.max(0, r.ammo[id] | 0);
+  };
+  W.beginReload = function (id) {
+    var d = DEF(id);
+    if (!d) return { ok: false };
+    if ((W._reload[id] || 0) > 0) return { ok: false, msg: '正在换弹' };
+    if (W.ammoOf(id) >= d.ammo) return { ok: false, msg: '弹匣是满的' };
+    W._reload[id] = d.reload || 1.5;
+    W._last = { at: Date.now(), kind: 'reload', id: id };
+    return { ok: true, t: W._reload[id] };
+  };
+  W.reloadT = function (id) { return +(W._reload[id] || 0).toFixed(3); };
+
+  /* ============================================================
+   * 二、唯一开火出口
+   * ------------------------------------------------------------
+   * origin/dir 是**世界坐标**（米）与单位方向。武器层不做"从哪儿射"的判断 ——
+   * 那是 map3d 的事（人物眼睛 / 机头）。它只管：能不能打、打几发、往哪飞。
+   * ============================================================ */
+  W.fire = function (mount, origin, dir) {
+    mount = (mount === 'ship') ? 'ship' : 'figure';
+    var id = W.equipped(mount);
+    var d = DEF(id);
+    if (!d) return { ok: false, msg: '没有武器' };
+    var now = Date.now();
+    if ((W._reload[id] || 0) > 0) return { ok: false, msg: '换弹中 ' + W._reload[id].toFixed(1) + 's' };
+    if ((W._cd[id] || 0) > 0) return { ok: false, msg: '冷却' };
+    var ammo = W.ammoOf(id);
+    if (ammo <= 0) { W.beginReload(id); return { ok: false, msg: '弹匣空 · 正在换弹' }; }
+    if (!origin || !dir) return { ok: false, msg: '没有射击方向' };
+
+    /* 散布：在垂直于 dir 的平面上取一个小圆内随机偏移（高斯太重，圆内均匀够用） */
+    var sp = +d.spread || 0;
+    var dx = dir[0], dy = dir[1], dz = dir[2];
+    var L = Math.hypot(dx, dy, dz) || 1;
+    dx /= L; dy /= L; dz /= L;
+    if (sp > 0) {
+      var ax = Math.abs(dy) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      var t1 = [ax[1] * dz - ax[2] * dy, ax[2] * dx - ax[0] * dz, ax[0] * dy - ax[1] * dx];
+      var l1 = Math.hypot(t1[0], t1[1], t1[2]) || 1;
+      t1 = [t1[0] / l1, t1[1] / l1, t1[2] / l1];
+      var t2 = [dy * t1[2] - dz * t1[1], dz * t1[0] - dx * t1[2], dx * t1[1] - dy * t1[0]];
+      var ang = Math.random() * Math.PI * 2;
+      var rad = Math.sqrt(Math.random()) * sp;
+      dx += (t1[0] * Math.cos(ang) + t2[0] * Math.sin(ang)) * rad;
+      dy += (t1[1] * Math.cos(ang) + t2[1] * Math.sin(ang)) * rad;
+      dz += (t1[2] * Math.cos(ang) + t2[2] * Math.sin(ang)) * rad;
+      var l2 = Math.hypot(dx, dy, dz) || 1;
+      dx /= l2; dy /= l2; dz /= l2;
+    }
+
+    var p = {
+      id: 'b' + (W._seq = (W._seq || 0) + 1),
+      w: id, mount: mount,
+      p: [+origin[0], +origin[1], +origin[2]],
+      v: [dx * d.speed, dy * d.speed, dz * d.speed],
+      dir: [dx, dy, dz],
+      t: 0, life: Math.max(0.05, (d.range || 200) / Math.max(1, d.speed || 100))
+    };
+    W._proj.push(p);
+    var cap = (TUNE().maxProj || 64);
+    while (W._proj.length > cap) W._proj.shift();
+    rec().ammo[id] = ammo - 1;
+    W._cd[id] = 1 / Math.max(0.05, d.rate || 3);
+    W.stats.shots++;
+    W._last = { at: now, kind: 'shot', id: id, mount: mount, ammo: ammo - 1 };
+    if (ammo - 1 <= 0) W.beginReload(id);
+    return { ok: true, id: id, ammo: ammo - 1, proj: p, def: d };
+  };
+
+  /* ============================================================
+   * 三、世界接口注册（map3d 调用；探针可注入假世界做纯逻辑测试）
+   * ============================================================ */
+  W.setWorld = function (w) { W._world = w || null; return !!W._world; };
+  W.world = function () { return W._world; };
+
+  /* ============================================================
+   * 四、每帧推进
+   * ------------------------------------------------------------
+   * 弹速最高 520 m/s，60fps 一帧 8.7m —— 目标半径按 9m 算不会穿过去，
+   * 所以不做子步进（少一层循环 = 少一类脚下打滑的 bug）。
+   * ============================================================ */
+  W.step = function (dt) {
+    dt = Math.max(0, Math.min(0.1, +dt || 0));
+    if (!dt) return { live: W._proj.length };
+    var id;
+    for (id in W._cd) { W._cd[id] = Math.max(0, (W._cd[id] || 0) - dt); }
+    for (id in W._reload) {
+      if (!(W._reload[id] > 0)) continue;
+      W._reload[id] -= dt;
+      if (W._reload[id] <= 0) {
+        var d = DEF(id);
+        W._reload[id] = 0;
+        rec().ammo[id] = d ? d.ammo : 0;
+        W._last = { at: Date.now(), kind: 'reloaded', id: id };
+      }
+    }
+    var wd = W._world;
+    var keep = [];
+    for (var i = 0; i < W._proj.length; i++) {
+      var b = W._proj[i];
+      b.p[0] += b.v[0] * dt; b.p[1] += b.v[1] * dt; b.p[2] += b.v[2] * dt;
+      b.t += dt;
+      var dead = false;
+      /* ① 贴地 → 命中地面（渲染层决定打掉了什么） */
+      if (wd && wd.surfaceGap) {
+        var gap = null;
+        try { gap = wd.surfaceGap(b.p); } catch (eG) { gap = null; }
+        if (gap != null && gap <= 0) {
+          var res = null;
+          try { res = wd.rain ? wd.rain(b.p, DEF(b.w), b) : null; } catch (eR) { res = null; }
+          W.stats.ground++;
+          if (res && res.destroyed) { W.stats.props++; W.stats.hits++; }
+          W._fx.push({ kind: 'rain', at: b.p.slice(), color: (DEF(b.w) || {}).color, res: res, t: 0 });
+          W._last = { at: Date.now(), kind: 'rain', res: res, w: b.w };
+          dead = true;
+        }
+      }
+      /* ② 目标 → 命中（世界层结算伤害） */
+      if (!dead && wd && wd.targets) {
+        var tg = null;
+        try { tg = wd.targets(); } catch (eT) { tg = null; }
+        if (tg && tg.length) {
+          for (var k = 0; k < tg.length; k++) {
+            var t = tg[k];
+            if (!t || !t.pos) continue;
+            var ddx = b.p[0] - t.pos[0], ddy = b.p[1] - t.pos[1], ddz = b.p[2] - t.pos[2];
+            var rr = t.r || 9;
+            if (ddx * ddx + ddy * ddy + ddz * ddz <= rr * rr) {
+              var hr = null;
+              try { hr = wd.hit ? wd.hit(t, (DEF(b.w) || {}).dmg || 1, DEF(b.w)) : null; } catch (eH) { hr = null; }
+              W.stats.hits++;
+              if (hr && hr.killed) W.stats.kills++;
+              W._fx.push({ kind: 'hit', at: b.p.slice(), color: (DEF(b.w) || {}).color, t: 0, killed: !!(hr && hr.killed) });
+              W._last = { at: Date.now(), kind: 'hit', target: t.id, killed: !!(hr && hr.killed), w: b.w };
+              dead = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!dead && b.t >= b.life) { W.stats.drops++; dead = true; }
+      if (!dead) keep.push(b);
+    }
+    W._proj = keep;
+    /* 效果事件只留 0.6 秒（渲染层读走后自己会删） */
+    if (W._fx.length > 48) W._fx = W._fx.slice(-48);
+    return { live: W._proj.length };
+  };
+
+  /* 渲染层取一帧的效果事件（取走即清） */
+  W.takeFx = function () { var o = W._fx; W._fx = []; return o; };
+  W.projectiles = function () { return W._proj; };
+  /* 射程内最近的目标（HUD 提示"可打/不可打"用） */
+  W.nearestTarget = function (from) {
+    var wd = W._world, best = null, bd = Infinity;
+    if (!wd || !wd.targets) return null;
+    var tg = null;
+    try { tg = wd.targets(); } catch (e) { tg = null; }
+    if (!tg || !from) return null;
+    for (var i = 0; i < tg.length; i++) {
+      var t = tg[i]; if (!t || !t.pos) continue;
+      var d = Math.hypot(t.pos[0] - from[0], t.pos[1] - from[1], t.pos[2] - from[2]);
+      if (d < bd) { bd = d; best = { id: t.id, kind: t.kind, dist: d }; }
+    }
+    return best;
+  };
+  W.reset = function () {
+    W._proj = []; W._cd = {}; W._reload = {}; W._fx = []; W._last = null;
+    W.stats = { shots: 0, hits: 0, kills: 0, props: 0, ground: 0, drops: 0 };
+    return true;
+  };
+  /* 一行摘要（HUD 与探针共用） */
+  W.hudOf = function (mount) {
+    var id = W.equipped(mount);
+    var d = DEF(id);
+    if (!d) return null;
+    return {
+      id: id, name: d.name, icon: d.icon, mount: mount,
+      ammo: W.ammoOf(id), ammoMax: d.ammo,
+      reloading: W.reloadT(id), cd: +((W._cd[id] || 0).toFixed(2)),
+      color: d.color, range: d.range, dmg: d.dmg
+    };
+  };
+})();
+
 /* ---- district.js ---- */
 /* ============================================================
  * district.js — v158.2（P2 · 城市街区 L1）运行时街区层
@@ -43182,6 +43762,9 @@ if (GAME.reg) {
   PG.SPEC = {
     /* L0 骨架 */
     seed: 1, radius: 300, tilt: 23, atmo: 1.0, starColor: 0xffe6b8, impact: 0,
+    /* v158.76：表面类型（js/surface.js）。放在 L0 —— 它决定地形函数本身，
+       比"海陆比/山脉"更靠上：换表面等于换一整套地貌规则。 */
+    surface: 'terran',
     /* ⛔ v158.63（老板「星球总以现实世界 12h 每自转一周自转」）：spinSec
        整条退役 —— 自转周期不再是**星球生成参数**，而是世界常量
        （map3d.SPIN_SEC = 43200s）。留着它就等于「能生成一颗不按 12h 转的星球」。 */
@@ -43391,7 +43974,8 @@ if (GAME.reg) {
     var sp = {};
     ['radius', 'tilt', 'atmo', 'starColor', 'impact', 'seaFrac', 'contCount',
       'ridge', 'mountain', 'oceanDepth', 'detail', 'temp', 'tempBands', 'cloud',
-      'ecoNature', 'ecoCiv', 'ecoMood', 'ecoClassic', 'artifact'].forEach(function (k) {
+      'ecoNature', 'ecoCiv', 'ecoMood', 'ecoClassic', 'artifact',
+      'surface'].forEach(function (k) {
         if (ctx.spec[k] != null) sp[k] = ctx.spec[k];
       });
     s.setPlanet(ctx.spec.seed, sp);

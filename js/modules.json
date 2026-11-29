@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "902ddf5180deb05d",
+ "sourceHash": "042f3ff9731aefb6",
  "layout": {
   "order": [
    "core",
@@ -21,6 +21,7 @@
    "fleet",
    "domain",
    "map",
+   "surface",
    "sphere",
    "risk",
    "years",
@@ -65,6 +66,7 @@
    "system",
    "worldmark",
    "surfcam",
+   "weapons",
    "map3d",
    "scene3d",
    "district",
@@ -157,6 +159,7 @@
   "fleet",
   "domain",
   "map",
+  "surface",
   "sphere",
   "risk",
   "years",
@@ -201,6 +204,7 @@
   "system",
   "worldmark",
   "surfcam",
+  "weapons",
   "map3d",
   "scene3d",
   "district",
@@ -260,6 +264,7 @@
    "fleet",
    "domain",
    "map",
+   "surface",
    "sphere",
    "risk",
    "years",
@@ -302,6 +307,7 @@
    "system",
    "worldmark",
    "surfcam",
+   "weapons",
    "district",
    "vehicle",
    "npc",
@@ -561,7 +567,7 @@
   {
    "name": "data",
    "file": "js/data.js",
-   "lines": 7396,
+   "lines": 7447,
    "bundle": "core",
    "duty": "data.js  静态配置数据 —— 真实我在废土有座城数值版（v2）",
    "deps": [
@@ -897,7 +903,7 @@
   {
    "name": "main",
    "file": "js/main.js",
-   "lines": 4846,
+   "lines": 4879,
    "bundle": "ui",
    "duty": "main.js  启动入口、事件委托、动作分发、游戏主循环（真实数值版）",
    "deps": [
@@ -929,6 +935,7 @@
     "resource",
     "ui-bag",
     "faction",
+    "weapons",
     "colony",
     "placement",
     "fog",
@@ -974,7 +981,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 15016,
+   "lines": 15618,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -987,11 +994,12 @@
     "ui-space",
     "ui-mapui",
     "gltf",
-    "fog",
     "data",
+    "fog",
     "placement",
     "village",
     "atmo",
+    "weapons",
     "camp",
     "resource",
     "minimap",
@@ -1000,6 +1008,7 @@
     "ui-delve",
     "ui-shell",
     "memorial",
+    "surface",
     "flyctl",
     "worldmark",
     "system",
@@ -1098,7 +1107,7 @@
   {
    "name": "planetgen",
    "file": "js/planetgen.js",
-   "lines": 363,
+   "lines": 367,
    "bundle": "core",
    "duty": "js/planetgen.js — **星球生成流水线（强规范）**",
    "deps": [
@@ -1275,11 +1284,12 @@
   {
    "name": "sphere",
    "file": "js/sphere.js",
-   "lines": 1006,
+   "lines": 1029,
    "bundle": "core",
    "duty": "sphere.js — **球面世界内核**（纯 JS · 无 THREE · 逻辑与渲染共用 SSOT）",
    "deps": [
     "data",
+    "surface",
     "state",
     "map"
    ]
@@ -1287,7 +1297,7 @@
   {
    "name": "state",
    "file": "js/state.js",
-   "lines": 6674,
+   "lines": 6680,
    "bundle": "core",
    "duty": "state.js  运行时状态 / 存档 / 工具函数 / 时间轮（真实数值版 v3）",
    "deps": [
@@ -1331,6 +1341,7 @@
     "ui-view",
     "ui-craft",
     "renown",
+    "surface",
     "tactic",
     "duel",
     "generals",
@@ -1364,6 +1375,14 @@
    "deps": [
     "data"
    ]
+  },
+  {
+   "name": "surface",
+   "file": "js/surface.js",
+   "lines": 226,
+   "bundle": "core",
+   "duty": "js/surface.js —— 星球表面底座（v158.76）",
+   "deps": []
   },
   {
    "name": "surfcam",
@@ -1735,7 +1754,7 @@
   {
    "name": "ui-mapui",
    "file": "js/ui-mapui.js",
-   "lines": 2221,
+   "lines": 2273,
    "bundle": "ui",
    "duty": "ui-mapui.js　地图界面 · 调兵运输 / 据点情报 / 地图本体 / 前哨格",
    "deps": [
@@ -1795,7 +1814,7 @@
   {
    "name": "ui-planet",
    "file": "js/ui-planet.js",
-   "lines": 2305,
+   "lines": 2316,
    "bundle": "ui",
    "duty": "ui-planet.js　星球与英雄 · 星球生成切换 / 英雄界面 / 属性 / 部件栏",
    "deps": [
@@ -1806,6 +1825,7 @@
     "ui-fx",
     "ui-modal",
     "planetgen",
+    "surface",
     "ui-view",
     "ui-report",
     "sphere",
@@ -1994,6 +2014,17 @@
     "faction",
     "cities",
     "fog"
+   ]
+  },
+  {
+   "name": "weapons",
+   "file": "js/weapons.js",
+   "lines": 272,
+   "bundle": "core",
+   "duty": "js/weapons.js —— 武器系统（v158.76）",
+   "deps": [
+    "state",
+    "data"
    ]
   },
   {

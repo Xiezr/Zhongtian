@@ -915,7 +915,13 @@ import './data.js';
     var _env = (id === 1 || !_eo.length) ? 'none' : _eo[(id - 2) % _eo.length];
     var p = { id: id, name: opts.name || (id === 1 ? '老家' : ('星球 ' + id)), seed: (opts.seed != null ? (opts.seed | 0) : ((U.now() % 900000) || 1)),
       env: _env,
+      /* v158.76：新星球轮换**表面类型**（老家 = 类地，第 2 颗起按 surface.ORDER 轮）。
+         玩家在生成面板里显式选了表面时以玩家为准（opts.params.surface 优先）。 */
+      surface: (GAME.surface ? GAME.surface.pickFor(id) : 'terran'),
       params: opts.params || (GAME.sphere && GAME.sphere.PLANET ? { seaFrac: GAME.sphere.PLANET.seaFrac, ridge: GAME.sphere.PLANET.ridge, detail: GAME.sphere.PLANET.detail, temp: GAME.sphere.PLANET.temp } : { seaFrac: 0.45, ridge: 1.5, detail: 0.7, temp: 1.0 }) };
+    /* 表面类型落到 params 上（真正驱动地形的是 SP.PLANET.surface） */
+    p.params = p.params || {};
+    if (p.params.surface == null) p.params.surface = p.surface;
     ps.push(p);
     return p;
   };

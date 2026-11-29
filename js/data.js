@@ -922,6 +922,57 @@ import './core.js';
   DATA.EXT_BUILD_ORDER = ['farm', 'forest', 'quarry', 'mine'];
 
   /* ============================================================
+   * v158.76 · 武器库（老板「增加武器系统：飞行器武器 + 人物武器。
+   *   建立武器库及资产，建立操纵方式」）
+   * ------------------------------------------------------------
+   * 为什么单独一张表：武器是**数据**（伤害/射速/弹速/射程/弹匣），
+   * 逻辑只有一条出口（js/weapons.js 的 W.fire）。加一把枪 = 加一条数据，
+   * 不动任何渲染/命中代码。
+   *
+   * 字段口径（全部是"玩家能感知"的量，不是内部参数）：
+   *   mount    figure=人物 / ship=飞行器（决定谁能用、挂在哪）
+   *   dmg      单发伤害（对景物 = 摧毁阈值；对行军 = dmg×TUNE.killPerDmg 人）
+   *   rate     每秒发射数
+   *   speed    弹速（m/s）—— 决定"打出去是瞬到还是要追"
+   *   range    有效射程（m）—— 超过就自行消散（不做无限远的流弹）
+   *   spread   散布（弧度）—— 0 = 指哪打哪
+   *   ammo     一个弹匣几发；reload 换弹秒数
+   *   color/size/trail  —— 渲染用（弹体颜色 / 粗细 / 拖尾长度倍率）
+   * ============================================================ */
+  DATA.WEAPONS = {
+    /* ---- 人物武器（步行时按 J 开火） ---- */
+    rifle: {
+      id: 'rifle', name: '脉冲步枪', icon: '🔫', mount: 'figure',
+      dmg: 9, rate: 4.5, speed: 190, range: 220, spread: 0.010,
+      ammo: 40, reload: 1.6, color: 0x9fe8ff, size: 0.10, trail: 1.0,
+      note: '基础连发，弹道快、散布小 —— 点树点石头够用'
+    },
+    arc: {
+      id: 'arc', name: '电弧枪', icon: '⚡', mount: 'figure',
+      dmg: 4, rate: 9, speed: 150, range: 120, spread: 0.055,
+      ammo: 120, reload: 1.2, color: 0x7fe3ff, size: 0.07, trail: 0.7,
+      note: '射速高、散布大、射程短 —— 近身清一片'
+    },
+    /* ---- 飞行器武器（登机后按 J 开火） ---- */
+    pulse: {
+      id: 'pulse', name: '舰载脉冲炮', icon: '🚀', mount: 'ship',
+      dmg: 14, rate: 5, speed: 320, range: 520, spread: 0.006,
+      ammo: 200, reload: 2.2, color: 0xffd479, size: 0.22, trail: 1.4,
+      note: '机头正前，弹速快，适合低空扫射'
+    },
+    lance: {
+      id: 'lance', name: '轨道长矛', icon: '🎯', mount: 'ship',
+      dmg: 60, rate: 0.8, speed: 520, range: 900, spread: 0,
+      ammo: 16, reload: 3.0, color: 0xff7ad9, size: 0.30, trail: 2.2,
+      note: '单发重炮，慢但一发打断一片；散布为 0'
+    }
+  };
+  DATA.WEAPON_ORDER = { figure: ['rifle', 'arc'], ship: ['pulse', 'lance'] };
+  /* 命中换算：1 点伤害 = 多少人马。定这个数而不是"每发杀人"，
+     是为了让"轻武器打不动重甲"这类差别能只靠数据表达。 */
+  DATA.WEAPON_TUNE = { killPerDmg: 12, maxProj: 64, propHp: 1 };
+
+  /* ============================================================
    * 城外资源建筑自带的**露天堆场容量**（v89.141 建 · v89.148 改口径 · 老板 1）
    * ------------------------------------------------------------
    * 老板 v89.141 原话：「城外资源建筑还**自带一点上限容量**，设计各级别合理容量」；

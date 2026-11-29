@@ -56,7 +56,12 @@ import './core.js';
     /* L3 生态标签（3 轴 + 经典）*/
     ecoNature: '', ecoCiv: '', ecoMood: '', ecoClassic: '',
     /* L4 游戏性 */
-    artifact: ''            /* 奇观 */
+    artifact: '',           /* 奇观 */
+    /* v158.76：表面类型（js/surface.js 的 S.KINDS）—— 决定地形函数/水/植被/配色。
+       为什么挂在 PLANET 上：setPlanet 会把 params 合并进来，于是"换一颗星球"
+       等于"换一份表面"，不需要任何额外接口；同时 `_pverOf` 会把它算进版本串，
+       切类型时球面自动重建。 */
+    surface: 'terran'
   };
 
   function mw() { return (GAME.DATA && GAME.DATA.MAP_W) || 500; }
@@ -169,6 +174,17 @@ import './core.js';
   function sphElev(d) {
     var s = seed3();
     var P = SP.PLANET || {};
+    /* ============================================================
+     * v158.76：**表面底座**的唯一挂载点
+     * ------------------------------------------------------------
+     * 非类地表面（水世界 / 荒漠岩球 / 红巨星残骸 / 悬浮群岛）走 surface.js
+     * 各自的高程函数，直接返回；类地（terran）返回 null → 继续走下面这段
+     * 从 v90.81 起就没变过的原公式，保证老档/老截图/老断言逐位不变。
+     * ============================================================ */
+    if (GAME.surface && GAME.surface.elev) {
+      var _es = GAME.surface.elev(d, { seed: s, P: P, surface: P.surface });
+      if (_es != null) return Math.max(-0.6, _es);
+    }
     var cont = contField(d, s);                           /* 大陆场（含 N 块掩膜；与 seaLevel 同源）*/
     var sea = seaLevel();
     var land = Math.max(0, cont - sea);
@@ -523,6 +539,13 @@ import './core.js';
      *   野地等级按"离类型边界多远"算，淹没晚了就会给已经不存在的岛评等级。
      * ============================================================ */
     (function _sinkIslets() {
+      /* v158.76：**没有水的表面不沉岛** —— 这条规则的前提是"四周是海"。
+         荒漠岩球 / 红巨星 / 悬浮群岛上没有海，把零散小块改判 lake 会：
+         ① 出现蓝斑（water 关掉后只剩"一块深色地"）；② `cellType` 判出 lake
+         导致资源/营地/散布全部按"水面"处理（实测 barren 冒出 12 个 lake 格）。 */
+      /* 传自己（这颗正在 build 的球面）—— 不能读默认的"正在渲染那颗" */
+      var _sd = (GAME.surface && GAME.surface.current) ? GAME.surface.current(SP) : null;
+      if (_sd && _sd.water === false) { SP._sunkIslets = 0; return; }
       var maxN = (SP.ISLET_MAX == null ? 6 : SP.ISLET_MAX);
       var seen = new Uint8Array(nv), sink = [];
       for (var a = 0; a < nv; a++) {

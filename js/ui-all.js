@@ -11573,7 +11573,16 @@ import './ui.js';
     };
     function optPairs(obj) { return Object.keys(obj).map(function(k) { return [k, obj[k]]; }); }
     var genHTML =
-      '<div class="op-zone"><div class="op-zone-t">L0 骨架</div>' +
+      /* v158.76（老板「为不同类型的星球渲染建立共同底座」）：表面类型放在第一位 ——
+         它比"海陆比/山脉"更靠上：换表面等于换一整套地貌规则（见 js/surface.js）。 */
+      '<div class="op-zone"><div class="op-zone-t">L0 骨架 · 表面</div>' +
+        sel('pg-surface', 'surface', '表面类型',
+          (GAME.surface ? GAME.surface.ORDER : ['terran']).map(function (k) {
+            var K = GAME.surface.KINDS[k];
+            return [k, K.icon + ' ' + K.name];
+          }), 'terran') +
+        '<div class="ui-sub" style="margin:-2px 0 8px;line-height:1.5;">'
+          + (GAME.surface ? GAME.surface.of(get('surface', 'terran')).note : '') + '</div>' +
         slider('pg-radius', 'radius', '半径', 200, 460, 10, 300, '星球大小') +
         slider('pg-tilt', 'tilt', '轴倾角', 0, 90, 1, 23, '度') +
         slider('pg-atmo', 'atmo', '大气', 0.0, 2.0, 0.1, 1.0, '浓密度') +
@@ -11685,6 +11694,8 @@ import './ui.js';
   ui._planetParamsFrom = function () {
     var f = ui._planetFormCollect();
     return {
+      /* v158.76：表面类型（js/surface.js 的 S.KINDS）—— 决定地形函数/水/植被/配色 */
+      surface: GAME.surface ? GAME.surface.normalize(f.surface) : 'terran',
       radius: f.radius, tilt: f.tilt, atmo: f.atmo, starColor: Number(f.starColor), impact: f.impact,
       seaFrac: f.seaFrac, contCount: f.contCount | 0, ridge: f.ridge, mountain: f.mountain, oceanDepth: f.oceanDepth, detail: f.detail,
       temp: f.temp, tempBands: f.tempBands | 0, cloud: f.cloud,
@@ -17200,6 +17211,58 @@ import './ui.js';
     return ui._mapLevel;
   };
   ui.mapLevel = function () { return ui._mapLevel == null ? 1 : ui._mapLevel; };
+
+  /* ============================================================
+   * v158.76（老板「建立武器库及资产，建立操纵方式」）
+   * ------------------------------------------------------------
+   * 武器 HUD：画面底部正中 —— 一把枪的名字、弹匣余量、换弹进度、按键提示。
+   * 为什么放底部正中：准星在屏幕中心、画面右下是相机高度、左下是相机坐标，
+   *   只有正下方这条横带是空的；而且"低头看弹药"比"看角落"更自然。
+   * 只在**有武器**时出现（武器模块缺失/未装备 → 不占屏）。
+   * ============================================================ */
+  ui.renderWeaponHud = function (hud) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('weapon-hud');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'weapon-hud';
+      root.appendChild(el);
+    }
+    var r = ui._mapRect ? ui._mapRect() : null;
+    if (!hud || !hud.id || !r || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none'; el._sig = ''; return el;
+    }
+    el.style.display = 'block';
+    el.style.cssText = 'position:absolute;pointer-events:none;z-index:1901;'
+      + 'left:' + (r.x + r.w / 2 - 132) + 'px;top:' + (r.y + r.h - 66) + 'px;'
+      + 'width:264px;padding:6px 10px;box-sizing:border-box;border-radius:10px;'
+      + 'background:linear-gradient(to top,rgba(8,14,22,.82),rgba(8,14,22,.28));'
+      + 'border:1px solid rgba(120,190,240,.35);';
+    var reloading = (hud.reloading || 0) > 0;
+    var sig = [hud.id, hud.ammo, hud.ammoMax, Math.round((hud.reloading || 0) * 10), hud.cd > 0 ? 1 : 0].join('|');
+    if (el._sig === sig && (Date.now() - (el._t || 0) < 90)) return el;
+    el._sig = sig; el._t = Date.now();
+    var col = '#' + ('000000' + (hud.color || 0x9fe8ff).toString(16)).slice(-6);
+    var pct = Math.max(0, Math.min(1, hud.ammo / Math.max(1, hud.ammoMax)));
+    el.innerHTML =
+      '<div style="display:flex;align-items:center;gap:8px;">'
+      + '<span style="font-size:17px;">' + (hud.icon || '🔫') + '</span>'
+      + '<span style="font-size:13px;font-weight:800;color:' + col + ';letter-spacing:.5px;">'
+      + U.escape(hud.name) + '</span>'
+      + '<span style="margin-left:auto;font-size:16px;font-weight:800;color:#e8f6ff;'
+      + 'font-variant-numeric:tabular-nums;">' + hud.ammo
+      + '<span style="font-size:10px;opacity:.6;">/' + hud.ammoMax + '</span></span></div>'
+      + '<div style="margin-top:4px;height:3px;border-radius:2px;background:rgba(80,120,160,.35);overflow:hidden;">'
+      + '<i style="display:block;height:100%;width:' + (pct * 100).toFixed(1) + '%;background:'
+      + (reloading ? '#ffd479' : col) + ';"></i></div>'
+      + '<div style="margin-top:3px;font-size:10px;color:rgba(170,215,250,.72);">'
+      + (reloading
+        ? ('换弹中 ' + hud.reloading.toFixed(1) + 's')
+        : (hud.mount === 'ship' ? '舰载 · J 开火' : '随身 · J 开火'))
+      + '　·　V 换枪　·　射程 ' + Math.round(hud.range || 0) + ' m</div>';
+    return el;
+  };
 
   ui.renderAltRuler = function (agl) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;

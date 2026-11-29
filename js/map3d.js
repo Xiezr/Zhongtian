@@ -713,9 +713,12 @@ import './gltf.js';
   function buildCellColors() {
     var SPn = GAME.sphere;
     if (!SPn || !SPn.cells) return;
-    var ver = (SPn.seed3 ? SPn.seed3() : 0) + '|' + SPn.cells.length + '|' + (SPn._emax || 0);
+    /* v158.76：版本串带上**表面类型** —— 同一 seed 换成"水世界"要重算配色 */
+    var ver = (SPn.seed3 ? SPn.seed3() : 0) + '|' + SPn.cells.length + '|' + (SPn._emax || 0)
+      + '|' + M.surfKind();
     if (_cellCol && _cellColVer === ver) return;
     var n = SPn.cells.length, T = SPn._terr || {};
+    var _surfTint = (M.surfDef() || {}).tint || [1, 1, 1];
     var alt = T.alt || null, sl = T.slope || null, heat = T.heat || null, wet = T.wet || null;
     var col = new Float32Array(n * 3);
     for (var i = 0; i < n; i++) {
@@ -739,7 +742,10 @@ import './gltf.js';
         var ww = wet[i] - 0.5;
         g += ww * 10; b += ww * 4; r -= ww * 6;
       }
-      col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = b;
+      /* ⑤ v158.76：表面配色乘子（红巨星偏红、水世界偏青、荒漠偏暖、悬浮群岛偏蓝）
+         —— 只乘不改，地类表仍是唯一色源；>255 由 Float32 顶点色在着色器里夹紧。 */
+      var _tn = _surfTint || [1, 1, 1];
+      col[i * 3] = r * _tn[0]; col[i * 3 + 1] = g * _tn[1]; col[i * 3 + 2] = b * _tn[2];
     }
     /* ④ 邻域平滑：两轮，每轮向邻居平均靠 35%（类型交界因此有过渡） */
     var adj = SPn.adj;
@@ -1834,6 +1840,11 @@ import './gltf.js';
    * ============================================================ */
   var _SCATTER_DEF = null;
   var _scatterMeshes = [];      /* v158.74：地表景物实例（拾取用） */
+  var _scatterByCi = {};        /* v158.76：格号 → [{m:mesh, i:idx}]（武器摧毁/拾取都要 O(1)） */
+  /* v158.76：植物夜面荧光的强度 uniform（模块作用域 —— lightProbe 要读它） */
+  M.PLANT_GLOW = 0.85;
+  var _plantGlowU = { value: 0.85 };
+  M._plantGlow = _plantGlowU;
   var _scatterSkipped = 0;      /* v158.74：因"人造地面"没撒景物的格数（探针用） */
   function _scatterDefs() {
     if (_SCATTER_DEF) return _SCATTER_DEF;
@@ -1907,6 +1918,7 @@ import './gltf.js';
 
   function _surfScatter(list, root) {
     _scatterMeshes = [];                       /* v158.74：每次重建先清拾取表 */
+    _scatterByCi = {};                         /* v158.76 */
     _scatterSkipped = 0;
     if (!list || !list.length || !SP.cells) return null;
     var D = _scatterDefs();
@@ -1929,6 +1941,7 @@ import './gltf.js';
      *   逐实例删除会让 instanceId 错位；而"整平过的地不长草"本来就是对的，
      *   顺带让玩家手动整平后也自动清干净（同一个理由，一条判据）。
      * ============================================================ */
+    var _surfLife = (M.surfDef() || {}).life;
     var _cityCi = {};
     try {
       var _cs74 = (GAME.cities && GAME.cities.all) ? GAME.cities.all()
@@ -1946,12 +1959,29 @@ import './gltf.js';
       if (!gg) return false;
       try { return _terrHOfIJ(gg.i, gg.j) != null; } catch (eTH) { return false; }
     }
+    function _wreckedCell(ci) {
+      var st = GAME.state; if (!st || !st.propsDown) return false;
+      var pid = (st.mapPlanetId != null) ? st.mapPlanetId : (st.activePlanet || 1);
+      var m = st.propsDown[pid];
+      return !!(m && m[ci | 0]);
+    }
     for (var li = 0; li < list.length; li++) {
       var c = SP.cells[list[li]];
       if (!c || !c.pos || !c.rim || !c.nt) continue;
       if (_clearedCell(list[li])) { _scatterSkipped++; continue; }   /* v158.74：人造地面不长景物 */
-      var plan = D.plan[c.type];
-      if (!plan) continue;                       /* lake 等：不撒 */
+      /* v158.76：被武器打掉的景物不再长回来（除非整颗星球重建 → 见 propsDown 的存法） */
+      if (_wreckedCell(list[li])) { _scatterSkipped++; continue; }
+      /* ============================================================
+       * v158.76：**没有生命的表面**不撒草木 ——
+       *   · 荒漠岩球 / 红巨星：只留岩石（风化石），一棵草都不长；
+       *   · 类地 / 水世界 / 悬浮群岛：照旧。
+       * 这一条同时省掉一半实例（荒漠球原本要摆 3~4 万棵不存在的树）。
+       * ============================================================ */
+      var _plan = D.plan[c.type];
+      if (!_plan) continue;                      /* lake 等：不撒 */
+      var _life = (_surfLife !== false);
+      var plan = _life ? _plan : ((_plan.rock ? { rock: _plan.rock } : null));
+      if (!plan) continue;
       /* 格内切平面基 */
       up.set(c.pos[0], c.pos[1], c.pos[2]).normalize();
       tA.set(0, 1, 0);
@@ -2009,13 +2039,19 @@ import './gltf.js';
       });
       /* 只有草吃风（老板：「小草固定模型，读取风力图」）——树保持绝对静止 */
       if (key === 'grass') _applyGrassWind(mat);
+      /* v158.76：草木在**夜面**自发荧光（岩石不发光 —— 石头不发光的常识） */
+      _applyPlantGlow(mat, key);
       var im = new THREE.InstancedMesh(D.geos[key], mat, arr.length);
       im.name = 'surfScatter_' + key;
       im.userData.ciList = new Array(arr.length);
       im.userData.scatKind = key;
+      im.userData.ciIndex = {};
       for (var i2 = 0; i2 < arr.length; i2++) {
         im.setMatrixAt(i2, arr[i2].m);
         im.userData.ciList[i2] = arr[i2].ci;
+        /* v158.76：格号 → 实例（同格可能有树干+草，都登记） */
+        var _bci = arr[i2].ci | 0;
+        (_scatterByCi[_bci] || (_scatterByCi[_bci] = [])).push({ m: im, i: i2 });
       }
       im.instanceMatrix.needsUpdate = true;
       /* 实例散布在整个球面片区上，默认包围球只按几何算 → 会被整体剔除。
@@ -2054,6 +2090,62 @@ import './gltf.js';
   };
   M.WIND_GAIN = 1.45;                    /* 摆幅总倍率：1.0 时草只偏 0.6 米，风感偏弱 */
   M._wind = _windU;                      /* 暴露给探针/自检 */
+  /* ============================================================
+   * v158.76（老板「背面野外植物发出荧光」）
+   * ------------------------------------------------------------
+   * 地表草木是**不受光的 Basic 材质** —— 昼夜线只作用在球面地壳上，
+   * 草木本身不会变暗。于是夜面会出现"地面黑了、树还亮着"的怪象；
+   * 而如果连草木一起压黑，夜面就真的只剩一片黑。
+   *
+   * 这里给植物加一层**夜面生物荧光**：dot(植物所在表面法线, 太阳方向) < 0 时，
+   * 叠加一点青绿色自发光（0.30/0.95/0.62），强度随位置轻微抖动（一片里有明有暗）。
+   *   · 日面：_pn = 0 → **一个像素都不加**（日面与以前逐位一致）；
+   *   · 夜面：_pn = 1 → 加 0.55 左右的青光，配合地面 0.26 的底光正好"看得见路"。
+   * 与 `_applyGrassWind` 组合：先把风的那段 onBeforeCompile 调一遍，再叠这一层 ——
+   *   直接覆盖 onBeforeCompile 会让草停止摆动（踩过的坑类型）。
+   * ============================================================ */
+  /* _plantGlowU 在模块作用域声明（见 _scatterMeshes 附近） */
+  function _applyPlantGlow(mat, key) {
+    if (!mat) return mat;
+    /* v158.76 第三版：**岩石也要压暗**（只不发光）。
+       第二版把岩石排除在外 → 夜里"草木暗了、石头还在发亮"，像一地白斑。
+       现在所有地表景物共用同一条夜面压暗，只有植物额外交荧光。 */
+    var isRock = (key === 'rock');
+    var prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = function (sh, rnd) {
+      if (prev) prev(sh, rnd);
+      sh.uniforms.uSunDirP = { value: M._sunDir };
+      sh.uniforms.uGlowP = _plantGlowU;
+      sh.uniforms.uGlowOn = { value: isRock ? 0 : 1 };
+      sh.vertexShader = 'varying vec3 vScW;\n' + sh.vertexShader;
+      sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', [
+        '#include <begin_vertex>',
+        '#ifdef USE_INSTANCING',
+        '  vScW = normalize(mat3(modelMatrix) * vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]));',
+        '#else',
+        '  vScW = normalize(mat3(modelMatrix) * position);',
+        '#endif'
+      ].join('\n'));
+      sh.fragmentShader = 'uniform vec3 uSunDirP;\nuniform float uGlowP;\nuniform float uGlowOn;\nvarying vec3 vScW;\n'
+        + sh.fragmentShader;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', [
+        '#include <dithering_fragment>',
+        '  float _pd = dot(vScW, normalize(uSunDirP));',
+        '  float _pn = 1.0 - smoothstep(-0.16, 0.30, _pd);',
+        '  float _pv = 0.72 + 0.56 * fract(sin(dot(vScW, vec3(12.9898, 78.233, 37.719))) * 43758.5453);',
+        /* ⚠️ v158.76 第二版：先**压暗**再叠荧光。
+           首版只加不减 —— 白天是荧光绿、夜里还是荧光绿（一片霓虹森林），
+           分不出昼夜。现在的形状是"夜里暗处的草木泛出青绿光"：
+           压到 0.34，再加 0.30 的冷绿。日面 _pn=0 → 原样（逐位不变）。 */
+        '  gl_FragColor.rgb *= mix(1.0, 0.40, _pn);',
+        '  gl_FragColor.rgb += vec3(0.18, 0.95, 0.72) * (uGlowOn * uGlowP * _pn * _pn * _pv * 0.62);'
+      ].join('\n'));
+    };
+    var tag = 'plantGlow_v1_' + key + (prev ? '_w' : '');
+    mat.customProgramCacheKey = function () { return tag; };
+    return mat;
+  }
+  M._applyPlantGlow = _applyPlantGlow;
   function _applyGrassWind(mat) {
     mat.onBeforeCompile = function (sh) {
       sh.uniforms.uWindTime = _windU.uWindTime;
@@ -2088,6 +2180,7 @@ import './gltf.js';
       ].join('\n'));
     };
     mat.customProgramCacheKey = function () { return 'grassWind_v1'; };
+
   }
   /* 每帧更新：时间轴 + 阵风强度 + 风向缓慢偏转（约 140 秒一圈） */
   function _updateWind() {
@@ -2536,6 +2629,14 @@ import './gltf.js';
        map 与 vertexColors 相乘 —— 纹理只做 0.70~1.0 的明暗乘子，配色仍由
        顶点色（sphBiome 原色）决定，不会把森林染成土色。 */
     try { pmat.map = makeGroundTex(); pmat.needsUpdate = true; } catch (eGT) { }
+    /* ============================================================
+     * v158.76（老板「白天黑夜分野」）
+     * ------------------------------------------------------------
+     * 病根：昼夜线只挂在**外层地形层**（43m 外那圈），玩家脚下踩的
+     *   **地砖平台**（pmat）从来没挂过 —— 于是夜里"远处黑、脚下一片亮"，
+     *   实机图看就是"根本没有黑夜"。这里补上同一套着色器（同一个 uSunDir）。
+     * ============================================================ */
+    try { applyTerminator(pmat); } catch (eTM76) { }
     var plate = new THREE.Mesh(pg.geo, pmat);
     plate.name = 'surfPlate';
     plate.renderOrder = 3;
@@ -2557,7 +2658,11 @@ import './gltf.js';
 
     /* ③ 景物：按地形类型撒树/草/芦苇/石（与地砖同源，只铺在平台范围内） */
     var scat = null;
-    try { scat = _surfScatter(pg.list, root); } catch (eS) { scat = null; }
+    try { scat = _surfScatter(pg.list, root); } catch (eS) {
+      /* v158.76：不许静默 —— 散布构建失败要能被探针看见（首版就是这样"0 棵树"却全绿） */
+      scat = null;
+      M._scatErr = String(eS && (eS.stack || eS.message || eS)).slice(0, 400);
+    }
     M._surfScat = scat;                     /* v158.48：分档缩略（先树后草石）用 */
     var _tt3 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     /* ④ 方形建造网格（实验层，M.BUILD_GRID=false 即回退到纯六边形；
@@ -3466,12 +3571,29 @@ import './gltf.js';
    * ============================================================ */
   /* 取值依据：v91.38 曾因"环境光太软太平"把奇观打成糊片，所以**太阳必须仍是主光**
      （3.2 远大于环境 0.34），环境光只负责"抬底"——让背光面/远景碎屑不至纯黑。 */
+  /* ============================================================
+   * v158.76：**当前表面**（js/surface.js）—— 渲染侧唯一查询口
+   * ------------------------------------------------------------
+   * 以前渲染假设"这颗星球一定有水、一定长树、配色一定是那九种地类的颜色"。
+   * 现在全部改成读这份声明：水世界/荒漠/红巨星/悬浮群岛各自成立。
+   * ⚠️ 每次调用都现取（不缓存）：换星球 = 换 SP.PLANET.surface，
+   *   缓存住就会出现"换了球还在用上一颗的规则"。
+   * ============================================================ */
+  M.surfDef = function () {
+    /* 读**地图球面**（SP = GAME.mapSphere）—— 渲染的规则必须与渲染的球是同一颗 */
+    return (GAME.surface && GAME.surface.ofPlanet) ? GAME.surface.ofPlanet(SP && SP.PLANET)
+      : { id: 'terran', name: '类地', water: true, life: true, glow: 0, islands: false, tint: [1, 1, 1] };
+  };
+  M.surfKind = function () { return M.surfDef().id || 'terran'; };
   M.LIGHT = { mode: 'mix', sunInt: 3.2, ambInt: 0.34, hemiInt: 0.28, fillInt: 0.60, az: -42, el: 34, term: 0.45 };
   /* 太阳方向（世界坐标，指向光源）与昼夜强度 —— 给 globe 的注入着色器共用。
      ⚠️ 模块加载时**不能**直接 `new THREE.Vector3(...)`：jsdom（无 THREE）下会整包加载失败，
      而 smoke-test 正是那样跑起来的 —— 一律延迟到 applyLight / 浏览器里再建。 */
   M._sunDir = (typeof THREE !== 'undefined' && THREE.Vector3) ? new THREE.Vector3(0, 1, 0) : null;
   M._termU = { value: 0.45 };
+  /* v158.76：夜面往冷蓝偏多少（0 = 不染，1 = 全染）。一个数可调，不必改 shader。 */
+  M.NIGHT_TINT = 0.85;
+  M._nightU = { value: 0.85 };
   /* v157.89：地形起伏明暗的强度（0 = 关 · 1 = 默认）。老板觉得"不够立体"就往上给，
      觉得"太脏/太暗"就往回收 —— 一个数就能调，不必改着色器。*/
   M._reliefU = { value: 1.0 };
@@ -3560,6 +3682,9 @@ import './gltf.js';
          现在条目持有同一个 Vector3 引用，`applyLight()` 里 `.set(...)` 仍然生效。 */
       sh.uniforms.uSunDir = { value: M._sunDir };
       sh.uniforms.uTerm = M._termU;
+      /* v158.76：夜面染色强度 / 表面自发光（红巨星的地缝会自己亮） */
+      sh.uniforms.uNight = M._nightU;
+      sh.uniforms.uSurfGlow = { value: +((M.surfDef() || {}).glow || 0) };
       var _dRep = (+M.DETAIL_REPEAT || 16);
       /* v157.93：图集**半纹素内缩** —— 面边界 uv 到 1.0 时会采到隔壁格的纹素，
          实测表现为立方体面之间的细黑线（六个面各一条）。内缩半纹素即可。*/
@@ -3574,20 +3699,35 @@ import './gltf.js';
                   + '\n  vDUv = uv * uDetRep;') : '')
       );
       var _fHead = 'uniform vec3 uSunDir; uniform float uTerm;'
+        + ' uniform float uNight; uniform float uSurfGlow;'
         + (REL ? (' uniform float uRelief; uniform float uPivot; varying vec3 vNrm; varying float vShade;'
                   + ' uniform sampler2D uDetailTex; uniform float uDetail; uniform float uDetAmp; uniform float uDetRep;'
                   + ' uniform sampler2D uColTex; uniform sampler2D uNrmTex;'
                   + ' uniform mat4 modelMatrix; varying vec2 vDUv; varying vec2 vAUv;') : '')
         + ' varying vec3 vWn;\n';
       var _body = '\n'
-        + '  float _sunL = clamp(dot(normalize(vWn), normalize(uSunDir)), 0.0, 1.0);\n'
-        /* v158.17（老板「转到城的背面整个星球变暗」）：夜面底数 0.35 → 0.55。
-           原式的夜面是 (1-term)+term*0.35（term=0.45 → 0.7075），**再叠**上地形起伏
-           的归一化系数（夜面 _relV=0 → _relN≈0.75）后只剩 53% —— 实机是
-           "整颗星球糊成一片暗"、地形看不出起伏。
-           改底数只动夜面：_sunL=1 时 0.55+0.45 = 1.0，**日面与以前逐位一致**
-           （不会再度发白），夜面抬到 79.8%（× 起伏 ≈ 60%），昼夜差仍在但不瞎。 */
-        + '  gl_FragColor.rgb *= (1.0 - uTerm) + uTerm * (0.55 + 0.45 * _sunL);';
+        + '  float _sdot = dot(normalize(vWn), normalize(uSunDir));\n'
+        + '  float _sunL = clamp(_sdot, 0.0, 1.0);\n'
+        /* ============================================================
+         * v158.76（老板「太阳在仰角 34°，同意。改变星球的光照逻辑，白天黑夜分野，
+         *   与太阳位置匹配。背面野外植物发出荧光，环境光做适应性增强，
+         *   避免真的漆黑一片」）
+         * ------------------------------------------------------------
+         * 三条一起改（都用**同一个** dot(N, 太阳方向)，所以分野必然与太阳位置一致）：
+         *   ① 日面：`0.26 + 0.74·_sunL^0.45` —— 幂次让"斜射"仍接近旧亮度
+         *      （_sunL=0.5 → 0.80，旧值 0.775），**只有正对太阳时才到 1.0**（旧值也是 1.0），
+         *      所以日面的观感与之前基本一致，不会发白；
+         *   ② 夜面：底数 0.55 → **0.26** —— 以前"夜面"和"阴天"分不出来，
+         *      现在是真的入夜（这一点是"分野"能被看见的前提）；
+         *   ③ 夜面染色 + 表面自发光：夜面往冷蓝偏（0.72/0.86/1.22），再叠一层
+         *      表面自发光（红巨星残骸的地缝）。夜面因此"暗而不死"。
+         * ============================================================ */
+        + '  float _day = smoothstep(-0.10, 0.22, _sdot);\n'
+        + '  gl_FragColor.rgb *= (1.0 - uTerm) + uTerm * (0.26 + 0.74 * pow(_sunL, 0.45));\n'
+        + '  float _night = (1.0 - _day) * uNight;\n'
+        + '  gl_FragColor.rgb = mix(gl_FragColor.rgb,'
+        + '    gl_FragColor.rgb * vec3(0.72, 0.86, 1.22) + vec3(0.008, 0.014, 0.030), _night);\n'
+        + '  gl_FragColor.rgb += uSurfGlow * vec3(1.00, 0.34, 0.14) * (1.0 - _day);';
       if (REL) {
         /* 起伏明暗：用**真地形法线**与太阳夹角，0.70~1.16 的软包裹（无硬阴影）。
            · 只用一次乘，不叠第二套光照；日面仍以 1.0 为基准，不整体提亮。
@@ -3642,6 +3782,50 @@ import './gltf.js';
     return mat;
   }
   M.applyTerminator = applyTerminator;
+
+  /* ============================================================
+   * v158.76（老板「环境光做适应性增强，避免真的漆黑一片」）
+   * ------------------------------------------------------------
+   * 夜面底光已经压到 0.26（为了"真的入夜"），如果不补光，贴在夜面的
+   * **建筑/放置物**（它们吃 Lambert 光照，不像地形有昼夜线自保）会黑成剪影。
+   *
+   * 所以环境光跟着**相机所在半球**走：
+   *   · 相机在日面（dot>0）→ 环境光 = 标准值（1.0×）；
+   *   · 相机在夜面（dot<0）→ 环境光抬到最多 2.9×（NIGHT_AMB_K=1.9），
+   *     hemi/fill 各跟 55%/35% —— 只抬"看不见"的那一半，不动日面观感。
+   * 用一阶平滑（约 0.8 秒过渡），所以从晨昏线飞过去时不会看到亮度台阶。
+   * ============================================================ */
+  M.NIGHT_AMB_K = 1.9;
+  M._ambK = 1;
+  M.adaptLight = function (dt) {
+    var L = M.LIGHT || {};
+    if (!M._sunDir || !cam) return M._ambK;
+    var cp = cam.position, len = cp.length() || 1;
+    var d = (cp.x * M._sunDir.x + cp.y * M._sunDir.y + cp.z * M._sunDir.z) / len;
+    var want = 1 + Math.max(0, -d) * (M.NIGHT_AMB_K || 1.9);
+    var k = (dt > 0) ? Math.min(1, dt * 1.8) : 1;
+    M._ambK += (want - M._ambK) * k;
+    if (M._amb) M._amb.intensity = Math.max(0, +L.ambInt || 0) * M._ambK;
+    if (M._hemi) M._hemi.intensity = Math.max(0, +L.hemiInt || 0) * (1 + (M._ambK - 1) * 0.55);
+    if (M._fillLight) M._fillLight.intensity = Math.max(0, +L.fillInt || 0) * (1 + (M._ambK - 1) * 0.35);
+    return +M._ambK.toFixed(3);
+  };
+  /* 探针出口：光照的全套可读量（纯读，不改任何场） */
+  M.lightProbe = function () {
+    var sd = M._sunDir || { x: 0, y: 1, z: 0 };
+    var cp = (cam && cam.position) ? cam.position : null;
+    var len = cp ? (cp.length() || 1) : 1;
+    var dotCam = cp ? (cp.x * sd.x + cp.y * sd.y + cp.z * sd.z) / len : 0;
+    var f = (M.surfDef() || {});
+    return {
+      sunDir: [+sd.x.toFixed(4), +sd.y.toFixed(4), +sd.z.toFixed(4)],
+      az: M.LIGHT.az, el: M.LIGHT.el, term: M._termU.value, night: M._nightU.value,
+      dotCam: +dotCam.toFixed(4), ambK: +M._ambK.toFixed(3),
+      surfGlow: +(f.glow || 0), plantGlow: _plantGlowU.value, kind: f.id || 'terran',
+      amb: M._amb ? +M._amb.intensity.toFixed(3) : null,
+      hemi: M._hemi ? +M._hemi.intensity.toFixed(3) : null
+    };
+  };
   M.applyLight = function () {
     var L = M.LIGHT, mode = L.mode || 'mix';
     var ambK = (mode === 'sun') ? 0.15 : 1.0;          /* 'sun' 也留一点底光，否则夜面纯黑 */
@@ -4049,7 +4233,10 @@ import './gltf.js';
   function bakeColorAtlas(N) {
     /* v157.93：**必须按 种子+精度 缓存**。globe 每次 renderMapCanvas 都可能重建
        （v157.86 踩过：提亮被静默抹掉就是因为每次重建），不缓存等于每次首屏多等 1.6 秒。*/
-    var _key = (SP && SP.seed3 ? SP.seed3() : 'x') + '|' + N + '|' + (M._planetVer || 0);
+    /* v158.76：缓存键必须带**表面类型** —— 否则换成红巨星/水世界后，
+       远景仍是上一颗星球烘焙好的配色（实测：红星球的远山还是绿的）。 */
+    var _key = (SP && SP.seed3 ? SP.seed3() : 'x') + '|' + N + '|' + (M._planetVer || 0)
+      + '|' + (M.surfKind ? M.surfKind() : 'terran');
     if (M._colTex && M._colAtlasKey === _key) { M._colAtlasErr = 'cached'; return M._colTex; }
     var t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     var F = (SP && SP.CUBE_FACES) ? SP.CUBE_FACES : null;
@@ -4850,6 +5037,9 @@ import './gltf.js';
       water = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({ color: 0x4a7fa0 }));
       M._waterMat = null;
     }
+    /* v158.76：没有水的表面（荒漠岩球 / 红巨星 / 悬浮群岛）不画水面 ——
+       否则整颗球的低洼处会糊上一层蓝，"没有水"就变成了谎话。 */
+    water.visible = !!(M.surfDef() || {}).water;
     scene.add(water);
     try { if (!M._sky) buildSkyClouds(); } catch (eSky0) { }
   }
@@ -9967,6 +10157,24 @@ import './gltf.js';
     buildWonder();   /* v91.30：奇观天体（按当前地图星球 · 幂等） */
     /* v158.74：恒星系（太阳 + 邻居星球）—— 布局签名变了才重建 */
     try { buildSystemBodies(); } catch (eSB) { }
+    /* v158.76：悬浮群岛（只有 float 表面会有东西；其余 kind 直接早退） */
+    try { buildFloatIsles(); } catch (eFI) { }
+    /* v158.76：环境光跟着相机所在半球走（夜面抬亮，避免"建筑黑成剪影"） */
+    try {
+      var _nowAL = Date.now();
+      if (_nowAL - (M._alAt || 0) > 80) {
+        var _alDt = Math.min(0.25, (_nowAL - (M._alAt || _nowAL)) / 1000);
+        M._alAt = _nowAL;
+        M.adaptLight(_alDt || 0.08);
+      }
+    } catch (eAL) { }
+    /* v158.76：武器（开火 → 推进 → 画弹道）。dt 用真实墙钟，钳在 0.1s。 */
+    try {
+      var _nowW = Date.now();
+      var _wdt = Math.min(0.1, (_nowW - (M._wAt || _nowW)) / 1000);
+      M._wAt = _nowW;
+      M.weaponTick(_wdt || 0.016);
+    } catch (eW2) { }
     /* v152c：首帧时地块还没建，focusOnCell 记了 pending —— 这里补上（只补一次） */
     if (M._pendingFocus != null) { var _pf = M._pendingFocus; M._pendingFocus = null; try { M.focusOnCell(_pf); } catch (ePF) {} }
     /* v90.81（老板 4 · L0 自转）：地图页静止 10s 无操作 → 星球按 PLANET.spinSec 自动旋转。
@@ -10521,7 +10729,9 @@ import './gltf.js';
       /* v155g（性能）：水面只在"看得到海"的距离上渲染。贴地 1 格时它全在视野外，
          仍会被光栅化 + 跑重着色器（实测每帧多 ~150ms）。 */
       if (water) {
-        water.visible = (camO.dist > R * 0.55);
+        /* v158.76：两个条件一起判 —— 没有水的表面永远不显示水面（否则荒漠球低洼处
+           会糊上一层蓝）；有水时仍按老口径"近看才画"（远处水层会与地壳打架）。 */
+        water.visible = !!(M.surfDef() || {}).water && (camO.dist > R * 0.55);
         /* v155i：**不再按距离换几何**（那会让远/近两个世界不一样）。
            只在"完全看不到海"的极近视角下隐藏。 */
       }
@@ -14742,6 +14952,384 @@ import './gltf.js';
     return L.planets.length;
   }
   M.buildSystemBodies = function () { _sysSig = ''; return buildSystemBodies(); };
+
+  /* ============================================================
+   * v158.76：**悬浮群岛**（surface kind = float）
+   * ------------------------------------------------------------
+   * 老板要的"悬浮星球（很多空岛）"。地表是一块块台地（surface.js 的量化高程），
+   * 这里再在地面上方摆一层真的空岛 —— 从地表抬头能看到它们，从轨道看是一圈碎块。
+   *
+   * 为什么用 InstancedMesh：26 个岛 = 2 个 draw call。逐岛 new Mesh 会在
+   * 星球重建时产生 52 个 dispose，切换两次就能看到卡顿。
+   * 确定性：方向/高度/尺寸全由 (seed, i) 哈希出来 —— 读档后岛屿不搬家。
+   * ============================================================ */
+  var _isleRoot = null, _isleSig = '', _isleCount = 0;
+  function _h76(i, salt, sd) {
+    var x = (i | 0) * 2654435761 + (salt | 0) * 40503 + (sd | 0) * 1274126177;
+    x = (x ^ (x >>> 13)) >>> 0; x = (x * 1274126177) >>> 0; x = (x ^ (x >>> 16)) >>> 0;
+    return x / 4294967296;
+  }
+  function buildFloatIsles() {
+    var def = M.surfDef() || {};
+    var sd = (SP && SP.seed3) ? (SP.seed3() | 0) : 1;
+    var sig = (def.id || 'terran') + '|' + sd + '|' + (def.islands ? 1 : 0);
+    if (sig === _isleSig) return _isleCount;
+    _isleSig = sig;
+    if (_isleRoot) { scene.remove(_isleRoot); disposeTree(_isleRoot); _isleRoot = null; }
+    _isleCount = 0;
+    if (!def.islands) return 0;
+    var N = 26;
+    var grp = new THREE.Group(); grp.name = 'floatIsles';
+    var geoRock = new THREE.CylinderGeometry(1.0, 0.42, 1.0, 7, 1, false);
+    var geoTurf = new THREE.CylinderGeometry(1.02, 1.0, 0.22, 7, 1, false);
+    var matRock = new THREE.MeshBasicMaterial({ color: 0x6f6a63 });
+    var matTurf = new THREE.MeshBasicMaterial({ color: 0x6f9a63 });
+    var imRock = new THREE.InstancedMesh(geoRock, matRock, N);
+    var imTurf = new THREE.InstancedMesh(geoTurf, matTurf, N);
+    var q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    var m4 = new THREE.Matrix4(), up = new THREE.Vector3(), ref = new THREE.Vector3();
+    for (var i = 0; i < N; i++) {
+      var a = _h76(i, 11, sd) * Math.PI * 2;
+      var b = _h76(i, 12, sd) * 2 - 1;
+      var rr = Math.sqrt(Math.max(0, 1 - b * b));
+      var d = [rr * Math.cos(a), b, rr * Math.sin(a)];
+      var gh = 0;
+      try { gh = M._groundAtUnit(d) || 0; } catch (eG) { gh = 0; }
+      var alt = 26 + _h76(i, 13, sd) * 62;                  /* 离地 26~88m */
+      var Rr = M.R + gh + alt;
+      var w = 5.5 + _h76(i, 14, sd) * 9;                    /* 半径 5.5~14.5m */
+      var hh = 3.0 + _h76(i, 15, sd) * 4.5;
+      up.set(d[0], d[1], d[2]).normalize();
+      ref.set(0, 1, 0);
+      if (Math.abs(up.y) > 0.99) ref.set(1, 0, 0);
+      /* 岛体：上宽下窄，球面朝上 */
+      q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+      p.copy(up).multiplyScalar(Rr - hh * 0.5);
+      sc.set(w, hh, w);
+      m4.compose(p, q, sc); imRock.setMatrixAt(i, m4);
+      /* 草皮：贴在岛顶 */
+      p.copy(up).multiplyScalar(Rr + 0.10);
+      sc.set(w, 1, w);
+      m4.compose(p, q, sc); imTurf.setMatrixAt(i, m4);
+    }
+    imRock.instanceMatrix.needsUpdate = true;
+    imTurf.instanceMatrix.needsUpdate = true;
+    imRock.frustumCulled = false; imTurf.frustumCulled = false;
+    imRock.renderOrder = 4; imTurf.renderOrder = 5;
+    grp.add(imRock); grp.add(imTurf);
+    scene.add(grp);
+    _isleRoot = grp; _isleCount = N;
+    return N;
+  }
+  M.buildFloatIsles = function () { _isleSig = ''; return buildFloatIsles(); };
+
+  /* ============================================================
+   * v158.76 · 武器：世界接口 + 弹道渲染（老板「增加武器系统」）
+   * ------------------------------------------------------------
+   * map3d 只负责三件事（逻辑全在 js/weapons.js）：
+   *   ① 告诉武器层"这一发往哪打"（人物眼睛 / 机头，方向取**屏幕中心**）；
+   *   ② 告诉它"有没有贴地"（surfaceGap）与"地上有什么"（rain → 打掉景物）；
+   *   ③ 把弹丸与命中火花画出来。
+   * 为什么方向取屏幕中心而不是角色朝向：第三人称里玩家瞄的是**画面**，
+   *   准星在屏幕正中；用角色朝向会出现"瞄准了却打偏半个屏幕"。
+   * ============================================================ */
+  /* 离地高度（m）：<=0 = 已经埋进地里 */
+  M.weaponGapAt = function (p) {
+    if (!p || p.length < 3) return null;
+    var r = Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) || 1;
+    var d = [p[0] / r, p[1] / r, p[2] / r];
+    var gh = 0;
+    try { gh = M._groundAtUnit(d) || 0; } catch (eG) { gh = 0; }
+    return r - (R + Math.max(0, gh));
+  };
+  /* 命中地面：先看这一格有没有可摧毁景物，再交给特效 */
+  M.weaponRainAt = function (p, def) {
+    var r = Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) || 1;
+    var d = [p[0] / r, p[1] / r, p[2] / r];
+    /* ⚠️ `SP.nearestCell` 返回的是**格索引（整数）**，不是格对象 —— 首版当对象取
+       `.ci` 得到 undefined，于是"打掉树"永远命中 -1 号格（静默失败）。 */
+    var ci = -1;
+    try { ci = SP.nearestCell(d); } catch (eC) { ci = -1; }
+    ci = ci | 0;
+    var out = { ci: ci, destroyed: null, kind: null };
+    var list = _scatterByCi[ci | 0];
+    if (!list || !list.length) return out;
+    /* 同一格可能有「树干 + 树冠 + 草」三份实例：一起打掉（否则留下光头树干） */
+    var kindOf = null;
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i], im = e.m;
+      if (!im || !im.userData || !im.userData.ciList) continue;
+      if (!kindOf) kindOf = im.userData.scatKind;
+      var zero = new THREE.Matrix4().makeScale(0, 0, 0);
+      im.setMatrixAt(e.i, zero);
+      im.instanceMatrix.needsUpdate = true;
+    }
+    var st = GAME.state;
+    if (st) {
+      st.propsDown = st.propsDown || {};
+      var pid = (st.mapPlanetId != null) ? st.mapPlanetId : (st.activePlanet || 1);
+      st.propsDown[pid] = st.propsDown[pid] || {};
+      st.propsDown[pid][ci | 0] = 1;
+    }
+    delete _scatterByCi[ci | 0];
+    out.destroyed = true;
+    out.kind = kindOf || 'prop';
+    /* 打掉的格不再参与拾取（否则"点空气还弹树木"） */
+    for (var q = 0; q < _scatterMeshes.length; q++) {
+      var smm = _scatterMeshes[q];
+      if (!smm || !smm.userData || !smm.userData.ciList) continue;
+      for (var w2 = 0; w2 < smm.userData.ciList.length; w2++) {
+        if ((smm.userData.ciList[w2] | 0) === (ci | 0)) smm.userData.ciList[w2] = -1;
+      }
+    }
+    return out;
+  };
+  /* 敌方行军：位置按进度在"出发城 → 目标点"之间插值（与 3D 箭头的弹道同源） */
+  M.weaponTargets = function () {
+    var out = [];
+    var sl = null;
+    try { sl = (GAME.mapSliceOf && GAME.mapSliceOf()) || {}; } catch (eS) { sl = {}; }
+    var marches = sl.marches || [];
+    if (!marches.length) return out;
+    var cities = sl.cities || [];
+    var npc = (GAME.state && GAME.state.map && GAME.state.map.cities) || [];
+    var myIds = {};
+    for (var j = 0; j < cities.length; j++) if (cities[j] && cities[j].id != null) myIds[cities[j].id] = 1;
+    /* ⚠️ 敌方行军的 `cityId` 指向**NPC 城**（在 state.map.cities 里，不在玩家城市列表里）——
+       只在 sl.cities 里找会全部落空（首版就是这样：目标列表恒为 0）。两处都查。 */
+    function cityOf(id) {
+      for (var k = 0; k < cities.length; k++) if (cities[k].id === id) return cities[k];
+      for (var n2 = 0; n2 < npc.length; n2++) if (npc[n2] && npc[n2].id === id) return npc[n2];
+      return null;
+    }
+    function dirAt(x, y) {
+      try {
+        var c = GAME.map.lonlatOf(x, y), dd = GAME.map.dirOf(c.lon, c.lat);
+        var L = Math.hypot(dd[0], dd[1], dd[2]) || 1;
+        return [dd[0] / L, dd[1] / L, dd[2] / L];
+      } catch (eD) { return null; }
+    }
+    for (var m = 0; m < marches.length; m++) {
+      var mg = marches[m];
+      if (!mg) continue;
+      /* 只打**别人的**行军：出发城是自己的就不打（不误伤） */
+      if (myIds[mg.cityId]) continue;
+      var c0 = cityOf(mg.cityId);
+      if (!c0 || mg.tx == null || mg.ty == null) continue;
+      var a = dirAt(c0.x, c0.y), b = dirAt(mg.tx, mg.ty);
+      if (!a || !b) continue;
+      var t = Math.max(0, Math.min(1, (mg.elapsed || 0) / Math.max(1, mg.totalTime || 1)));
+      var dot = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+      var th = Math.acos(dot), dir;
+      if (th < 1e-4) dir = a.slice();
+      else {
+        var sn = Math.sin(th), w1 = Math.sin((1 - t) * th) / sn, w2 = Math.sin(t * th) / sn;
+        dir = [a[0] * w1 + b[0] * w2, a[1] * w1 + b[1] * w2, a[2] * w1 + b[2] * w2];
+      }
+      var gh = 0;
+      try { gh = M._groundAtUnit(dir) || 0; } catch (eG2) { gh = 0; }
+      var rr = R + Math.max(0, gh) + 3.0;
+      out.push({ id: mg.id, kind: 'march', pos: [dir[0] * rr, dir[1] * rr, dir[2] * rr],
+        r: 12, ref: mg, enemy: !myIds[mg.cityId] });
+    }
+    return out;
+  };
+  /* 命中目标：削兵力（1 点伤害 = TUNE.killPerDmg 人）。归零 → 整支抹掉。 */
+  M.weaponHit = function (t, dmg, def) {
+    var mg = (t && t.ref) ? t.ref : null;
+    if (!mg || !mg.army) return { killed: false };
+    var per = ((GAME.DATA && GAME.DATA.WEAPON_TUNE) || {}).killPerDmg || 12;
+    var kill = Math.max(1, Math.round((+dmg || 1) * per));
+    var keys = ['inf', 'arc', 'cav', 'sie', 'guard'];
+    var total = 0, k;
+    for (k = 0; k < keys.length; k++) total += (+mg.army[keys[k]] || 0);
+    if (total <= 0) return { killed: false };
+    /* 按各兵种现有比例扣，先扣人最多的那一类（不会出现"骑兵负数"） */
+    var left = Math.min(total, kill);
+    keys.sort(function (a, b) { return (+mg.army[b] || 0) - (+mg.army[a] || 0); });
+    for (k = 0; k < keys.length && left > 0; k++) {
+      var have = +mg.army[keys[k]] || 0;
+      if (have <= 0) continue;
+      var cut = Math.min(have, left);
+      mg.army[keys[k]] = have - cut;
+      left -= cut;
+    }
+    var rest = 0;
+    for (k = 0; k < keys.length; k++) rest += (+mg.army[keys[k]] || 0);
+    var killed = (rest <= 0);
+    if (killed) {
+      var st = GAME.state;
+      if (st && st.marches) st.marches = st.marches.filter(function (x) { return x !== mg; });
+      try { GAME.log && GAME.log('💥 一支敌军在行军途中被全歼（' + (t.kind === 'march' ? '空中打击' : '打击') + '）', 'war', 'map'); } catch (eL) { }
+    }
+    return { killed: killed, kill: kill, rest: rest };
+  };
+  /* 开火原点与方向：方向 = **相机视线**（准星在屏幕中心） */
+  M.playerAim = function () {
+    var cd = new THREE.Vector3(0, 0, -1);
+    try { cam.getWorldDirection(cd); } catch (eA) { }
+    /* 准星语义：**屏幕中心那条射线**（相机位置 + 视线 × 600m）就是瞄准点。
+       弹丸从"眼睛/机头"出发，方向指**瞄准点** ——
+       如果直接把相机视线当方向，第三人称里相机的视线是指向角色的，
+       子弹会朝自己背后飞（首版就是这样）。 */
+    var aim = cam.position.clone().addScaledVector(cd, 600);
+    var o = null, mount = (M.inVehicle && M.inVehicle()) ? 'ship' : 'figure';
+    if (mount === 'ship' && M._fly && M._fly.pos) {
+      var f = M._fly, hd = f.head || [cd.x, cd.y, cd.z];
+      o = [f.pos[0] + hd[0] * 4, f.pos[1] + hd[1] * 4, f.pos[2] + hd[2] * 4];
+    } else {
+      var p = M.playerPose ? M.playerPose() : null;
+      if (!p || !p.dir) return null;
+      var gh = 0;
+      try { gh = M.surfTopAt(p.dir) || (R + (M._groundAtUnit(p.dir) || 0)); } catch (eP) { gh = R; }
+      var rr = gh + (M.SURF_EYE || 1.7) + (M._airH || 0);
+      o = [p.dir[0] * rr, p.dir[1] * rr, p.dir[2] * rr];
+    }
+    var dir = [aim.x - o[0], aim.y - o[1], aim.z - o[2]];
+    var L = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+    dir = [dir[0] / L, dir[1] / L, dir[2] / L];
+    return { origin: o, dir: dir, mount: mount };
+  };
+
+  /* ---- 弹道渲染（一个 InstancedMesh 画完所有弹丸） ---- */
+  var _wpnMesh = null, _wpnBox = null, _wpnSparks = [];
+  function _wpnEnsure() {
+    if (_wpnMesh) return _wpnMesh;
+    _wpnBox = new THREE.BoxGeometry(1, 1, 1);
+    var mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.95,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    _wpnMesh = new THREE.InstancedMesh(_wpnBox, mat, 64);
+    _wpnMesh.name = 'wpnProjectiles';
+    _wpnMesh.frustumCulled = false;
+    _wpnMesh.renderOrder = 30;
+    for (var i = 0; i < 64; i++) _wpnMesh.setColorAt(i, new THREE.Color(0xffffff));
+    scene.add(_wpnMesh);
+    return _wpnMesh;
+  }
+  function _wpnSparkAt(pos, color) {
+    var m = null;
+    for (var i = 0; i < _wpnSparks.length; i++) if (!_wpnSparks[i].on) { m = _wpnSparks[i]; break; }
+    if (!m) {
+      if (_wpnSparks.length >= 12) return null;
+      var sm = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false }));
+      sm.visible = false; sm.renderOrder = 31; scene.add(sm);
+      m = { mesh: sm, on: false, t: 0 }; _wpnSparks.push(m);
+    }
+    m.on = true; m.t = 0;
+    m.mesh.visible = true;
+    m.mesh.position.set(pos[0], pos[1], pos[2]);
+    m.mesh.material.color.setHex(color || 0xffd479);
+    m.mesh.scale.setScalar(0.6);
+    return m;
+  }
+  function drawWeapons(dt) {
+    var W = GAME.weapon;
+    if (!W) return;
+    var list = W.projectiles() || [];
+    var im = _wpnEnsure();
+    var q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    var m4 = new THREE.Matrix4(), zAx = new THREE.Vector3(0, 0, 1), fw = new THREE.Vector3();
+    var n = Math.min(64, list.length);
+    for (var i = 0; i < n; i++) {
+      var b = list[i], d = W.DEF ? W.DEF(b.w) : null;
+      fw.set(b.v[0], b.v[1], b.v[2]).normalize();
+      q.setFromUnitVectors(zAx, fw);
+      p.set(b.p[0], b.p[1], b.p[2]);
+      var size = (d && d.size) || 0.12;
+      var len = Math.max(1.2, Math.min(9, (d && d.speed ? d.speed : 200) * 0.016 * ((d && d.trail) || 1)));
+      sc.set(size, size, len);
+      m4.compose(p, q, sc);
+      im.setMatrixAt(i, m4);
+      var c = (d && d.color != null) ? d.color : 0x9fe8ff;
+      im.setColorAt(i, new THREE.Color(c));
+    }
+    /* 用完的槽缩到 0（否则上一帧的弹丸会留在天上） */
+    var zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (var k = n; k < 64; k++) im.setMatrixAt(k, zero);
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    /* 效果事件：命中/落地 → 火花 */
+    var fx = W.takeFx ? W.takeFx() : [];
+    for (var f = 0; f < fx.length; f++) {
+      if (fx[f].at) _wpnSparkAt(fx[f].at, fx[f].color);
+    }
+    for (var s2 = 0; s2 < _wpnSparks.length; s2++) {
+      var spm = _wpnSparks[s2];
+      if (!spm.on) continue;
+      spm.t += dt;
+      var kk = spm.t / 0.36;
+      if (kk >= 1) { spm.on = false; spm.mesh.visible = false; continue; }
+      spm.mesh.scale.setScalar(0.6 + kk * 2.6);
+      spm.mesh.material.opacity = 1 - kk;
+    }
+  }
+  /* 开火 / 推进 / 画弹道 —— 一帧一次（render 里调） */
+  M.weaponTick = function (dt) {
+    var W = GAME.weapon;
+    if (!W) return null;
+    if (!M._wpnWorld) {
+      M._wpnWorld = W.setWorld({
+        surfaceGap: M.weaponGapAt,
+        rain: M.weaponRainAt,
+        targets: M.weaponTargets,
+        hit: M.weaponHit
+      });
+    }
+    /* 按住开火：只在"能开火"的状态里；冷却由武器层兜住（所以按住不会一帧一发） */
+    if (GAME._firing) {
+      var aim = M.playerAim();
+      if (aim) W.fire(aim.mount, aim.origin, aim.dir);
+    }
+    W.step(dt);
+    drawWeapons(dt);
+    var _hud = W.hudOf((M.inVehicle && M.inVehicle()) ? 'ship' : 'figure');
+    /* v158.76：HUD 由这里驱动（与弹道同一帧，不会"弹打出去了弹药还没变"） */
+    try { if (GAME.ui && GAME.ui.renderWeaponHud) GAME.ui.renderWeaponHud(_hud); } catch (eWH) { }
+    return _hud;
+  };
+  /* ============================================================
+   * v158.76：表面/光照的**只读探针出口**（验收清单用）
+   * ------------------------------------------------------------
+   * 一条断言要说清"这颗球现在是什么表面、有没有水、长不长树、
+   * 悬浮空岛几个、昼夜线强度多少"，不能靠读源码字符串。
+   * ============================================================ */
+  M.surfProbe = function () {
+    var def = M.surfDef() || {};
+    var hist = {};
+    var cells = (SP && SP.cells) || [];
+    for (var i = 0; i < cells.length; i += 7) {
+      var t = cells[i] && cells[i].type;
+      if (t) hist[t] = (hist[t] || 0) + 1;
+    }
+    return {
+      kind: def.id || 'terran', water: def.water !== false, life: def.life !== false,
+      glow: +(def.glow || 0), islands: !!def.islands,
+      waterVisible: !!(water && water.visible),
+      waterBuilt: !!water,
+      floatIsles: _isleCount,
+      tint: (def.tint || [1, 1, 1]).slice(),
+      types: hist,
+      cells: cells.length
+    };
+  };
+  M.weaponProbe = function () {
+    var W = GAME.weapon;
+    if (!W) return null;
+    return {
+      mount: (M.inVehicle && M.inVehicle()) ? 'ship' : 'figure',
+      hud: W.hudOf((M.inVehicle && M.inVehicle()) ? 'ship' : 'figure'),
+      shots: W.stats.shots, hits: W.stats.hits, kills: W.stats.kills,
+      props: W.stats.props, live: W.projectiles().length,
+      targets: (M.weaponTargets() || []).length,
+      firing: !!GAME._firing
+    };
+  };
+  M.floatIsles = function () { return { n: _isleCount, kind: (M.surfDef() || {}).id }; };
+  /* v158.76：散布实例的只读出口（验收要确认"荧光着色器真的挂在植物材质上"） */
+  M._scatMeshes = function () { return (_scatterMeshes || []).slice(); };
   /* ============================================================
    * v158.74：给**独立世界元素模块**（worldmark 等）的两个极窄出口。
    * 为什么不把 3D 也塞进 map3d：任务点/遗迹/货运残骸这类东西会越加越多，
@@ -15011,5 +15599,19 @@ import './gltf.js';
     /* v92.241：陨石带也要清（旧星球的带半径按旧半径算的，留着会插进新球）*/
     if (beltRoot) { scene.remove(beltRoot); disposeTree(beltRoot); beltRoot = null; }
     _beltIM = null; _beltRocks = null; _beltMs = []; _beltVer = -1;
-    _beltMemo = null; _beltMemoRaw = null; _beltMemoPl = null; };
+    _beltMemo = null; _beltMemoRaw = null; _beltMemoPl = null;
+    /* ============================================================
+     * v158.76：**地表层也必须一起拆**
+     * ------------------------------------------------------------
+     * 病根：换星球/换表面后，玩家还站在同一个观察点 —— `rebuildSurf` 的
+     *   "3 格重锚"判据（SR.dir 与相机方向夹角）认为**不需要重建**，
+     *   于是上一颗星球的地表补丁（旧的配色/水面/植被）原封不动留在场上。
+     *   实机：红巨星残骸的远山还是绿的（老那颗类地的森林色）。
+     * 换星球不是"相机挪了几格"，而是"整个世界换了"，必须整体拆掉重建。
+     * ============================================================ */
+    try { destroySurf(); } catch (eDS76) { }
+    _scatterMeshes = []; _scatterByCi = {}; _scatterSkipped = 0;
+    _plantSig = ''; _plantLeveled = {};
+    if (plantRoot) { scene.remove(plantRoot); disposeTree(plantRoot); plantRoot = null; }
+  };
 })();

@@ -100,7 +100,16 @@ import './ui.js';
     };
     function optPairs(obj) { return Object.keys(obj).map(function(k) { return [k, obj[k]]; }); }
     var genHTML =
-      '<div class="op-zone"><div class="op-zone-t">L0 骨架</div>' +
+      /* v158.76（老板「为不同类型的星球渲染建立共同底座」）：表面类型放在第一位 ——
+         它比"海陆比/山脉"更靠上：换表面等于换一整套地貌规则（见 js/surface.js）。 */
+      '<div class="op-zone"><div class="op-zone-t">L0 骨架 · 表面</div>' +
+        sel('pg-surface', 'surface', '表面类型',
+          (GAME.surface ? GAME.surface.ORDER : ['terran']).map(function (k) {
+            var K = GAME.surface.KINDS[k];
+            return [k, K.icon + ' ' + K.name];
+          }), 'terran') +
+        '<div class="ui-sub" style="margin:-2px 0 8px;line-height:1.5;">'
+          + (GAME.surface ? GAME.surface.of(get('surface', 'terran')).note : '') + '</div>' +
         slider('pg-radius', 'radius', '半径', 200, 460, 10, 300, '星球大小') +
         slider('pg-tilt', 'tilt', '轴倾角', 0, 90, 1, 23, '度') +
         slider('pg-atmo', 'atmo', '大气', 0.0, 2.0, 0.1, 1.0, '浓密度') +
@@ -212,6 +221,8 @@ import './ui.js';
   ui._planetParamsFrom = function () {
     var f = ui._planetFormCollect();
     return {
+      /* v158.76：表面类型（js/surface.js 的 S.KINDS）—— 决定地形函数/水/植被/配色 */
+      surface: GAME.surface ? GAME.surface.normalize(f.surface) : 'terran',
       radius: f.radius, tilt: f.tilt, atmo: f.atmo, starColor: Number(f.starColor), impact: f.impact,
       seaFrac: f.seaFrac, contCount: f.contCount | 0, ridge: f.ridge, mountain: f.mountain, oceanDepth: f.oceanDepth, detail: f.detail,
       temp: f.temp, tempBands: f.tempBands | 0, cloud: f.cloud,
