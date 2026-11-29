@@ -14563,6 +14563,17 @@ import './ui.js';
          * ============================================================ */
         '<button class="btn sm" data-action="map-figure" title="镜头回到人物（在机上时回到飞行器）">🧍 人物</button>' +
         /* ============================================================
+         * v158.77
+         *  · 「🔎 检索」：把原右上角的资产检索搬到底栏 —— 点开是一个**纵向**
+         *    浮层，从按钮往左铺开（老板第 7 条）。数据仍是 ui.assetIndex()。
+         *  · 「🚀 飞行器」：把停放的飞行器**瞬移到人物身边**（老板第 8 条）。
+         *    只在步行时可用；在机上时变灰（不需要召回自己）。
+         * ============================================================ */
+        '<button class="btn sm" data-action="asset-search" title="资产检索：跨星球找 城市 / 英雄 / 星球">🔎 检索</button>' +
+        _nav99('', 'map-ship', '🚀 飞行器',
+          _onAct99 && !(GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()),
+          '已登机 —— 先落地按 F 下机') +
+        /* ============================================================
          * v157v（老板：「下方的"建造"按钮改为建造模式、战略模式切换按钮」）
          * ------------------------------------------------------------
          * 原来它是"打开放置面板"；现在改成**模式开关**：
@@ -14623,16 +14634,8 @@ import './ui.js';
       '<div id="adm-search" class="adm-search open">' +
         '<button class="adm-toggle" id="adm-toggle" title="检索栏：展开 / 收起">🔍</button>' +
         '<div class="adm-fields">' +
-          /* ============================================================
-           * v158.74（老板第 9 条「玩家现有资产（多个星球，城市，英雄等）合并到
-           *   一张地图中。更改相应检索链接/引用，比如右上角的搜索框」）
-           * ------------------------------------------------------------
-           * 检索栏加一条**跨星球资产检索**：一个下拉里同时有星球 / 城市 / 英雄，
-           * 选中就跳过去（跨星球时自动把地图切到那颗球，但不切"当前城"）。
-           * 数据来自 ui.assetIndex()（同一份索引，别处也能用），不在这里另算。
-           * ============================================================ */
-          '<select id="adm-asset" title="资产检索：跨星球找 城市 / 英雄 / 星球">' +
-            '<option value="">资产检索…</option></select>' +
+          /* v158.77（老板第 7 条「右上角的检索有点碍事了，放到底部的菜单栏吧」）：
+             资产检索从顶栏下拉改成底栏按钮 + 纵向浮层（见 ui.openAssetPop）。 */
           '<select id="adm-planet"><option value="0">全球 · 星球 1</option></select>' +
           '<select id="adm-prov"></select>' +
           '<select id="adm-market"></select>' +
@@ -14806,25 +14809,7 @@ import './ui.js';
         }).join('');
       }
     }
-    /* v158.74：资产检索先填（它在 `T` 判空之前，没地图数据也要能找东西） */
-    var asEl = g('adm-asset');
-    if (asEl) {
-      var _ai = ui.assetIndex();
-      var _asig = _ai.length + ':' + _ai.map(function (e) { return e.k + (e.ci == null ? '' : e.ci); }).join(',');
-      if (asEl.getAttribute('data-sig') !== _asig) {
-        asEl.setAttribute('data-sig', _asig);
-        var _grp = { planet: [], city: [], gen: [] };
-        _ai.forEach(function (e, i) { e._i = i; _grp[e.k].push(e); });
-        var _opt = function (e) {
-          return '<option value="' + e._i + '">' + U.escape(e.label) + '</option>';
-        };
-        asEl.innerHTML = '<option value="">资产检索…</option>'
-          + (_grp.planet.length ? '<optgroup label="星球">' + _grp.planet.map(_opt).join('') + '</optgroup>' : '')
-          + (_grp.city.length ? '<optgroup label="城市">' + _grp.city.map(_opt).join('') + '</optgroup>' : '')
-          + (_grp.gen.length ? '<optgroup label="英雄">' + _grp.gen.map(_opt).join('') + '</optgroup>' : '');
-        ui._assetList = _ai;
-      }
-    }
+    /* v158.77：顶栏不再有资产下拉（挪到底栏的浮层里） */
     if (!provEl || !T) return;
     var st = ui._adm = ui._adm || { prov: -1, market: -1, district: -1 };
     if (st.prov >= T.prov.length) st = ui._adm = { prov: -1, market: -1, district: -1 };
@@ -14894,24 +14879,6 @@ import './ui.js';
       function _beam(v) { if (!v) { GAME.map3d.beamTo(null); return; } var p = v.split(','); GAME.map3d.beamTo(+p[0], +p[1]); }
       ocEl && ocEl.addEventListener('change', function () { _beam(ocEl.value); });
       /* v158.74（第 9 条）：资产检索 → 跳过去。跨星球时先切地图球面（不切当前城）。 */
-      asEl && asEl.addEventListener('change', function () {
-        var idx = +asEl.value;
-        var e = (ui._assetList || [])[idx];
-        if (!e) return;
-        var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
-        var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
-        if (_needSwitch) {
-          GAME.setMapPlanet(e.pid);
-          GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
-        }
-        if (e.k === 'planet') { ui.toast('🪐 地图视角：' + e.name + '（城市不变）'); return; }
-        if (e.x != null && e.y != null && GAME.map3d && GAME.map3d.beamTo) {
-          GAME.map3d.beamTo(+e.x, +e.y);
-          ui.toast((e.k === 'gen' ? '🎖 ' : '🏙 ') + e.name + ' · 已定位');
-        } else if (e.k === 'gen') {
-          ui.toast('🎖 ' + e.name + ' 目前闲置（没有所在城）');
-        }
-      });
       owEl && owEl.addEventListener('change', function () { _beam(owEl.value); });
       /* v90.68：收纳按钮 —— 静止 10 秒（无任何下拉操作）自动收进侧边；点按钮展开/收起。 */
       var tog = g('adm-toggle');
@@ -15203,9 +15170,88 @@ import './ui.js';
    * ⚠️ 只给"回主城 / 回本城 / 灰烬城"这三个"回我自己的地方"加，
    *    `fort-goto`（定位据点）这类"看一眼"的跳转不动人，半步都不动。
    * ============================================================ */
+  /* ============================================================
+   * v158.77（老板第 7 条「右上角检索碍事，放到底部菜单栏，点击之后形成纵向排列，
+   *   向左延伸出选项」）
+   * ------------------------------------------------------------
+   * 一条 `assetJump(idx)` 承担"跳过去"的全部逻辑（原本写在 select 的 change 里），
+   * 浮层只负责列表与点击 —— 以后命令面板/成就页要复用同一跳转，不必抄第二份。
+   * 浮层位置：贴底栏、右对齐到「🔎 检索」按钮的左边，纵向往下排（视觉上"向左长出去"）。
+   * ============================================================ */
+  ui.assetJump = function (idx) {
+    var e = (ui.assetIndex() || [])[idx];
+    if (!e) return false;
+    var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+    var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
+    if (_needSwitch) {
+      GAME.setMapPlanet(e.pid);
+      GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
+    }
+    if (e.k === 'planet') { ui.toast('🪐 地图视角：' + e.name + '（城市不变）'); return true; }
+    if (e.x != null && e.y != null && GAME.map3d && GAME.map3d.beamTo) {
+      GAME.map3d.beamTo(+e.x, +e.y);
+      ui.toast((e.k === 'gen' ? '🎖 ' : '🏙 ') + e.name + ' · 已定位');
+    } else if (e.k === 'gen') {
+      ui.toast('🎖 ' + e.name + ' 目前闲置（没有所在城）');
+    }
+    return true;
+  };
+  ui.openAssetPop = function () {
+    if (typeof document === 'undefined') return null;
+    var old = document.getElementById('asset-pop');
+    if (old) { old.parentNode.removeChild(old); if (ui._assetPopOpen) { ui._assetPopOpen = false; return null; } }
+    var list = ui.assetIndex() || [];
+    if (!list.length) { ui.toast('还没有可检索的资产'); return null; }
+    var box = document.createElement('div');
+    box.id = 'asset-pop';
+    /* 锚点：贴住「🔎 检索」按钮，向上、向左铺开 */
+    var btn = null;
+    try { btn = document.querySelector('[data-action="asset-search"]'); } catch (eB) { }
+    var r = btn && btn.getBoundingClientRect ? btn.getBoundingClientRect() : null;
+    /* 浮层右边缘贴住按钮**左边缘** —— 于是它是"从按钮向左长出去"的一列 */
+    var rightPx = r ? Math.max(12, window.innerWidth - r.left + 6) : 200;
+    var bottomPx = r ? Math.max(12, window.innerHeight - r.top + 6) : 64;
+    box.style.cssText = 'position:fixed;z-index:9600;right:' + rightPx + 'px;bottom:' + bottomPx + 'px;'
+      + 'width:228px;max-height:56vh;overflow:auto;padding:6px;'
+      + 'background:rgba(10,16,24,.96);border:1px solid rgba(120,180,230,.55);border-radius:10px;'
+      + 'box-shadow:0 14px 40px rgba(0,0,0,.6);';
+    var html = '<div style="font-size:11px;color:#9fe8ff;font-weight:800;padding:2px 6px 6px;">'
+      + '🔎 资产检索 · 点一项跳过去</div>';
+    var cur = '';
+    list.forEach(function (e, i) {
+      if (e.k !== cur) {
+        cur = e.k;
+        html += '<div style="font-size:10px;color:rgba(160,200,235,.7);padding:4px 6px 2px;">'
+          + (cur === 'planet' ? '星球' : (cur === 'city' ? '城市' : '英雄')) + '</div>';
+      }
+      html += '<div class="asset-item" data-asset-i="' + i + '" style="padding:5px 8px;border-radius:6px;'
+        + 'font-size:12px;color:#dfefff;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+        + U.escape(e.label) + '</div>';
+    });
+    box.innerHTML = html;
+    box.addEventListener('click', function (ev) {
+      var it = ev.target && ev.target.closest ? ev.target.closest('[data-asset-i]') : null;
+      if (!it) return;
+      ui.assetJump(+it.getAttribute('data-asset-i'));
+      ui.openAssetPop();                 /* 选完收起 */
+    });
+    document.body.appendChild(box);
+    ui._assetPopOpen = true;
+    return box;
+  };
+
   function navMovePerson(x, y, ci) {
-    if (!GAME.map3d || !GAME.map3d.gotoXY) return;
-    try { GAME.map3d.gotoXY(x, y, ci); } catch (e) { }
+    /* ============================================================
+     * v158.77（老板第 10 条「开飞行器的时候点回本城，就变成了人在城里面」）
+     * ------------------------------------------------------------
+     * 这个函数是**瞬移**（直接改位姿到目标格）。飞行中调用它会把"人"从机上
+     * 拽到城里，而相机还挂在机上 —— 操纵对象瞬间分裂。
+     * 规则：飞行态一律不瞬移（导航请用 flyGoto，见 ui.mapMyCity）。
+     * ============================================================ */
+    if (GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()) return false;
+    if (!GAME.map3d || !GAME.map3d.gotoXY) return false;
+    try { GAME.map3d.gotoXY(x, y, ci); } catch (e) { return false; }
+    return true;
   }
 
   ui.mapCenter = function () {
@@ -15224,9 +15270,27 @@ import './ui.js';
     var c = GAME.currentCity();
     if (!c) { ui.toast('尚无城市'); return; }
     if (!ui.mapOnActivePlanet()) { ui.toast('本城不在当前地图星球上 —— 回本城需先切回本城所在星球'); return; }
+    /* ============================================================
+     * v158.77（老板第 6 条「点了回本城，提示回到了本城，但实际上画面一直停留在
+     *   当前这个位置上」+ 第 10 条「开飞行器时点回本城，就变成了人在城里面」）
+     * ------------------------------------------------------------
+     * 旧行为：`mapCenterOn` + `navMovePerson` —— 相机瞬移、小人瞬移，
+     *   飞行态下还会出现"人从机上被拽进城里、相机仍挂在机上"的分裂。
+     * 现在按**状态**分流，两条路都不瞬移：
+     *   · 在机上 → `flyGotoCity()`：真的设航线、自动驾驶飞过去（G 键同一出口）；
+     *   · 步行  → 保持原来的"定位 + 相机对准"（这不是瞬移人物：
+     *            navMovePerson 在飞行态已被拦掉，步行态才允许"走过去看"）。
+     * ============================================================ */
+    var M = GAME.map3d;
+    if (M && M.inVehicle && M.inVehicle()) {
+      var ok = M.flyGotoCity ? M.flyGotoCity() : false;
+      ui.toast(ok ? ('🧭 航线已设定 · 自动飞回本城上空（A/D 可取消）')
+        : '🧭 无法设定航线（本城不在当前地图星球？）');
+      return;
+    }
     ui.mapCenterOn(c.x, c.y);
     navMovePerson(c.x, c.y, c.ci);
-    ui.toast('已回到本城（' + (c.name || '') + '）' + GAME.map.coordText(c.x, c.y));
+    ui.toast('已定位本城（' + (c.name || '') + '）' + GAME.map.coordText(c.x, c.y));
   };
   /* v90.99（老板）：灰烬城（旧都）是**母星专属** —— 地图在看别星时不可回（别星没有灰烬城）。 */
   ui.mapCapitalCity = function () {
@@ -17161,6 +17225,9 @@ import './ui.js';
      getBoundingClientRect 给的是**屏幕像素**（已乘缩放），而写回 CSS 的
      left/top 是**变换前**的坐标。直接混用就会差 11%（实测小地图偏 6px、
      标尺偏 20px）。这里统一换算到 layerRoot 的本地坐标并带回缩放系数。 */
+  /* v158.77：顶部标尺宽度占画布的比例（老板「屏幕长度的 1/2」） */
+  var M_RULER_FRAC = 0.5;
+
   ui._mapRect = function () {
     var w = (typeof document !== 'undefined' && document.querySelector)
       ? document.querySelector('.map-wrap') : null;
@@ -17278,17 +17345,25 @@ import './ui.js';
       el.style.display = 'none'; el._sig = '';
       return el;
     }
-    /* 小地图占左上角 → 标尺从它**右沿**起，一直到画布右沿。
-       168 是 SVG 宽度，再加上左右 padding(6×2) 与右边框 1px = 181；
-       ⚠️ 这个数必须跟着小地图的盒模型走，否则标尺会压在小地图上 12px（实测）。 */
-    var mmW = 181;
+    /* ============================================================
+     * v158.77（老板第 5 条「顶部的标识太长了，就居中一段就行，屏幕长度的 1/2」）
+     * ------------------------------------------------------------
+     * 旧版从"小地图右沿"一直铺到画布右沿 —— 小地图一旦放大/变宽，标尺就跟着变，
+     * 视觉上是一条**通栏**的横线，压迫感很强。
+     * 现在固定宽度 = 画布宽 × 0.5，**水平居中**（不再依附小地图）。
+     * 小地图仍然贴左上角，两者不重叠：小地图右沿最远 181px，居中段起点 ≥
+     * (W − W/2)/2 = W/4 —— W ≥ 724 时必然在它右边（1280 宽下 320 > 181）。
+     * ============================================================ */
+    var mmW = 0;
+    var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));
+    var _rx = r.x + Math.round((r.w - _rw) / 2);
     el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
-      + 'left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;'
-      + 'width:' + Math.max(120, r.w - mmW) + 'px;height:26px;z-index:1900;'
+      + 'left:' + _rx + 'px;top:' + r.y + 'px;'
+      + 'width:' + _rw + 'px;height:26px;z-index:1900;'
       + 'background:linear-gradient(to bottom,rgba(8,14,22,.78),rgba(8,14,22,.28) 62%,rgba(8,14,22,0));'
       + 'border-top:1px solid rgba(150,205,245,.6);'
       + 'box-shadow:0 1px 0 rgba(0,0,0,.35);';
-    var w = Math.max(120, r.w - mmW);
+    var w = _rw;
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
     var sig = Math.round(pct * 400) + ':' + mx + ':' + w;

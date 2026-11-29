@@ -1798,7 +1798,11 @@
           var _dotSeen = _ciDir[0] * d[0] + _ciDir[1] * d[1] + _ciDir[2] * d[2];
           if (_dotSeen >= _ciDotThr) ciHit = _ciSeen;
         }
-        var c = sphBiome(e, d[1], d, false, ciHit);
+        /* v158.77（老板第 4 条「视野范围内有一层渲染破坏了原有的渲染」）：
+           这里原来用 **soft=false**（每格硬色），而球面用的是 soft=true（相邻格插值）。
+           于是地表那一圈补丁与它外面的球面**同地不同色** —— 看起来就是"贴了一层
+           不一样的渲染"。现在两边同口径，补丁边界只剩几何（高度）差，不再有颜色断层。 */
+        var c = sphBiome(e, d[1], d, true, ciHit);
         /* v158.8：回写缓存 —— 直接读 sphBiome 写出的实际 ci（命中=缓存值，
            未命中=sphBiome 内部已 nearestCell 的结果），零重复查询。 */
         if (_lastBiomeCi >= 0) {
@@ -1972,7 +1976,8 @@
       q = { d: dd, e: Math.max(0, e) };
       /* v157.59：角点原色随方向缓存（与 _cn 同生命周期，每角只算一次），
          供平台逐顶点取 sphBiome 原色，消除「每格一色」的方格色斑。 */
-      try { q.c = sphBiome(q.e, dd[1], dd) || [180, 172, 132]; } catch (x) { q.c = [180, 172, 132]; }
+      /* v158.77：地砖也用同一套 soft 配色（与球面、与地形补丁三者一致） */
+      try { q.c = sphBiome(q.e, dd[1], dd, true) || [180, 172, 132]; } catch (x) { q.c = [180, 172, 132]; }
       _cn[k] = q;
       return q;
     };
@@ -7327,6 +7332,10 @@
     var step = Math.exp(k);
     /* 单次事件封顶：防"甩一下滚轮"横跨整个量程（与旧实现同值，手感保留） */
     if (step > 1.9) step = 1.9;
+    /* v158.77（老板第 9 条「整个画面变化不那么强烈」）：近地单格步长再收一档。
+       低空时 1.9 倍 = 14m→27m，一步就顶半屏；收到 1.35 倍后同样的手腕只走 ~5m，
+       高空不受影响（那时候 1.9 倍是"应该走这么远"）。 */
+    if (target < 42 && step > 1.35) step = 1.35;
     if (step < 0.53) step = 0.53;
     return target * step;
   }
@@ -7581,9 +7590,9 @@
   M.FLY_PITCH_MAN_MAX = 0.90;   /* 手动俯仰上限兜底（rad ≈51.6°） */
   M.FLY_PITCH_MAN_TAU = 1.6;    /* 松手回平时间常数兜底（s） */
   M.FLY_SPACE_V = 30;      /* 速度超过它 → 进太空飞行程序（高度持续攀升） */
-  /* v158.75（老板第 5 条）：进大气层 5 秒内收到 1 m/s —— 窗口 1.6 → 5.2s，
-     目标速度由 atmo.ENTRY_V 给（1）。 */
-  M.FLY_ENTRY_WIN = 5.2;   /* 进入大气层的限速窗口（s）：窗口内强制收到 1m/s */
+  /* ⛔ v158.77 退役：FLY_ENTRY_WIN（进大气层 5.2s 限速窗口）。
+     去向：改为 `fly.approach` + `atmo.approachCap(agl)` —— 高处不收、接地前收到 0
+     （老板第 3 条「到接近地面的时候速度降为零」）。 */
   M.FLY_MIN_AGL = 4;       /* 近地面最低离地（m）：速度再慢也不许贴土 */
   M.FLY_GEAR_RATE = 1.4;   /* 姿态贴合地形的角速度（rad/s）：坡变时慢慢跟 */
   M.FLY_GEAR_SMOOTH = 2.0; /* 坡度采样的一阶低通（1/s）：τ≈0.5s，地形噪声不抖机体 */
@@ -7793,7 +7802,7 @@
                 低空带标记 / 地面指引的目标机头 / 着陆提示位 */
              takeoffR0: null, parkWant: null, turnRate: 0, altRate: 0, lowOn: 0,
              /* v158.68：分区 / 加速档位 / 地形配平 / 进入大气层窗口 / 相机环绕 */
-             zone: 'ground', thrT: 0, thrN: 0, entryT: 0, entryV0: null,
+             zone: 'ground', thrT: 0, thrN: 0, approach: 0, pitchAbs: null, right: null,
              gearPitch: 0, levelMix: 1, levelAt: 0, wantAgl: 0,
              /* v158.71：capHit = 本帧被"第一宇宙速度"夹住（HUD 明说"到顶了"）；
                 capT 是"到顶后再无推进"的累计秒数（0.8s 后熄灭） */
@@ -8329,6 +8338,7 @@
          * 进地表只有一个入口 M.flyExit()。
          * ============================================================ */
         fly.phase = 'landed'; fly.phaseT = 0; fly.v = 0; fly.vt = 0;
+        fly.pitchAbs = null; fly.right = null;   /* v158.77：落地后重锚俯仰累计角与右轴 */
         fly.sink = 0;
         /* v158.59：停放姿态 —— 机头回水平（沿降落前的朝向），机体 up 回径向。
            否则机头仍朝下，飞行器是"倒插在土里"的。 */
@@ -8501,18 +8511,50 @@
        *   · 松开后按 τ 衰减，机头自己回平 —— 与"配平"那条纪律不冲突。
        * 只取消**俯仰**的界限；高度上下限（离地 4m / H_GRAV）仍由高度通道管。
        * ============================================================ */
+      /* ============================================================
+       * v158.77（老板第 1 条「飞行器无法前后连续翻转……我猜又是一个正负坐标的
+       *   跃变导致画面瞬间跳到相反方向的同角度」）
+       * ------------------------------------------------------------
+       * 老板猜对了。v158.75 为了"状态别无限增长"做了 `±π 折回 2π`：
+       *   转到 180° 那一刻 pitchMan 从 +π 直接变 −π —— **旋转上等价，但作为
+       *   目标值不等价**：目标突然反向，伺服立刻朝反方向转，画面就是"翻到
+       *   一半又弹回同角度"。
+       * 现在：**不折回**，pitchMan 就是连续累计角；只在 ±64π（32 圈）处做一次
+       *   软钳制防止浮点无限增长（那时早已远超出玩家会转的圈数）。
+       * 真正的连续性由 `pitchAbs`（实际俯仰累计角）保证 —— 见下面姿态段。
+       * ============================================================ */
       var _pmax72 = (_FC70 && _FC70.PITCH_MAX) || M.FLY_PITCH_MAN_MAX || Math.PI;
+      var _pmaxAbs = Math.max(_pmax72, Math.PI) * 64;
       fly.pitchMan = (fly.pitchMan || 0) + _pitchIn * _pr72 * dt;
-      var TWO75 = Math.PI * 2;
-      if (fly.pitchMan > _pmax72) fly.pitchMan = _pmax72 - ((fly.pitchMan - _pmax72) % TWO75);
-      if (fly.pitchMan < -_pmax72) fly.pitchMan = -_pmax72 + ((-fly.pitchMan - _pmax72) % TWO75);
+      if (fly.pitchMan > _pmaxAbs) fly.pitchMan = _pmaxAbs;
+      if (fly.pitchMan < -_pmaxAbs) fly.pitchMan = -_pmaxAbs;
       /* 越过 ±90° 之后 asin 无法再逼近目标 —— 那正是"翻过去"的那一段，
          速率不能只有配平档（63°/s 会让一个筋斗要 6 秒），单独给 LOOP 档。 */
       fly.levelAt = Date.now();          /* 玩家在动姿态 → 重置"3 秒配平"计时 */
     } else if (fly.pitchMan) {
-      var _ptau = (_FC70 && _FC70.PITCH_TAU) || M.FLY_PITCH_MAN_TAU || 1.6;
-      fly.pitchMan *= Math.exp(-dt / Math.max(0.2, _ptau));
-      if (Math.abs(fly.pitchMan) < 0.01) fly.pitchMan = 0;
+      /* ============================================================
+       * v158.77（老板第 2 条「高空飞行，玩家已经操作向下了，为什么还要强制
+       *   飞行器与地面平行。如果 5 秒内无操作，再根据当前情况再判断要不要调整
+       *   水平。以玩家操作为主」）
+       * ------------------------------------------------------------
+       * 旧口径：一松手就按 τ=1.6s 衰减 —— 玩家压了 20° 俯冲，两秒后机头自己
+       *   抬回水平，等于"抢杆"。
+       * 现在分两种高度：
+       *   · 近地（AGL ≤ FLY_LOW_ZONE）：**保持老口径**（贴地飞行必须收敛，
+       *     否则会一头扎进山里）；
+       *   · 高空：**不衰减**。只有当"5 秒无操作 且 偏角很小(<12°)"时，
+       *     才把它当成手抖抹掉；大角度俯冲/爬升一律保留玩家选择。
+       * 这两条合起来就是"以玩家操作为主，5 秒后再判断"。
+       * ============================================================ */
+      var _aglP77 = (fly.agl != null) ? fly.agl : 999;
+      var _lowP77 = _aglP77 <= (M.FLY_LOW_ZONE || 60);
+      var _idle77 = ((Date.now() - (fly.levelAt || 0)) / 1000);
+      var _small77 = Math.abs(fly.pitchMan) < 0.21;      /* 12° */
+      if (_lowP77 || (_idle77 > (M.FLY_HOLD_AFTER || 5) && _small77)) {
+        var _ptau = (_FC70 && _FC70.PITCH_TAU) || M.FLY_PITCH_MAN_TAU || 1.6;
+        fly.pitchMan *= Math.exp(-dt / Math.max(0.2, _ptau));
+        if (Math.abs(fly.pitchMan) < 0.01) fly.pitchMan = 0;
+      }
     }
     /* v158.74（第 6 条）：档位脉冲现在写**指令速度 vt**，实际速度 v 由下面的
        伺服段按加速度上限追随 —— 这就是"档位是意图、速度是物理结果"。 */
@@ -8626,10 +8668,26 @@
     _bank.addScaledVector(head, -_bank.dot(head));
     if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
     _bank.normalize();
-    var _right = new THREE.Vector3().crossVectors(head, _bank);
-    if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);
-    if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
-    _right.normalize();
+    /* ============================================================
+     * v158.77（老板第 1 条「飞行器无法前后连续翻转」）
+     * ------------------------------------------------------------
+     * `_right = head × bank` 在机头过顶时会**翻号**：
+     *   抬头 90° 后，机体的 up（bank）从"径向"转到"前向"，于是
+     *   head×bank 从 −x 变成 +x —— 同一个正的俯仰增量开始往**反方向**转，
+     *   表现就是"翻到 90° 附近就卡住、然后跳回同角度"。
+     * 现在把右轴做成**持久基**（fly.right）：它跟着每一次旋转一起转，
+     *   所以永远与 head 正交、且符号不会自己翻。只有读档/起降时清空重算。
+     * ============================================================ */
+    var _right;
+    if (fly.right && isFinite(fly.right[0]) && Math.abs(fly.right[0] * head.x + fly.right[1] * head.y + fly.right[2] * head.z) < 0.95) {
+      _right = new THREE.Vector3(fly.right[0], fly.right[1], fly.right[2]);
+      _right.addScaledVector(head, -_right.dot(head)).normalize();
+    } else {
+      _right = new THREE.Vector3().crossVectors(head, _bank);
+      if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);
+      if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
+      _right.normalize();
+    }
 
     /* 输入 → 期望角速度（rad/s） */
     var _yawCmd = 0, _pitCmd = 0, _rolCmd = 0, _rollCmdSign = 1;
@@ -8731,18 +8789,27 @@
     if (Math.abs(fly.rateYaw) > 1e-5) {
       _qA.setFromAxisAngle(_yawAx, fly.rateYaw * dt);
       head.applyQuaternion(_qA); _bank.applyQuaternion(_qA);
+      _right.applyQuaternion(_qA);          /* v158.77：右轴跟着机体一起转 */
     }
-    _right.crossVectors(head, _bank);
-    if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);
-    if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
+    /* ⚠️ v158.77：这里**不再**用 head×bank 重算右轴 —— 机头过顶时它会翻号
+       （就是"翻到 90° 卡住 / 跳回"的根）。只在它退化时补一次，
+       其余情况沿用上面那份带符号的持久基。 */
+    _right.addScaledVector(head, -_right.dot(head));
+    if (_right.lengthSq() < 1e-10) {
+      _right.crossVectors(head, _bank);
+      if (_right.lengthSq() < 1e-10) _right.crossVectors(head, radial);
+      if (_right.lengthSq() < 1e-10) _right.set(1, 0, 0);
+    }
     _right.normalize();
     if (Math.abs(fly.ratePitch) > 1e-5) {
       _qA.setFromAxisAngle(_right, fly.ratePitch * dt);
       head.applyQuaternion(_qA); _bank.applyQuaternion(_qA);
+      _right.applyQuaternion(_qA);
     }
     if (Math.abs(fly.rateRoll) > 1e-5) {
       _qA.setFromAxisAngle(head, fly.rateRoll * dt);
       _bank.applyQuaternion(_qA);
+      _right.applyQuaternion(_qA);
     }
     head.normalize();
     _bank.addScaledVector(head, -_bank.dot(head));
@@ -8798,7 +8865,7 @@
      *  · ground：离地 ≤231m 且 v ≤30 → 高度 = atmo.altOf(v)（5~20m / 20~231m），
      *            用 altSlew 一阶跟随 + 速率上限（缓慢且果断），姿态贴合地形；
      *  · space ：>231m 或 >30 m/s → 自由姿态，半径由机头决定（沿用 v158.66）。
-     * 进大气层那一下开 FLY_ENTRY_WIN 窗口，把速度强行收到 ENTRY_V(10)。
+     * 进大气层只打 `approach` 标记：按离地高度逐段收速（见下方 v158.77 段）。
      * ============================================================ */
     var _radN = pos.clone().normalize();
     try {
@@ -8821,23 +8888,49 @@
          动力（altOf 会给一个很大的目标高度），自然把机体推出大气层。 */
       var _zone = ((_holdR - _terr) > _zoneHz) ? 'space' : 'ground';
       if (_zone === 'ground' && _wasZone === 'space') {
-        fly.entryT = M.FLY_ENTRY_WIN || 5.2;   /* v158.75：窗口 5.2s（目标 1 m/s） */
-        fly.entryV0 = fly.v;
-        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🌍 进入大气层 · 5 秒内减速到 1 m/s'); } catch (eE68) { }
+        /* ============================================================
+         * v158.77（老板第 3 条「我希望是到接近地面的时候，速度降为零。
+         *   不是刚刚进大气层嗖的一下就变成零」）
+         * ------------------------------------------------------------
+         * 旧口径：进大气层开 5.2s 窗口强行收到 1 m/s —— 高处就被抹平，
+         *   落地段反而没有减速过程。
+         * 现在只打一个 `approach` 标记：**按离地高度**逐段收速
+         *   （atmo.approachCap：3m→0 / 35m→30，中间线性），
+         *   用正常刹车减速度执行；玩家一给油门就取消（以玩家为准）。
+         * ============================================================ */
+        fly.approach = 1;
+        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🌍 进入大气层 · 接地前自动收速（给油门可接管）'); } catch (eE68) { }
       }
       if (_zone === 'space' && _wasZone === 'ground' && fly.v > _spaceV) {
         try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 进入太空飞行程序 · 高度持续攀升'); } catch (eS68) { }
       }
       fly.zone = _zone;
-      if (fly.entryT > 0) {
-        fly.entryT = Math.max(0, fly.entryT - dt);
-        var _nvE = _AT ? _AT.entrySlew(fly.v, dt, fly.entryV0) : fly.v;
-        fly.v = _nvE;
-        /* v158.75：**指令速度也要一起压** —— 只压实速的话，物理伺服会在同一帧
-           把它拉回 vt（实测 80 进大气层 6 秒还有 19 m/s，然后又被加速回去）。
-           语义上也对：这是"自动刹车"，刹的是"引擎想要的速度"。 */
-        if (fly.vt > _nvE) fly.vt = _nvE;
-        if (_nvE <= ((_AT && _AT.ENTRY_V) || 1) + 1e-3) fly.entryT = 0;   /* 到点提前结束 */
+      /* ============================================================
+       * v158.77：**接地前自动收速**（替代 v158.75 的 5.2s 限速窗口）
+       * ------------------------------------------------------------
+       * 只在"从太空进来"（fly.approach）且玩家没给油门时生效：
+       *   上限 = atmo.approachCap(离地) —— 35m 以上 30（等于不限），
+       *   3m 时 0，中间线性。
+       * 超过上限按 FLY_BRAKE_PHYS 减速（渐收，不是抹平），指令速度同步压 ——
+       *   只压实速会被物理伺服同帧拉回（v158.75 踩过）。
+       * 玩家给油门（_thrIn≠0）→ 立刻取消自动收速，控制权全交给玩家。
+       * ============================================================ */
+      if (fly.approach) {
+        if (_thrIn !== 0) { fly.approach = 0; }
+        else if (_AT && _AT.approachCap) {
+          var _capA = _AT.approachCap(_aglNow);
+          if (Math.abs(fly.v) > _capA + 0.05) {
+            var _brk = (M.FLY_BRAKE_PHYS || 9) * dt;
+            var _nvA = Math.abs(fly.v) - _brk;
+            if (_nvA < _capA) _nvA = _capA;
+            fly.v = (fly.v > 0 ? 1 : -1) * Math.max(0, _nvA);
+            if (Math.abs(fly.vt) > Math.abs(fly.v)) fly.vt = fly.v;
+          }
+          /* 收速完成（贴地且几乎停住）→ 撤销标记，把速度彻底落 0 */
+          if (_aglNow <= ((_AT.STOP_AGL || 3) + 0.5) && Math.abs(fly.v) < 0.35) {
+            fly.v = 0; fly.vt = 0; fly.approach = 0;
+          }
+        }
       }
 
       if (_zone === 'ground') {
@@ -8943,8 +9036,25 @@
          * 于是：mix=0 → 0.25×速率（还在飞，轻轻纠）；mix=1 → 1×速率
          *   （老板第 10 条「3 秒后 2 秒内恢复与地面平行」）。
          * ============================================================ */
-        var _tgtP = _gear + (fly.pitchMan || 0);
-        var _dP = _tgtP - _curP;
+        /* ============================================================
+         * v158.77：俯仰改用**连续累计角** pitchAbs
+         * ------------------------------------------------------------
+         * 病根：`_curP = asin(head·radial)` 的取值只有 [−90°, 90°]，机头一过顶
+         *   就开始"回落" —— 目标 >90° 时它与目标永远差着一截，于是：
+         *   ① 翻不过去（一直在 80~90° 徘徊）；② 折回 2π 那一刻目标反向，
+         *   画面瞬间跳到相反方向的同角度（老板第 1 条的猜测完全正确）。
+         * 现在：pitchAbs 由每帧实际施加的增量累加（与偏航同一种"积分"写法），
+         *   目标 = 地形/水平 + pitchMan 也是连续的 → 可以一路翻圈。
+         * 只在读档/起降/瞬移时置 null，下一帧从 asin 重新对齐（见 flyToggle/land）。
+         * ============================================================ */
+        if (fly.pitchAbs == null || !isFinite(fly.pitchAbs)) fly.pitchAbs = _curP;
+        var _pitchNow = fly.pitchAbs;
+        /* 高空不贴地形：地形坡度只对"贴地飞行"有意义（8~24m 采样点在高空
+           全是脚下这座山，会把机头强按成山坡角）。 */
+        var _gearUse = (_aglNow <= (M.FLY_LOW_ZONE || 60)) ? _gear : 0;
+        fly.gearPitchUse = _gearUse;
+        var _tgtP = _gearUse + (fly.pitchMan || 0);
+        var _dP = _tgtP - _pitchNow;
         /* ⚠️ mix=0 时不能"完全不动"：贴着球面飞，head·radial 每帧都在涨
            （几何副产物，速率 ≈ v/R）。所以下限取 v/R —— 只抵消漂移、
            不改变"玩家自己摆的姿态"。实测首版给 0.25× 速率（15.8°/s），
@@ -8968,10 +9078,13 @@
         if (Math.abs(_dP) > 1e-5) {
           var _qG = new THREE.Quaternion().setFromAxisAngle(_right, _dP);
           head.applyQuaternion(_qG); _bank.applyQuaternion(_qG);
+          /* ⚠️ 右轴不转的话，十几帧后它就与"真正的俯仰轴"偏开，翻圈会越转越歪 */
+          _right.applyQuaternion(_qG);
           head.normalize();
           _bank.addScaledVector(head, -_bank.dot(head));
           if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
           _bank.normalize();
+          fly.pitchAbs = _pitchNow + _dP;      /* v158.77：累计角跟着增量走 */
         }
         /* 横滚回平：同样吃 levelMix（干预后 3s 开始、2s 内回到径向） */
         if (_bm > 0) {
@@ -9008,9 +9121,13 @@
         fly.wantAgl = _newAglS;
         _assist = true;
         /* 姿态：目标 = 手动俯仰（0 表示平飞）；速率吃手动档速率 */
-        var _curPs = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
+        /* v158.77：与近地同口径 —— 用累计角，翻圈才连续 */
+        if (fly.pitchAbs == null || !isFinite(fly.pitchAbs)) {
+          fly.pitchAbs = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
+        }
+        var _pitchNowS = fly.pitchAbs;
         var _tgtPs = fly.pitchMan || 0;
-        var _dPs = _tgtPs - _curPs;
+        var _dPs = _tgtPs - _pitchNowS;
         var _manRateS = _manualPS
           ? ((_FC70 && _FC70.PITCH_RATE) || M.FLY_PITCH_MAN_RATE || 0.6) : 0;
         var _capPs = Math.max((M.FLY_LEVEL_RATE || 1.1), _manRateS) * dt;
@@ -9019,10 +9136,12 @@
         if (Math.abs(_dPs) > 1e-5) {
           var _qS = new THREE.Quaternion().setFromAxisAngle(_right, _dPs);
           head.applyQuaternion(_qS); _bank.applyQuaternion(_qS);
+          _right.applyQuaternion(_qS);
           head.normalize();
           _bank.addScaledVector(head, -_bank.dot(head));
           if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
           _bank.normalize();
+          fly.pitchAbs = _pitchNowS + _dPs;
         }
         _bank.lerp(radial, Math.min(1, 1.4 * dt));
         _bank.addScaledVector(head, -_bank.dot(head));
@@ -9048,6 +9167,12 @@
     fly.pitch = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
     fly.assistOn = _assist ? 1 : 0;
     fly.landHint = (Math.max(0, _holdR - _terr) <= (M.FLY_LAND_HINT_ALT || 45)) ? 1 : 0;
+    /* v158.77：把右轴存回去（与 head 正交化）—— 下一帧从这份连续基继续 */
+    _right.addScaledVector(head, -_right.dot(head));
+    if (_right.lengthSq() > 1e-6) {
+      _right.normalize();
+      fly.right = [_right.x, _right.y, _right.z];
+    } else { fly.right = null; }
     _commitFlight(fly, pos, head, _bank, dt);
     return !!(l || r || u || dn || w || s || a || d || fly.v);
   }
@@ -9094,7 +9219,7 @@
       takeoffClear: M.FLY_TAKEOFF_CLEAR,
       /* v158.68：分区 / 档位 / 地形配平 / 进入大气层 / 导航 / 相机环绕 */
       zone: f.zone || 'ground', thrN: f.thrN || 0, thrT: f.thrT || 0,
-      entryT: f.entryT || 0, gearPitch: f.gearPitch || 0,
+      approach: f.approach || 0, gearPitch: f.gearPitch || 0,
       levelMix: f.levelMix || 0, levelSince: f.levelSince || 0,
       wantAgl: f.wantAgl || 0, camOrbit: f.camOrbit || 0,
       camPitchOff: f.camPitchOff || 0,
@@ -9156,7 +9281,9 @@
     if ((f.phase === 'boarded' || f.phase === 'landed') && f.pos && f.head) {
       /* v158.74（第 7 条）：起飞**从 5 m/s 起步**，不是 0 —— 老板「登机起飞默认开始速度为5m/秒」。
          0 起步会让起飞程序末段的速度曲线从 0 拉满，落地观感是"按什么都没动，然后突然窜出去"。 */
-      f.phase = 'takeoff'; f.phaseT = 0; f.v = (M.FLY_TAKEOFF_V || 5); f.vt = f.v; f.sink = 0;
+      f.phase = 'takeoff'; f.phaseT = 0;
+    f.pitchAbs = null; f.pitchMan = 0; f.right = null;   /* v158.77 */ f.v = (M.FLY_TAKEOFF_V || 5); f.vt = f.v; f.sink = 0;
+      f.pitchAbs = null; f.pitchMan = 0; f.right = null;   /* v158.77：起飞从水平重新开始计 */
       f.aim = null; f.aimPitch = null;
       f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
       f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
@@ -9249,6 +9376,7 @@
     /* v158.62：允许从 landed（落地后人没上来）**或 boarded（已登机但还没起飞）**下机 */
     if (!f || (f.phase !== 'landed' && f.phase !== 'boarded')) return false;
     f.phase = 'dock'; f.phaseT = 0;
+    f.pitchAbs = null; f.pitchMan = 0; f.right = null;   /* v158.77 */
     f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;   /* v158.63 */
     /* ============================================================
      * v158.59：下机时的**相机朝向**必须主动给。
@@ -9423,6 +9551,45 @@
     var cell = (SP && SP.cells) ? SP.cells[city.ci] : null;
     if (!cell || !cell.dir) return false;
     return M.flyGoto(cell.dir);
+  };
+
+  /* ============================================================
+   * v158.77（老板第 8 条「在底部菜单栏形成一个飞行器菜单，点击之后把飞行器
+   *   瞬间转移到当前人物位置」）
+   * ------------------------------------------------------------
+   * 只做一件事：把停放的机体搬到人物脚下（脚面 +1.2m），机头朝人物当前朝向，
+   *   相位置 landed（可以按 F 上机、按 R 起飞）。
+   * 拒绝的情形都给出原因，不静默：
+   *   · 已经登机（召回自己没意义）；
+   *   · 找不到人物位姿；
+   *   · 中心区（街区态）—— 街区里跑的是另一套坐标，机体搬进去会穿模。
+   * ============================================================ */
+  M.recallShip = function () {
+    var f = M._fly;
+    if (!f) return { ok: false, msg: '还没有飞行器' };
+    if (M.inVehicle && M.inVehicle()) return { ok: false, msg: '已登机 —— 先落地按 F 下机' };
+    if (M.DISTRICT && GAME.district && GAME.district.active) return { ok: false, msg: '街区里不能召回（先按 Q 退出街区）' };
+    var p = M.playerPose ? M.playerPose() : null;
+    if (!p || !p.dir) return { ok: false, msg: '找不到人物位置' };
+    var gh = 0;
+    try { gh = M.surfTopAt(p.dir) || (R + (M._groundAtUnit(p.dir) || 0)); } catch (eR) { gh = R; }
+    var rr = gh + 1.2;
+    var yaw = p.yaw || 0;
+    var rad = new THREE.Vector3(p.dir[0], p.dir[1], p.dir[2]).normalize();
+    var eh = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    if (eh.lengthSq() < 1e-6) eh.set(0, 0, 1);
+    eh.addScaledVector(rad, -eh.dot(rad));
+    if (eh.lengthSq() < 1e-6) eh.copy(new THREE.Vector3(0, 1, 0).cross(rad));
+    eh.normalize();
+    f.pos = [rad.x * rr, rad.y * rr, rad.z * rr];
+    f.head = [eh.x, eh.y, eh.z];
+    f.up = [rad.x, rad.y, rad.z];
+    f.phase = 'landed'; f.phaseT = 0;
+    f.active = false; f.v = 0; f.vt = 0; f.holdR = rr;
+    f.pitchAbs = null; f.pitchMan = 0; f.right = null;
+    try { _paintShip(); } catch (eP) { }
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 飞行器已召回到你身边（F 上机）'); } catch (eT) { }
+    return { ok: true, at: [rad.x * rr, rad.y * rr, rad.z * rr] };
   };
 
   M.flyToggle = function () {
@@ -9805,7 +9972,18 @@
       var dtMs = _zoomLastT ? Math.min(120, nowMs - _zoomLastT) : 16;
       _zoomLastT = nowMs;
       var agl = camO.dist - R;
-      var kk = 1 - Math.exp(-dtMs / 70);
+      /* ============================================================
+       * v158.77（老板第 9 条「相机高度处理不够平滑。距离地面相对较近的时候可以
+       *   采用更缓慢的下降速度，确保即使相机在运动，但整个画面变化不那么强烈」）
+       * ------------------------------------------------------------
+       * τ 从固定 70ms 改成**随离地高度**：近地最多 3.2 倍（225ms），
+       * 下降（target < agl）比上升再慢一倍。80m 以上完全恢复原速 ——
+       * 高空滚一格该走多远还是走多远，近地才"黏"。
+       * ============================================================ */
+      var _nearK = Math.max(0, 1 - agl / 80);
+      var _downK = (_zoomTarget < agl) ? 1 : 0.45;
+      var _tau = 70 * (1 + 2.2 * _nearK * _downK);
+      var kk = 1 - Math.exp(-dtMs / _tau);
       var nAgl = agl + (_zoomTarget - agl) * kk;
       if (Math.abs(_zoomTarget - nAgl) < 0.01) nAgl = _zoomTarget;
       camO.dist = R + Math.max(0.6, nAgl);
@@ -9930,13 +10108,46 @@
      * 都只是一段连续运动；进地表只有一个入口 —— 下机（M.flyExit）。
      * ============================================================ */
     var _onShip = _onShipNow();   /* v158.63：active 只表示"人在操纵"，镜头/地表判据要含着陆态 */
+    /* ============================================================
+     * v158.77：滚轮在地表态滚到最外仍继续 → **无缝升空**
+     * ------------------------------------------------------------
+     * 不能只用一个"一次性标记"：placeCamera 一帧可能被调用两次
+     *   （renderMapCanvas + 外部触发），第一次消费掉标记退出地表，
+     *   第二次又按 `_rAlt < 55` 重新进地表 —— 实测就是"滚了没反应"。
+     * 改成**时间窗**（0.9s）：窗内一律不允许回到地表态，同时把缩放目标
+     *   推到 80m 以上，让相机自己爬出切换带。
+     * ============================================================ */
+    /* ============================================================
+     * v158.77（老板第 9 条「在一定高度滚不动，然后突然跳到很高」）
+     * ------------------------------------------------------------
+     * 退出地表态的判据从"相机离地 > 55m"改成**地表机位距离 > SURF_EXIT_D**。
+     * 为什么：离地高度在滚轮拉远时不涨（地表机位被 `_surfCamDist` 按住），
+     *   而滚轮却一直在累加一个没人消费的 `_zoomTarget` —— 于是一路卡住，
+     *   等某个条件满足时一次性用上，就是"突跳"。
+     * 现在：拉远时 `_surfCamDist` 一路涨（相机真的往后退，看得见），
+     *   超过 SURF_EXIT_D 就退出地表；退出时 camO.dist / 缩放目标已经与
+     *   **视觉半径**对齐（见下方同步块），轨道分支从当前位置继续 → 无跳变。
+     * ============================================================ */
+    var _surfExitD = M.SURF_EXIT_D || 30;
+    /* 距离触发退出后要**拉远过 aglOut 才允许再进**：否则退出那一刻 AGL 只有 15m，
+       下一帧又满足 `_rAlt < aglIn` → 进/出地表每帧来回切（实测 sd 在 14↔30 抖）。 */
+    if (!M._surf && M._surfExitHold && _rAlt > _aglOut) M._surfExitHold = 0;
+    var _byDist = M._surf && (M._surfCamDist || 0) > _surfExitD;
+    if (_byDist) M._surfExitHold = 1;
     var _surfNow = _onShip ? false
-      : (M._surf ? (_rAlt < _aglOut) : (_rAlt < _aglIn));
+      : (M._surf ? (!_byDist && _rAlt < _aglOut)
+                 : (_rAlt < _aglIn && !M._surfExitHold));
     var _enterSurfNow = false;
     if (_surfNow !== M._surf) {
       /* v157.50：**出地表那一刻记交班**（进地表的接手在下方地表分支里做）。 */
       /* v157.50：本帧是否"刚进地表"（只在切换这一帧做初始化，之后玩家自由转）。 */
       _enterSurfNow = (!M._surf && !!_surfNow);
+      /* v158.77：进地表时把机位距离对齐到**当前视觉高度** ——
+         否则从 50m 高空进地表会先"唰"地贴到人身后（机位距离还是上次的 6m）。 */
+      if (_enterSurfNow) {
+        M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 0.6,
+          Math.min(M.SURF_CAM_DIST, Math.max(3, _rAlt)));
+      }
       try { _applySurf(_surfNow); } catch (eAS) { }
     }
     cam.position.set(d * _dir0[0], d * _dir0[1], d * _dir0[2]);
@@ -10111,7 +10322,28 @@
        * ============================================================ */
       if (M.SURF_AVATAR !== false) {
         try {
-          if (M._surfAvatarCam()) { cam.updateMatrixWorld(); return; }
+          if (M._surfAvatarCam()) {
+            /* ============================================================
+             * v158.77（老板第 9 条「一直滚滚滚，相机的高度和视角并没有改变，
+             *   然后突然跳到一个很高的高度」）
+             * ------------------------------------------------------------
+             * 病根：地表机位用的是 `_surfCamDist`，而滚轮同时还在累加
+             *   `_zoomTarget` —— 地表态下**没人消费**这个目标，于是它一路涨到
+             *   50+ 米，退出地表的那一刻 placeCamera 直接拿它当半径 → 一跳。
+             * 现在每帧把 `camO.dist` / `_zoomTarget` 对齐到**相机真实半径**：
+             *   · 地表态下滚轮的目标值不再"空转"（下一格从当前视觉位置继续）；
+             *   · 退出地表时半径本来就等于视觉半径 → 位置连续。
+             * ============================================================ */
+            try {
+              var _rVis = cam.position.length();
+              camO.dist = _rVis;
+              /* 目标也一起对齐 —— 否则退出地表那一刻，轨道分支会用**旧目标**
+                 （滚轮在地表态下改的是 `_surfCamDist`，`_zoomTarget` 可能停在入地表前的值） */
+              _zoomTarget = Math.max(0.6, _rVis - R);
+            } catch (eVis) { }
+            cam.updateMatrixWorld();
+            return;
+          }
         } catch (eSC22) { }
       }
       try { _mixCam75('surf'); } catch (eMix75c) { }
@@ -12566,7 +12798,12 @@
           touch(); redraw();
           return;
         }
-        M._surfCamDist = M.SURF_CAM_DIST;   /* 到顶，放行升空 */
+        /* 到顶：相机已经退到最远，**下一帧** placeCamera 会因为
+           `_surfCamDist > SURF_EXIT_D` 自动退出地表（从当前半径无缝接轨道）。
+           这里只需要把距离顶到上限，不需要任何瞬移/强制标记。 */
+        M._surfCamDist = M.SURF_CAM_DIST;
+        touch(); redraw();
+        return;
       }
       /* ============================================================
        * v157k（老板：「控制高度的滚轮单格高度差太高了，希望高度平滑连续下降，
@@ -12996,7 +13233,10 @@
      摆臂、尘土、前倾这些全都白做，玩家根本看不见。拉近到 16 米：
      角色约 40 像素、视野约 3.7 格（底栏写的就是「视野 4 格」），
      这才是"能看见自己在走"的距离。 */
-  M.SURF_CAM_DIST = 16;        /* 高仰角默认距离（米）——5.25 米一格，约看 3.7 格 */
+  /* v158.77：16 → 34。老板要"滚轮能一路退到升空"，16m 退到顶时人还占半个屏幕，
+     再滚就没反应（那就是他说的"卡住"）。34m 时人已经很小，正好接轨道。 */
+  M.SURF_CAM_DIST = 34;        /* 地表机位最远距离（米）——超过 SURF_EXIT_D 即转轨道 */
+  M.SURF_EXIT_D = 30;          /* 退出地表态的机位距离（m）：由滚轮直接驱动，不靠滞后阈值 */
   M._surfCamDist = null;       /* v158.47：地表相机距离基准（滚轮连续调，16 ↔ 3.2m）；
                                   运行时态不入档，懒初始化为 SURF_CAM_DIST */
   /* v158.63（老板「地面时右键怎么把飞行器方向转了，调整相机观察飞行器的视角」）：
@@ -35390,6 +35630,17 @@
          * ============================================================ */
         '<button class="btn sm" data-action="map-figure" title="镜头回到人物（在机上时回到飞行器）">🧍 人物</button>' +
         /* ============================================================
+         * v158.77
+         *  · 「🔎 检索」：把原右上角的资产检索搬到底栏 —— 点开是一个**纵向**
+         *    浮层，从按钮往左铺开（老板第 7 条）。数据仍是 ui.assetIndex()。
+         *  · 「🚀 飞行器」：把停放的飞行器**瞬移到人物身边**（老板第 8 条）。
+         *    只在步行时可用；在机上时变灰（不需要召回自己）。
+         * ============================================================ */
+        '<button class="btn sm" data-action="asset-search" title="资产检索：跨星球找 城市 / 英雄 / 星球">🔎 检索</button>' +
+        _nav99('', 'map-ship', '🚀 飞行器',
+          _onAct99 && !(GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()),
+          '已登机 —— 先落地按 F 下机') +
+        /* ============================================================
          * v157v（老板：「下方的"建造"按钮改为建造模式、战略模式切换按钮」）
          * ------------------------------------------------------------
          * 原来它是"打开放置面板"；现在改成**模式开关**：
@@ -35450,16 +35701,8 @@
       '<div id="adm-search" class="adm-search open">' +
         '<button class="adm-toggle" id="adm-toggle" title="检索栏：展开 / 收起">🔍</button>' +
         '<div class="adm-fields">' +
-          /* ============================================================
-           * v158.74（老板第 9 条「玩家现有资产（多个星球，城市，英雄等）合并到
-           *   一张地图中。更改相应检索链接/引用，比如右上角的搜索框」）
-           * ------------------------------------------------------------
-           * 检索栏加一条**跨星球资产检索**：一个下拉里同时有星球 / 城市 / 英雄，
-           * 选中就跳过去（跨星球时自动把地图切到那颗球，但不切"当前城"）。
-           * 数据来自 ui.assetIndex()（同一份索引，别处也能用），不在这里另算。
-           * ============================================================ */
-          '<select id="adm-asset" title="资产检索：跨星球找 城市 / 英雄 / 星球">' +
-            '<option value="">资产检索…</option></select>' +
+          /* v158.77（老板第 7 条「右上角的检索有点碍事了，放到底部的菜单栏吧」）：
+             资产检索从顶栏下拉改成底栏按钮 + 纵向浮层（见 ui.openAssetPop）。 */
           '<select id="adm-planet"><option value="0">全球 · 星球 1</option></select>' +
           '<select id="adm-prov"></select>' +
           '<select id="adm-market"></select>' +
@@ -35633,25 +35876,7 @@
         }).join('');
       }
     }
-    /* v158.74：资产检索先填（它在 `T` 判空之前，没地图数据也要能找东西） */
-    var asEl = g('adm-asset');
-    if (asEl) {
-      var _ai = ui.assetIndex();
-      var _asig = _ai.length + ':' + _ai.map(function (e) { return e.k + (e.ci == null ? '' : e.ci); }).join(',');
-      if (asEl.getAttribute('data-sig') !== _asig) {
-        asEl.setAttribute('data-sig', _asig);
-        var _grp = { planet: [], city: [], gen: [] };
-        _ai.forEach(function (e, i) { e._i = i; _grp[e.k].push(e); });
-        var _opt = function (e) {
-          return '<option value="' + e._i + '">' + U.escape(e.label) + '</option>';
-        };
-        asEl.innerHTML = '<option value="">资产检索…</option>'
-          + (_grp.planet.length ? '<optgroup label="星球">' + _grp.planet.map(_opt).join('') + '</optgroup>' : '')
-          + (_grp.city.length ? '<optgroup label="城市">' + _grp.city.map(_opt).join('') + '</optgroup>' : '')
-          + (_grp.gen.length ? '<optgroup label="英雄">' + _grp.gen.map(_opt).join('') + '</optgroup>' : '');
-        ui._assetList = _ai;
-      }
-    }
+    /* v158.77：顶栏不再有资产下拉（挪到底栏的浮层里） */
     if (!provEl || !T) return;
     var st = ui._adm = ui._adm || { prov: -1, market: -1, district: -1 };
     if (st.prov >= T.prov.length) st = ui._adm = { prov: -1, market: -1, district: -1 };
@@ -35721,24 +35946,6 @@
       function _beam(v) { if (!v) { GAME.map3d.beamTo(null); return; } var p = v.split(','); GAME.map3d.beamTo(+p[0], +p[1]); }
       ocEl && ocEl.addEventListener('change', function () { _beam(ocEl.value); });
       /* v158.74（第 9 条）：资产检索 → 跳过去。跨星球时先切地图球面（不切当前城）。 */
-      asEl && asEl.addEventListener('change', function () {
-        var idx = +asEl.value;
-        var e = (ui._assetList || [])[idx];
-        if (!e) return;
-        var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
-        var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
-        if (_needSwitch) {
-          GAME.setMapPlanet(e.pid);
-          GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
-        }
-        if (e.k === 'planet') { ui.toast('🪐 地图视角：' + e.name + '（城市不变）'); return; }
-        if (e.x != null && e.y != null && GAME.map3d && GAME.map3d.beamTo) {
-          GAME.map3d.beamTo(+e.x, +e.y);
-          ui.toast((e.k === 'gen' ? '🎖 ' : '🏙 ') + e.name + ' · 已定位');
-        } else if (e.k === 'gen') {
-          ui.toast('🎖 ' + e.name + ' 目前闲置（没有所在城）');
-        }
-      });
       owEl && owEl.addEventListener('change', function () { _beam(owEl.value); });
       /* v90.68：收纳按钮 —— 静止 10 秒（无任何下拉操作）自动收进侧边；点按钮展开/收起。 */
       var tog = g('adm-toggle');
@@ -36030,9 +36237,88 @@
    * ⚠️ 只给"回主城 / 回本城 / 灰烬城"这三个"回我自己的地方"加，
    *    `fort-goto`（定位据点）这类"看一眼"的跳转不动人，半步都不动。
    * ============================================================ */
+  /* ============================================================
+   * v158.77（老板第 7 条「右上角检索碍事，放到底部菜单栏，点击之后形成纵向排列，
+   *   向左延伸出选项」）
+   * ------------------------------------------------------------
+   * 一条 `assetJump(idx)` 承担"跳过去"的全部逻辑（原本写在 select 的 change 里），
+   * 浮层只负责列表与点击 —— 以后命令面板/成就页要复用同一跳转，不必抄第二份。
+   * 浮层位置：贴底栏、右对齐到「🔎 检索」按钮的左边，纵向往下排（视觉上"向左长出去"）。
+   * ============================================================ */
+  ui.assetJump = function (idx) {
+    var e = (ui.assetIndex() || [])[idx];
+    if (!e) return false;
+    var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+    var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
+    if (_needSwitch) {
+      GAME.setMapPlanet(e.pid);
+      GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
+    }
+    if (e.k === 'planet') { ui.toast('🪐 地图视角：' + e.name + '（城市不变）'); return true; }
+    if (e.x != null && e.y != null && GAME.map3d && GAME.map3d.beamTo) {
+      GAME.map3d.beamTo(+e.x, +e.y);
+      ui.toast((e.k === 'gen' ? '🎖 ' : '🏙 ') + e.name + ' · 已定位');
+    } else if (e.k === 'gen') {
+      ui.toast('🎖 ' + e.name + ' 目前闲置（没有所在城）');
+    }
+    return true;
+  };
+  ui.openAssetPop = function () {
+    if (typeof document === 'undefined') return null;
+    var old = document.getElementById('asset-pop');
+    if (old) { old.parentNode.removeChild(old); if (ui._assetPopOpen) { ui._assetPopOpen = false; return null; } }
+    var list = ui.assetIndex() || [];
+    if (!list.length) { ui.toast('还没有可检索的资产'); return null; }
+    var box = document.createElement('div');
+    box.id = 'asset-pop';
+    /* 锚点：贴住「🔎 检索」按钮，向上、向左铺开 */
+    var btn = null;
+    try { btn = document.querySelector('[data-action="asset-search"]'); } catch (eB) { }
+    var r = btn && btn.getBoundingClientRect ? btn.getBoundingClientRect() : null;
+    /* 浮层右边缘贴住按钮**左边缘** —— 于是它是"从按钮向左长出去"的一列 */
+    var rightPx = r ? Math.max(12, window.innerWidth - r.left + 6) : 200;
+    var bottomPx = r ? Math.max(12, window.innerHeight - r.top + 6) : 64;
+    box.style.cssText = 'position:fixed;z-index:9600;right:' + rightPx + 'px;bottom:' + bottomPx + 'px;'
+      + 'width:228px;max-height:56vh;overflow:auto;padding:6px;'
+      + 'background:rgba(10,16,24,.96);border:1px solid rgba(120,180,230,.55);border-radius:10px;'
+      + 'box-shadow:0 14px 40px rgba(0,0,0,.6);';
+    var html = '<div style="font-size:11px;color:#9fe8ff;font-weight:800;padding:2px 6px 6px;">'
+      + '🔎 资产检索 · 点一项跳过去</div>';
+    var cur = '';
+    list.forEach(function (e, i) {
+      if (e.k !== cur) {
+        cur = e.k;
+        html += '<div style="font-size:10px;color:rgba(160,200,235,.7);padding:4px 6px 2px;">'
+          + (cur === 'planet' ? '星球' : (cur === 'city' ? '城市' : '英雄')) + '</div>';
+      }
+      html += '<div class="asset-item" data-asset-i="' + i + '" style="padding:5px 8px;border-radius:6px;'
+        + 'font-size:12px;color:#dfefff;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+        + U.escape(e.label) + '</div>';
+    });
+    box.innerHTML = html;
+    box.addEventListener('click', function (ev) {
+      var it = ev.target && ev.target.closest ? ev.target.closest('[data-asset-i]') : null;
+      if (!it) return;
+      ui.assetJump(+it.getAttribute('data-asset-i'));
+      ui.openAssetPop();                 /* 选完收起 */
+    });
+    document.body.appendChild(box);
+    ui._assetPopOpen = true;
+    return box;
+  };
+
   function navMovePerson(x, y, ci) {
-    if (!GAME.map3d || !GAME.map3d.gotoXY) return;
-    try { GAME.map3d.gotoXY(x, y, ci); } catch (e) { }
+    /* ============================================================
+     * v158.77（老板第 10 条「开飞行器的时候点回本城，就变成了人在城里面」）
+     * ------------------------------------------------------------
+     * 这个函数是**瞬移**（直接改位姿到目标格）。飞行中调用它会把"人"从机上
+     * 拽到城里，而相机还挂在机上 —— 操纵对象瞬间分裂。
+     * 规则：飞行态一律不瞬移（导航请用 flyGoto，见 ui.mapMyCity）。
+     * ============================================================ */
+    if (GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()) return false;
+    if (!GAME.map3d || !GAME.map3d.gotoXY) return false;
+    try { GAME.map3d.gotoXY(x, y, ci); } catch (e) { return false; }
+    return true;
   }
 
   ui.mapCenter = function () {
@@ -36051,9 +36337,27 @@
     var c = GAME.currentCity();
     if (!c) { ui.toast('尚无城市'); return; }
     if (!ui.mapOnActivePlanet()) { ui.toast('本城不在当前地图星球上 —— 回本城需先切回本城所在星球'); return; }
+    /* ============================================================
+     * v158.77（老板第 6 条「点了回本城，提示回到了本城，但实际上画面一直停留在
+     *   当前这个位置上」+ 第 10 条「开飞行器时点回本城，就变成了人在城里面」）
+     * ------------------------------------------------------------
+     * 旧行为：`mapCenterOn` + `navMovePerson` —— 相机瞬移、小人瞬移，
+     *   飞行态下还会出现"人从机上被拽进城里、相机仍挂在机上"的分裂。
+     * 现在按**状态**分流，两条路都不瞬移：
+     *   · 在机上 → `flyGotoCity()`：真的设航线、自动驾驶飞过去（G 键同一出口）；
+     *   · 步行  → 保持原来的"定位 + 相机对准"（这不是瞬移人物：
+     *            navMovePerson 在飞行态已被拦掉，步行态才允许"走过去看"）。
+     * ============================================================ */
+    var M = GAME.map3d;
+    if (M && M.inVehicle && M.inVehicle()) {
+      var ok = M.flyGotoCity ? M.flyGotoCity() : false;
+      ui.toast(ok ? ('🧭 航线已设定 · 自动飞回本城上空（A/D 可取消）')
+        : '🧭 无法设定航线（本城不在当前地图星球？）');
+      return;
+    }
     ui.mapCenterOn(c.x, c.y);
     navMovePerson(c.x, c.y, c.ci);
-    ui.toast('已回到本城（' + (c.name || '') + '）' + GAME.map.coordText(c.x, c.y));
+    ui.toast('已定位本城（' + (c.name || '') + '）' + GAME.map.coordText(c.x, c.y));
   };
   /* v90.99（老板）：灰烬城（旧都）是**母星专属** —— 地图在看别星时不可回（别星没有灰烬城）。 */
   ui.mapCapitalCity = function () {
@@ -37990,6 +38294,9 @@ ui.openDuel = function (fid, moveId) {
      getBoundingClientRect 给的是**屏幕像素**（已乘缩放），而写回 CSS 的
      left/top 是**变换前**的坐标。直接混用就会差 11%（实测小地图偏 6px、
      标尺偏 20px）。这里统一换算到 layerRoot 的本地坐标并带回缩放系数。 */
+  /* v158.77：顶部标尺宽度占画布的比例（老板「屏幕长度的 1/2」） */
+  var M_RULER_FRAC = 0.5;
+
   ui._mapRect = function () {
     var w = (typeof document !== 'undefined' && document.querySelector)
       ? document.querySelector('.map-wrap') : null;
@@ -38107,17 +38414,25 @@ ui.openDuel = function (fid, moveId) {
       el.style.display = 'none'; el._sig = '';
       return el;
     }
-    /* 小地图占左上角 → 标尺从它**右沿**起，一直到画布右沿。
-       168 是 SVG 宽度，再加上左右 padding(6×2) 与右边框 1px = 181；
-       ⚠️ 这个数必须跟着小地图的盒模型走，否则标尺会压在小地图上 12px（实测）。 */
-    var mmW = 181;
+    /* ============================================================
+     * v158.77（老板第 5 条「顶部的标识太长了，就居中一段就行，屏幕长度的 1/2」）
+     * ------------------------------------------------------------
+     * 旧版从"小地图右沿"一直铺到画布右沿 —— 小地图一旦放大/变宽，标尺就跟着变，
+     * 视觉上是一条**通栏**的横线，压迫感很强。
+     * 现在固定宽度 = 画布宽 × 0.5，**水平居中**（不再依附小地图）。
+     * 小地图仍然贴左上角，两者不重叠：小地图右沿最远 181px，居中段起点 ≥
+     * (W − W/2)/2 = W/4 —— W ≥ 724 时必然在它右边（1280 宽下 320 > 181）。
+     * ============================================================ */
+    var mmW = 0;
+    var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));
+    var _rx = r.x + Math.round((r.w - _rw) / 2);
     el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
-      + 'left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;'
-      + 'width:' + Math.max(120, r.w - mmW) + 'px;height:26px;z-index:1900;'
+      + 'left:' + _rx + 'px;top:' + r.y + 'px;'
+      + 'width:' + _rw + 'px;height:26px;z-index:1900;'
       + 'background:linear-gradient(to bottom,rgba(8,14,22,.78),rgba(8,14,22,.28) 62%,rgba(8,14,22,0));'
       + 'border-top:1px solid rgba(150,205,245,.6);'
       + 'box-shadow:0 1px 0 rgba(0,0,0,.35);';
-    var w = Math.max(120, r.w - mmW);
+    var w = _rw;
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
     var sig = Math.round(pct * 400) + ':' + mx + ':' + w;
@@ -45490,6 +45805,13 @@ ui.openDuel = function (fid, moveId) {
       /* v91.30：星系总览（地图底部入口 · 后续再拓展玩法）。 */
       case 'galaxy-open': ui.setView('galaxy'); GAME.refreshAll(); break;
       /* v158.74：底栏「🧍 人物」= 镜头归位（不是模式切换，见 map3d.focusOnFigure） */
+      /* v158.77：底栏「🔎 检索」（原右上角资产检索）+「🚀 飞行器」（召回到身边） */
+      case 'asset-search': if (ui.openAssetPop) ui.openAssetPop(); break;
+      case 'map-ship': {
+        var _rs = (GAME.map3d && GAME.map3d.recallShip) ? GAME.map3d.recallShip() : { ok: false, msg: '飞行器模块未就绪' };
+        if (!_rs.ok && _rs.msg) ui.toast('🚀 ' + _rs.msg);
+        break;
+      }
       case 'map-figure': {
         var _fr = GAME.map3d && GAME.map3d.focusOnFigure ? GAME.map3d.focusOnFigure() : null;
         if (_fr && _fr.ok) ui.toast(_fr.where === 'ship' ? '🚀 镜头回到飞行器' : '🧍 镜头回到人物');

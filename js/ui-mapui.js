@@ -1295,6 +1295,9 @@ import './ui.js';
      getBoundingClientRect 给的是**屏幕像素**（已乘缩放），而写回 CSS 的
      left/top 是**变换前**的坐标。直接混用就会差 11%（实测小地图偏 6px、
      标尺偏 20px）。这里统一换算到 layerRoot 的本地坐标并带回缩放系数。 */
+  /* v158.77：顶部标尺宽度占画布的比例（老板「屏幕长度的 1/2」） */
+  var M_RULER_FRAC = 0.5;
+
   ui._mapRect = function () {
     var w = (typeof document !== 'undefined' && document.querySelector)
       ? document.querySelector('.map-wrap') : null;
@@ -1412,17 +1415,25 @@ import './ui.js';
       el.style.display = 'none'; el._sig = '';
       return el;
     }
-    /* 小地图占左上角 → 标尺从它**右沿**起，一直到画布右沿。
-       168 是 SVG 宽度，再加上左右 padding(6×2) 与右边框 1px = 181；
-       ⚠️ 这个数必须跟着小地图的盒模型走，否则标尺会压在小地图上 12px（实测）。 */
-    var mmW = 181;
+    /* ============================================================
+     * v158.77（老板第 5 条「顶部的标识太长了，就居中一段就行，屏幕长度的 1/2」）
+     * ------------------------------------------------------------
+     * 旧版从"小地图右沿"一直铺到画布右沿 —— 小地图一旦放大/变宽，标尺就跟着变，
+     * 视觉上是一条**通栏**的横线，压迫感很强。
+     * 现在固定宽度 = 画布宽 × 0.5，**水平居中**（不再依附小地图）。
+     * 小地图仍然贴左上角，两者不重叠：小地图右沿最远 181px，居中段起点 ≥
+     * (W − W/2)/2 = W/4 —— W ≥ 724 时必然在它右边（1280 宽下 320 > 181）。
+     * ============================================================ */
+    var mmW = 0;
+    var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));
+    var _rx = r.x + Math.round((r.w - _rw) / 2);
     el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
-      + 'left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;'
-      + 'width:' + Math.max(120, r.w - mmW) + 'px;height:26px;z-index:1900;'
+      + 'left:' + _rx + 'px;top:' + r.y + 'px;'
+      + 'width:' + _rw + 'px;height:26px;z-index:1900;'
       + 'background:linear-gradient(to bottom,rgba(8,14,22,.78),rgba(8,14,22,.28) 62%,rgba(8,14,22,0));'
       + 'border-top:1px solid rgba(150,205,245,.6);'
       + 'box-shadow:0 1px 0 rgba(0,0,0,.35);';
-    var w = Math.max(120, r.w - mmW);
+    var w = _rw;
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
     var sig = Math.round(pct * 400) + ':' + mx + ':' + w;

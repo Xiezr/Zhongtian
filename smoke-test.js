@@ -48891,16 +48891,29 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   (function () {
     var fsP = require('fs'), pP = require('path');
     var mp = fsP.readFileSync(pP.join(__dirname, 'js', 'map3d.js'), 'utf8');
-    check('§586p 接线面：globe 顶点走邻格软混合，地表近景仍硬边',
+    /* ============================================================
+     * v158.77 规则变更（老板「视野范围内有一层渲染破坏了原有的渲染」）
+     * ------------------------------------------------------------
+     * v157.75 的口径是「globe 软混合，地表近景三处**保持硬边**」——理由是
+     *   "近景地块本来就该有清晰格边"。实机证明这条是错的：补丁（近景）用硬格色、
+     *   球面用软插值，**同一片地两种颜色**，边界一眼就是"贴了一层"。
+     * 现在三处近景调用（地形补丁 / 地砖 / 自然色）全部改 soft=true，与球面同口径。
+     * 反向面改成：**不许再出现 soft=false 的近景调用**（防止有人"回退兼容"）。
+     * 下限仍在：邻格遍历 + 插值公式（防把函数掏空换绿）。
+     * ============================================================ */
+    check('§586p（v158.77 规则变更）配色同口径：globe 与地表近景全部走邻格软混合',
       /function _cellColorSoft\(d, ci0, dot0\)/.test(mp)
       && /var c = sphBiome\(e, dy, \[dx, dy, dz\], true\);/.test(mp)
       && /if \(soft && d && SP\.cells\[ci\] && SP\.cells\[ci\]\.dir\)/.test(mp)
-      && !/sphBiome\(e, d\[1\], d, true\)/.test(mp)
-      && !/sphBiome\(q\.e, dd\[1\], dd, true\)/.test(mp)
-      && !/sphBiome\(eCnat, ctrD\[1\], ctrD, true\)/.test(mp)
+      /* 三处近景：地形补丁 / 地砖 / 自然色 —— 必须都是 true */
+      && /sphBiome\(e, d\[1\], d, true, ciHit\)/.test(mp)
+      && /sphBiome\(q\.e, dd\[1\], dd, true\)/.test(mp)
+      /* 反向：硬边近景调用不许复活 */
+      && !/sphBiome\(e, d\[1\], d, false, ciHit\)/.test(mp)
+      && !/sphBiome\(q\.e, dd\[1\], dd\)/.test(mp)
       && /var a0 = Math\.max\(1e-6, 1 - dot0\), a1 = Math\.max\(1e-6, 1 - best\)/.test(mp)
       && /var t = a0 \/ \(a0 \+ a1\)/.test(mp),
-      'soft 函数 / 顶点调用 / 闸门 / 三处近景硬边 / 插值公式逐项');
+      'soft 函数 / 顶点调用 / 闸门 / 三处近景同口径 / 插值公式逐项');
   })();
 
   /* ============================================================
@@ -51452,7 +51465,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return /M\._surfAvatarCam = function/.test(_m3d608)
       /* v158.33：26 米时角色只有 25 像素高（动作全看不见），拉近到 16 米 → 约 40 像素、
          视野约 3.7 格（底栏写的就是「视野 4 格」）。判据同步改 16，不是放宽。 */
-      && /M\.SURF_CAM_DIST = 16/.test(_m3d608)
+      /* v158.77 规则变更（老板「滚轮滚到一定高度就卡住，然后突然跳到很高」）：
+         16m → **34m**，并由 `SURF_EXIT_D(30)` 直接驱动退出地表态。 */
+      && /M\.SURF_CAM_DIST = 34/.test(_m3d608)
+      && /M\.SURF_EXIT_D = 30/.test(_m3d608)
       && /M\.SURF_CAM_EL = 1\.0/.test(_m3d608)
       && /M\.playerPose\(\)/.test(blk)
       && /cam\.lookAt\(A\.x, A\.y, A\.z\)/.test(blk)
@@ -51821,7 +51837,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /pitch: 0, sink: 0, holdR: null, camTail: null,/.test(src)
         && /takeoffR0: null, parkWant: null, turnRate: 0, altRate: 0, lowOn: 0,/.test(src)
         /* v158.68：分区 / 档位 / 进入大气层窗口 / 地形配平 / 相机环绕 / 导航 */
-        && /zone: 'ground', thrT: 0, thrN: 0, entryT: 0, entryV0: null,/.test(src)
+        /* v158.77：entryT/entryV0（进场限速窗口）退役 → approach（接地前收速标记）
+           + pitchAbs（俯仰累计角）+ right（持久右轴）。 */
+        && /zone: 'ground', thrT: 0, thrN: 0, approach: 0, pitchAbs: null, right: null,/.test(src)
         && /gearPitch: 0, levelMix: 1, levelAt: 0, wantAgl: 0,/.test(src)
         && /camOrbit: 0, camPitchOff: 0, goto: null, gotoAt: 0,/.test(src)
         /* v158.68 新出口：速度→高度模型 + 目标寻路 */
@@ -52081,7 +52099,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
         && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
         && /fly\.gearSmooth = \(_AT && _AT\.smooth\)/.test(src)
-        && /var _tgtP = _gear \+ \(fly\.pitchMan \|\| 0\);/.test(src)
+        /* v158.77：`_gearUse` —— 地形坡度只对 60m 以下生效 */
+      && /var _tgtP = _gearUse \+ \(fly\.pitchMan \|\| 0\);/.test(src)
         && /_AT\.levelMix\(_since\)/.test(src)
         /* 反向：旧三条通道不许复活 */
         && !/var _follow = \(Math\.max\(0, fly\.v\) \* dt\)/.test(src)
@@ -52090,9 +52109,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* 进大气层限速窗口 */
         /* v158.75 规则变更（老板第 5 条「进大气层 5 秒内衰减到 1 m/s」）：
            窗口 1.6→5.2、目标 10→1，且**指令速度也一起压**（否则伺服同帧拉回）。 */
-        && /fly\.entryT = M\.FLY_ENTRY_WIN \|\| 5\.2;/.test(src)
-        && /_AT\.entrySlew\(fly\.v, dt, fly\.entryV0\)/.test(src)
-        && /if \(fly\.vt > _nvE\) fly\.vt = _nvE;/.test(src)
+        /* v158.77 规则变更（老板「到接近地面的时候速度降为零，不是刚进大气层
+           嗖一下变零」）：窗口式限速退役，改为 `fly.approach` + approachCap(离地)。 */
+        && /fly\.approach = 1;/.test(src)
+        && /_AT\.approachCap\(_aglNow\)/.test(src)
+        /* v158.77：收速时同步压指令速度（只压实速会被伺服同帧拉回） */
+        && /if \(Math\.abs\(fly\.vt\) > Math\.abs\(fly\.v\)\) fly\.vt = fly\.v;/.test(src)
         /* 不再自动抢操纵：tick 里没有任何自动 flyLand 调用 */
         && !/M\.flyLand\(\);\s*\n\s*\}\s*\n\s*_commitFlight/.test(src)
         && /fly\.landHint = / .test(src)
@@ -52764,7 +52786,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
       && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
       && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
-      && /var _tgtP = _gear \+ \(fly\.pitchMan \|\| 0\);/.test(src)
+      /* v158.77：`_gearUse` —— 地形坡度只对 60m 以下生效 */
+      && /var _tgtP = _gearUse \+ \(fly\.pitchMan \|\| 0\);/.test(src)
       && /_AT\.levelMix\(_since\)/.test(src)
       && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
       /* 反向：太空不再"由速度推高度" */
@@ -53097,7 +53120,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /var _pitchIn = _in70\.pitch \|\| 0;/.test(m)
       /* v158.75：夹紧改成"累积 + 每圈折回"（取消 ±0.9 界限） */
       && /fly\.pitchMan = \(fly\.pitchMan \|\| 0\) \+ _pitchIn \* _pr72 \* dt;/.test(m)
-      && /fly\.pitchMan = _pmax72 - \(\(fly\.pitchMan - _pmax72\) % TWO75\);/.test(m)
+      /* v158.77：折回 2π 退役 → ±64π 软钳 */
+      && /var _pmaxAbs = Math\.max\(_pmax72, Math\.PI\) \* 64;/.test(m)
       && /M\.FLY_LOW_ZONE = 60;/.test(m)
       && /if \(fly\._vStill > 0\.9\) \{/.test(m)
       && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(m)
@@ -53240,8 +53264,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && us.indexOf("out.push({ k: 'planet'") >= 0
       && us.indexOf("out.push({ k: 'city'") >= 0
       && us.indexOf("out.push({ k: 'gen'") >= 0
-      && us.indexOf('id="adm-asset"') >= 0
-      && us.indexOf("asEl.addEventListener('change'") >= 0
+      /* v158.77（老板「右上角检索碍事，放到底部菜单栏，点击后纵向排列向左延伸」）：
+         顶栏下拉退役，改底栏按钮 + ui.openAssetPop 浮层。 */
+      && us.indexOf('data-action="asset-search"') >= 0
+      && us.indexOf('ui.openAssetPop = function ()') >= 0
+      && us.indexOf('id="adm-asset"') < 0
+      && us.indexOf('data-action="asset-search"') >= 0
+      && us.indexOf('ui.assetJump = function (idx)') >= 0
+      /* v158.77：下拉的 change 监听已退役（浮层点击直接调 assetJump） */
       && us.indexOf('GAME.setMapPlanet(e.pid)') >= 0;
   })(), 'assetIndex · adm-asset · setMapPlanet');
 
@@ -53313,7 +53343,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§638① 顶部刻度尺贴画布上沿 + 左下小地图贴左/上边 + 高度读数在右下角', (function () {
     var um = _um608;
     return um.indexOf('ui.renderAltRuler = function (agl)') >= 0
-      && um.indexOf("left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;") >= 0
+      /* v158.77：标尺改居中 1/2，不再依附小地图 */
+      && um.indexOf('var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));') >= 0
+      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') >= 0
       && um.indexOf('ui._mapRect = function ()') >= 0
       /* 贴边坐标必须走 layerRoot 本地坐标（整应用有 #app-scale 缩放） */
       && um.indexOf('(r.left - rr.left) / s') >= 0
@@ -53350,22 +53382,29 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var fc = _r608('js/flyctl.js');
     return fc.indexOf('F.PITCH_MAX = Math.PI;') >= 0
       && m.indexOf('var _pmax72 = (_FC70 && _FC70.PITCH_MAX) || M.FLY_PITCH_MAN_MAX || Math.PI;') >= 0
-      && m.indexOf('fly.pitchMan = _pmax72 - ((fly.pitchMan - _pmax72) % TWO75);') >= 0
+      && m.indexOf('var _pmaxAbs = Math.max(_pmax72, Math.PI) * 64;') >= 0
       && m.indexOf('M.FLY_PITCH_LOOP_RATE = 2.2;') >= 0
       /* 反向：旧的 ±0.9 夹紧不许复活 */
       && m.indexOf('Math.max(-_pmax72, Math.min(_pmax72,') < 0;
   })(), 'PITCH_MAX=π · 折回 · LOOP_RATE · 反向');
 
-  check('§638⑤ 进大气层：目标 1 m/s、窗口 5.2s、按进场速度反算线性减速', (function () {
+  check('§638⑤（v158.77 规则变更）接地前自动收速：按离地高度收，3m→0 / 35m→30，玩家给油门即接管', (function () {
+    /* 规则变更（老板「我希望是到接近地面的时候，速度降为零。不是刚刚进大气层
+       嗖的一下就变成零」）：v158.75 的"进大气层 5.2s 收到 1m/s"整条退役。 */
     var a = _r608('js/atmo.js');
     var m = _m3d608;
-    return a.indexOf('A.ENTRY_V = 1;') >= 0
-      && a.indexOf('A.ENTRY_WIN = 5.2;') >= 0
-      && a.indexOf('A.ENTRY_T = 4.6;') >= 0
-      && a.indexOf('var _rate = Math.max(4, (_t0 - A.ENTRY_V) / Math.max(0.5, A.ENTRY_T));') >= 0
-      && m.indexOf('M.FLY_ENTRY_WIN = 5.2;') >= 0
-      && m.indexOf('_AT.entrySlew(fly.v, dt, fly.entryV0)') >= 0;
-  })(), 'ENTRY_V 1 · WIN 5.2 · 线性反算');
+    var cap = null;
+    try { cap = (GAME.atmo && GAME.atmo.approachCap) ? GAME.atmo.approachCap : null; } catch (eC) { cap = null; }
+    return a.indexOf('A.STOP_AGL = 5.5;') >= 0
+      && a.indexOf('A.STOP_SPAN = 30;') >= 0
+      && a.indexOf('A.approachCap = function (agl)') >= 0
+      && a.indexOf('A.entrySlew =') < 0                    /* 旧入口已退役（墓碑注释允许） */
+      && m.indexOf('if (fly.approach) {') >= 0
+      && m.indexOf('var _capA = _AT.approachCap(_aglNow);') >= 0
+      && m.indexOf('if (_thrIn !== 0) { fly.approach = 0; }') >= 0
+      /* 行为下限：接近地面必须收到 0，高处不拦 */
+      && !!cap && cap(3) === 0 && cap(60) >= 29 && cap(20) > 5 && cap(20) < 25;
+  })(), 'approachCap · STOP_AGL 5.5 · 油门接管');
 
   check('§638⑥ 五条验收探针在册（贴边 / M 三档 / 过渡带 / 翻越 / 限速）', (function () {
     var pr = _r608('.workbuddy/tools/probe/p_v15875.js');
@@ -53476,6 +53515,100 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && pr.indexOf('敌方行军是合法目标') >= 0
       && pr.indexOf('v15876-A-night.png') >= 0 && pr.indexOf('v15876-E-day.png') >= 0;
   })(), 'p_v15876 · 15 项');
+
+  /* ============================================================
+   * §640 v158.77 十条（翻圈 / 不抢杆 / 接地收速 / 视野层 / 顶栏 / 导航 /
+   *   检索 / 召回 / 相机 / 互斥）
+   * ============================================================ */
+  check('§640① 俯仰连续翻圈：累计角 pitchAbs + 持久右轴 + 取消 2π 折回', (function () {
+    var m = _m3d608;
+    return m.indexOf('fly.pitchMan = (fly.pitchMan || 0) + _pitchIn * _pr72 * dt;') >= 0
+      && m.indexOf('var _pmaxAbs = Math.max(_pmax72, Math.PI) * 64;') >= 0
+      /* 反向：旧的两条"折回 2π"不许复活（那正是目标瞬间反号、画面弹回的原因） */
+      && m.indexOf('fly.pitchMan = _pmax72 - ((fly.pitchMan - _pmax72) % TWO75);') < 0
+      && m.indexOf('fly.pitchMan = -_pmax72 + ((-fly.pitchMan - _pmax72) % TWO75);') < 0
+      /* 连续累计角 + 持久右轴 */
+      && m.indexOf('fly.pitchAbs = _pitchNow + _dP;') >= 0
+      && m.indexOf('fly.pitchAbs = _pitchNowS + _dPs;') >= 0
+      && m.indexOf('fly.right = [_right.x, _right.y, _right.z];') >= 0
+      && m.indexOf('_right.applyQuaternion(_qG);') >= 0
+      /* 反向：不许再用 head×bank 每帧重算右轴（过顶翻号） */
+      && m.indexOf('    _right.crossVectors(head, _bank);\n    if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);') < 0;
+  })(), 'pitchAbs · fly.right · 无 2π 折回 · 反向守卫');
+
+  check('§640② 以玩家操作为主：高空不衰减、5 秒后才判断、地形坡度只对近地生效', (function () {
+    var m = _m3d608;
+    var a = _r608('js/atmo.js');
+    return a.indexOf('A.LEVEL_DELAY = 5.0;') >= 0
+      && a.indexOf('LEVEL_DELAY(5s)') >= 0
+      && m.indexOf('var _lowP77 = _aglP77 <= (M.FLY_LOW_ZONE || 60);') >= 0
+      && m.indexOf('if (_lowP77 || (_idle77 > (M.FLY_HOLD_AFTER || 5) && _small77)) {') >= 0
+      && m.indexOf('M.FLY_HOLD_AFTER || 5') >= 0
+      && m.indexOf('var _gearUse = (_aglNow <= (M.FLY_LOW_ZONE || 60)) ? _gear : 0;') >= 0
+      && m.indexOf('fly.gearPitchUse = _gearUse;') >= 0;
+  })(), 'LEVEL_DELAY 5 · 高空保持 · gearUse 只近地');
+
+  check('§640③ 视野层：地表补丁与球面**同配色口径**（soft），不再"贴一层不一样的渲染"', (function () {
+    var m = _m3d608;
+    return m.indexOf('var c = sphBiome(e, d[1], d, true, ciHit);') >= 0
+      && m.indexOf('q.c = sphBiome(q.e, dd[1], dd, true)') >= 0;
+  })(), 'terrain/plate 都走 soft=true');
+
+  check('§640④ 顶部标尺 = 画布宽的 1/2 且水平居中（不再通栏）', (function () {
+    var um = _um608;
+    return um.indexOf('var M_RULER_FRAC = 0.5;') >= 0
+      && um.indexOf('var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));') >= 0
+      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') >= 0
+      /* 反向：旧的"从小地图右沿铺到右边界"不许复活 */
+      && um.indexOf("left:' + (r.x + mmW) + 'px") < 0;
+  })(), 'RULER_FRAC 0.5 · 居中 · 反向');
+
+  check('§640⑤ 回本城 = 设定航线自动飞（飞行态不再瞬移人物/相机）', (function () {
+    var us = _r608('js/ui-space.js');
+    return us.indexOf('if (M && M.inVehicle && M.inVehicle()) {') >= 0
+      && us.indexOf('var ok = M.flyGotoCity ? M.flyGotoCity() : false;') >= 0
+      && us.indexOf('航线已设定') >= 0
+      /* 互斥守卫：飞行态一律不瞬移 */
+      && us.indexOf('if (GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()) return false;') >= 0;
+  })(), 'mapMyCity → flyGotoCity · navMovePerson 飞行态拒绝');
+
+  check('§640⑥ 检索搬到底栏（纵向浮层）+ 飞行器召回按钮', (function () {
+    var us = _r608('js/ui-space.js');
+    var m = _m3d608;
+    var mn = _mn608;
+    return us.indexOf("data-action=\"asset-search\"") >= 0
+      && us.indexOf('ui.openAssetPop = function ()') >= 0
+      && us.indexOf('ui.assetJump = function (idx)') >= 0
+      && us.indexOf("'map-ship'") >= 0
+      && m.indexOf('M.recallShip = function ()') >= 0
+      && mn.indexOf("case 'asset-search':") >= 0
+      && mn.indexOf("case 'map-ship':") >= 0;
+  })(), 'asset-search · openAssetPop · map-ship · recallShip');
+
+  check('§640⑦ 相机：退出地表由**机位距离**驱动（带滞回）+ 近地阻尼变慢', (function () {
+    var m = _m3d608;
+    return m.indexOf('M.SURF_EXIT_D = 30;') >= 0
+      && m.indexOf('var _surfExitD = M.SURF_EXIT_D || 30;') >= 0
+      && m.indexOf('if (!M._surf && M._surfExitHold && _rAlt > _aglOut) M._surfExitHold = 0;') >= 0
+      && m.indexOf('var _byDist = M._surf && (M._surfCamDist || 0) > _surfExitD;') >= 0
+      /* 地表态每帧把 camO/缩放目标对齐到视觉半径（退出不跳） */
+      && m.indexOf('_zoomTarget = Math.max(0.6, _rVis - R);') >= 0
+      /* 近地阻尼：τ 随离地高度放大 */
+      && m.indexOf('var _tau = 70 * (1 + 2.2 * _nearK * _downK);') >= 0
+      /* 反向：旧的"到顶就放行 + 强制标记"不许复活 */
+      && m.indexOf('M._surfForceOff') < 0;
+  })(), 'SURF_EXIT_D 30 · 滞回 · 视觉半径同步 · τ 随高度');
+
+  check('§640⑧ 十条验收探针在册（翻圈/保杆/接地收速/相机不卡/导航/召回）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_v15877.js');
+    return pr.indexOf('按住 W 连续翻圈') >= 0
+      && pr.indexOf('高空松手不抢杆') >= 0
+      && pr.indexOf('接地前收速') >= 0
+      && pr.indexOf('滚轮拉远不再卡住') >= 0
+      && pr.indexOf('回本城=设航线') >= 0
+      && pr.indexOf('召回飞行器') >= 0
+      && pr.indexOf('v15877-A-edge.png') >= 0;
+  })(), 'p_v15877 · 12 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

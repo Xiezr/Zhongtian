@@ -7772,9 +7772,25 @@ console.log('\n--- §180. 拆械与 live 滚动（v89.180） ---');
       const c192 = G.currentCity();
       document.querySelector('#bottom-bar [data-action="map-mycity"]').click();
       await sleep(60);
-      check('v89.192：点回本城 → 视野中心 = 当前城坐标',
+      /* ============================================================
+       * v158.77 规则变更（老板第 6/10 条「回本城要设定寻路自动飞过去」
+       *   「开飞行器的时候点回本城，就变成了人在城里面」）
+       * ------------------------------------------------------------
+       * 旧契约：点回本城一定把视野中心设成城坐标。
+       * 新契约按**状态**分流：
+       *   · 步行 → 仍居中（这条保持不变，正是本用例覆盖的路径）；
+       *   · 在机上 → 只设航线（flyGotoCity），**不改视野中心、不瞬移人物**。
+       * 所以断言要先用"下机态"再点，否则测的是另一条分支。
+       * ============================================================ */
+      const _mv192 = G.map3d && G.map3d.inVehicle ? G.map3d.inVehicle() : false;
+      if (_mv192) { G.map3d._fly.phase = 'dock'; G.map3d._fly.active = false; }
+      G.ui.mapView.x = 10; G.ui.mapView.y = 10;
+      document.querySelector('#bottom-bar [data-action="map-mycity"]').click();
+      await sleep(60);
+      check('v89.192（v158.77 口径）步行态点回本城 → 视野中心 = 当前城坐标',
         G.ui.mapView.x === c192.x && G.ui.mapView.y === c192.y,
-        'center=' + G.ui.mapView.x + ',' + G.ui.mapView.y + ' city=' + c192.x + ',' + c192.y);
+        'center=' + G.ui.mapView.x + ',' + G.ui.mapView.y + ' city=' + c192.x + ',' + c192.y
+        + ' wasInVehicle=' + _mv192);
     }
 
     console.log('\n--- §192 观战补历史（中途进入补渲染 · v89.192）---');

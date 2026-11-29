@@ -314,6 +314,13 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       /* v91.30：星系总览（地图底部入口 · 后续再拓展玩法）。 */
       case 'galaxy-open': ui.setView('galaxy'); GAME.refreshAll(); break;
       /* v158.74：底栏「🧍 人物」= 镜头归位（不是模式切换，见 map3d.focusOnFigure） */
+      /* v158.77：底栏「🔎 检索」（原右上角资产检索）+「🚀 飞行器」（召回到身边） */
+      case 'asset-search': if (ui.openAssetPop) ui.openAssetPop(); break;
+      case 'map-ship': {
+        var _rs = (GAME.map3d && GAME.map3d.recallShip) ? GAME.map3d.recallShip() : { ok: false, msg: '飞行器模块未就绪' };
+        if (!_rs.ok && _rs.msg) ui.toast('🚀 ' + _rs.msg);
+        break;
+      }
       case 'map-figure': {
         var _fr = GAME.map3d && GAME.map3d.focusOnFigure ? GAME.map3d.focusOnFigure() : null;
         if (_fr && _fr.ok) ui.toast(_fr.where === 'ship' ? '🚀 镜头回到飞行器' : '🧍 镜头回到人物');
