@@ -7114,10 +7114,39 @@
   M.FLY_CAM_BACK = 26;     /* 机位沿机头反向吊在尾端（m） */
   M.FLY_CAM_UP = 6;        /* 机位抬离机体的高度（m，沿相机 up） */
   M.FLY_CAM_MIX = 0.3;     /* 相机 up 里掺多少机体 up：有姿态感又不翻画面 */
+  /* ============================================================
+   * v158.65（实机三轮 R1 抓出）：**机位跟着机头俯仰**。
+   * ------------------------------------------------------------
+   * 旧版把尾向 `camTail` 强制投影进切平面（v158.58 为防 A/D 把相机带
+   *   出地表），副作用是**俯仰被整个抹掉**：实测机头 −40.9° 时，
+   *   相机视线与"正下方"的夹角仍是 82.1°（俯仰前 82.3°），零跟随。
+   *   玩家低头看不见地面、抬头看不见天，正是 v158.53 那句"上不上上，
+   *   下不是下"的残留。无人深空这类第三人称飞行：低头 → 整个视野转下去。
+   * 1 = 跟随（默认）；0 = 旧行为（机位恒在切平面，仅作回退开关）。
+   * 机位仍在**尾端 + 上方**，机头朝下时相机自动升到后上方俯视 —— 俯冲
+   *   才看得见落点。地表下限由 _surfCamGuard 兜（见下方 radius clamp）。
+   * ============================================================ */
+  M.FLY_CAM_PITCH = 1;
+  M.FLY_CAM_SMOOTH = 9;    /* 机位一阶跟随（1/s，τ≈110ms）：程序收尾的姿态突变
+                              摊成 ~0.4s 的平移，而不是一帧 34m 的瞬移 */
+  M.FLY_CAM_SNAP = 45;     /* 机位单帧位移超过它就判定为"模式切换"，直接落位 */
   M.FLY_CAM_LOOK = 1200;   /* 视线远点（只定朝向，不参与机位） */
   M.FLY_TAKEOFF_T = 2.4;   /* 起飞程序时长（s） */
   M.FLY_LAND_T = 2.6;      /* 降落程序时长（s） */
   M.FLY_TAKEOFF_V = 62;    /* 起飞结束时的速度（m/s，约半巡航） */
+  /* ============================================================
+   * v158.65（实机三轮验收 R3 抓出：山坡起飞直接钻进土里）
+   * ------------------------------------------------------------
+   * 旧版起飞**只有前进没有爬升**：`pos += head·v·dt` 且 head 是切向，
+   *   半径变大只靠"球面自己弯下去"的几何效应。平地看不出来，从山坡
+   *   起飞就是贴地推 —— 实测机体离地 1.2m 起跳，1.2 秒后变成 **−4.5m**
+   *   （地形爬到 22.6m，机体还在 18m），画面里整架机埋进山里。
+   * 现在改两段：前 LIFT_K 段**垂直拔高** LIFT 米（机头保持水平，不推），
+   *   之后才把速度放进切向；再加地形下限兜底（山坡上也不许穿）。
+   * ============================================================ */
+  M.FLY_TAKEOFF_LIFT = 16;    /* 起飞竖直段拔高（m）：先离地再走 */
+  M.FLY_TAKEOFF_LIFT_K = 0.45;/* 竖直段占程序的比例（0.45×2.4s≈1.1s） */
+  M.FLY_TAKEOFF_CLEAR = 1.2;  /* 起飞全程地形下限：机体中心至少高出地表这么多 */
   /* ⛔ v158.57 退役：FLY_TRAIL_MAX（尾迹采样点数）。尾迹线整条删除 ——
      相机永远吊机尾时它必然投影成一根竖针（v15856-D / v15857-A / v15857-B
      三次实机图），缩点数不解决问题。去向见 M._fly 上方墓碑。 */
@@ -7350,11 +7379,19 @@
        （实测基线 elev=-90° bearing 却在 0~18° 乱跳）。此时八方位无意义，
        直接报"正下方/正上方"——这正是玩家最需要的参照：脚底就是星球。 */
     var _pole = Math.abs(elev) > 80;
+    /* v158.65：HUD 上的「离地」必须**吃地形高** —— 旧口径 `r - R` 是相对
+       基准球面，站在 25m 高的山上停着机会读成「离地 28 m」（实机 R2 抓出）。
+       与 v158.57 的教训同源：山下 22m 是空中，山上 22m 是土里。 */
+    var _gh65 = 0;
+    try {
+      _gh65 = (M._groundAtUnit ? M._groundAtUnit([rad.x, rad.y, rad.z]) : 0) || 0;
+    } catch (eGH65) { _gh65 = 0; }
     return {
       bearing: _pole ? 0 : bearing, elev: elev,
       dir8: _pole ? (elev > 0 ? '正上方' : '正下方') : _names[_idx],
       vertical: elev > 20 ? '上方' : (elev < -20 ? '下方' : '平齐'),
-      alt: r - R, range: r,
+      alt: r - R - _gh65, range: r,
+      altMean: r - R,          /* 相对基准球面（旧口径，仅供对照/探针，不上 HUD） */
       toward: Math.acos(Math.max(-1, Math.min(1, front))) * 180 / Math.PI,
       bank: M._bankAngle || 0,
       /* v158.56：起飞/降落程序态 —— HUD 要能说清"现在是不是我在开" */
@@ -7456,6 +7493,12 @@
     fly.up = [bank.x, bank.y, bank.z];
     M._bankAngle = Math.acos(Math.max(-1, Math.min(1, bank.dot(radial)))) * 180 / Math.PI;
     fly.active = true;
+    /* v158.65：机位地面下限的**唯一来源**。placeCamera 有硬规矩"每帧不许读地形"
+       （§243①e / §589ab），所以地形采样放在这里缓存一次，相机只读数字。 */
+    try {
+      var _rdF = pos.clone().normalize();
+      fly.floorR = (M.camFloorAt ? (M.camFloorAt([_rdF.x, _rdF.y, _rdF.z]) || 0) : 0);
+    } catch (eFR65) { fly.floorR = 0; }
     M._flyNav = M._flyNavState();
     var _nr = pos.length();
     camO.dist = _nr;
@@ -7492,14 +7535,38 @@
     if (fly.phase === 'takeoff') {
       var T = M.FLY_TAKEOFF_T || 2.4;
       var k = Math.min(1, fly.phaseT / T);
-      var e = k * k * (3 - 2 * k);              /* smoothstep：起手柔和、收尾稳 */
-      fly.v = (M.FLY_TAKEOFF_V || 62) * e;
+      /* v158.65：**先拔高、再前进**（见常量区 FLY_TAKEOFF_LIFT 注释）。
+         · 竖直段：半径按 smoothstep 抬 LIFT 米，速度为 0 —— 机头水平但不推；
+         · 前进段：k 过 LIFT_K 之后速度才平滑接上，避免"贴地推"撞山；
+         · 地形兜底：任何一帧机体中心都不得低于 地表+FLY_TAKEOFF_CLEAR。 */
+      var _lk = M.FLY_TAKEOFF_LIFT_K || 0.45;
+      var _lkE = Math.min(1, k / _lk);
+      _lkE = _lkE * _lkE * (3 - 2 * _lkE);
+      var _fwE = Math.max(0, (k - _lk) / Math.max(0.05, 1 - _lk));
+      _fwE = _fwE * _fwE * (3 - 2 * _fwE);
+      /* ⚠️ 基准必须是**起飞起点**的半径常量：首版这里取 `fly.holdR`，
+         而下面每帧都会把 holdR 更新成当前半径 → `_rWant` 每帧又加一次
+         LIFT，2.4 秒把机推到 2900m（实测 altR 314→2907）。 */
+      var _r0t = (fly.takeoffR0 != null) ? fly.takeoffR0 : pos.length();
+      fly.v = (M.FLY_TAKEOFF_V || 62) * _fwE;
       var lh = fly.launchHead ? _flyVec(fly.launchHead).normalize() : head.clone();
       head.copy(lh);
       pos.addScaledVector(head, fly.v * dt);
+      var _rWant = _r0t + (M.FLY_TAKEOFF_LIFT || 16) * _lkE;
+      if (pos.length() < _rWant) pos.setLength(_rWant);
+      var _rdT = pos.clone().normalize();
+      var _trT = 0;
+      try {
+        _trT = (M.camFloorAt ? M.camFloorAt([_rdT.x, _rdT.y, _rdT.z]) : 0) || 0;
+      } catch (eTT65) { _trT = 0; }
+      if (_trT > 0) {
+        var _rFloor = _trT + (M.FLY_TAKEOFF_CLEAR || 1.2);
+        if (pos.length() < _rFloor) pos.setLength(_rFloor);
+      }
+      fly.holdR = pos.length();
       bank.lerp(radial, Math.min(1, 2.2 * dt)).normalize();
       bank.addScaledVector(head, -bank.dot(head)).normalize();
-      if (k >= 1) { fly.phase = 'cruise'; fly.phaseT = 0; }
+      if (k >= 1) { fly.phase = 'cruise'; fly.phaseT = 0; fly.takeoffR0 = null; }
     } else if (fly.phase === 'landing') {
       var _r0 = (fly.landR0 != null) ? fly.landR0 : pos.length();
       /* v158.57：落点按**地形高**算（与巡航下限同一口径），否则山里"落地"。 */
@@ -7882,6 +7949,9 @@
       holdAlt: f.holdR == null ? null : (f.holdR - R),
       /* v158.63：转向角速度 / 竖直速率 / 低空带 / 地面指引目标 / 着陆提示 */
       turnRate: f.turnRate || 0, altRate: f.altRate || 0, lowOn: f.lowOn || 0,
+      /* v158.65：起飞两段式（竖直拔高 + 地形下限）只读快照 */
+      takeoffLift: M.FLY_TAKEOFF_LIFT, takeoffLiftK: M.FLY_TAKEOFF_LIFT_K,
+      takeoffClear: M.FLY_TAKEOFF_CLEAR,
       parkWant: f.parkWant ? f.parkWant.slice() : null, landHint: f.landHint || 0,
       bank: M._bankAngle || 0, nav: M._flyNavState ? M._flyNavState() : null,
       /* ⚠️ v158.57：相机俯仰必须叫 camPitch —— 旧字段名 `pitch` 与机头俯仰
@@ -7986,6 +8056,7 @@
       f.launchHead = f.head.slice();
       f.landR0 = null;
       f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
+      f.takeoffR0 = f.holdR;                 /* v158.65：竖直段基准（常量） */
       /* v158.63：landed 的 active 现在是 false（人在机上但不操纵）——
          起飞这一帧必须立刻置真，否则 _onShipNow() 会空一帧、镜头闪回轨道位。 */
       f.active = true;
@@ -8022,6 +8093,7 @@
     /* v158.57：高度/俯仰状态从起飞点重置 —— 否则 holdR 还是上一轮的值，
        起飞后第一帧就会被 setLength 拽到旧高度。 */
     f.holdR = _p.length();
+    f.takeoffR0 = f.holdR;               /* v158.65：竖直段基准（常量） */
     f.camTail = [-_h.x, -_h.y, -_h.z];   /* v158.58：起飞相机就位在机尾 */
     f.pitch = Math.asin(Math.max(-1, Math.min(1, _h.dot(_rad))));
     f.sink = 0; f.autoLand = 0;
@@ -8064,7 +8136,8 @@
    * ============================================================ */
   M.flyExit = function () {
     var f = M._fly;
-    M._surfInspect = false;                          /* v158.63：下机退出"看机"机位 */
+    M._surfInspect = false;
+    M._camPosPrev = null;                            /* v158.65：换模式不拖影 */                          /* v158.63：下机退出"看机"机位 */
     /* v158.62：允许从 landed（落地后人没上来）**或 boarded（已登机但还没起飞）**下机 */
     if (!f || (f.phase !== 'landed' && f.phase !== 'boarded')) return false;
     f.phase = 'dock'; f.phaseT = 0;
@@ -8853,8 +8926,50 @@
       _tailV.addScaledVector(_rad, -_tailV.dot(_rad));
       if (_tailV.lengthSq() < 1e-8) _tailV.copy(_hd).negate();
       _tailV.normalize();
-      cam.position.copy(_sp).addScaledVector(_tailV, (M.FLY_CAM_BACK || 26))
+      /* v158.65：把机头的**俯仰分量**搬到机位（切平面内的滞后尾向只管偏航）。
+         head = 切向·cosθ + 径向·sinθ ⇒ 尾向 = 切向·cosθ − 径向·sinθ。
+         于是机头下压时机位自动升到后上方，视线跟着俯下去（NMS 那样）。 */
+      var _tail3 = _tailV.clone();
+      if (M.FLY_CAM_PITCH) {
+        var _sinP = Math.max(-0.985, Math.min(0.985, _hd.dot(_rad)));
+        var _cosP = Math.sqrt(Math.max(0, 1 - _sinP * _sinP));
+        _tail3.multiplyScalar(_cosP).addScaledVector(_rad, -_sinP);
+        if (_tail3.lengthSq() < 1e-8) _tail3.copy(_tailV);
+        _tail3.normalize();
+      }
+      cam.position.copy(_sp).addScaledVector(_tail3, (M.FLY_CAM_BACK || 26))
         .addScaledVector(_camUp, (M.FLY_CAM_UP || 6));
+      /* 俯冲/爬升让机位离开切平面后，低空可能压到地面以下 —— 用与相机同源的
+         地形高口径兜一道下限（只抬半径，不改方位，不产生横向跳变）。 */
+      /* 地形下限只读 _commitFlight 缓存的 floorR —— placeCamera 内不许采样地形
+         （§243①e：每帧相机不读地形）。 */
+      var _cpFloor = (M._fly && M._fly.floorR) || 0;
+      if (_cpFloor > 0 && cam.position.length() < _cpFloor + 1.2) {
+        cam.position.setLength(_cpFloor + 1.2);
+      }
+      /* ============================================================
+       * v158.65：机位一阶平滑（FLY_CAM_SMOOTH，1/s）。
+       * 起因：起飞/降落程序收尾时 head 从 −73° 一帧拉回水平，机位跟着
+       *   跳 34m（实机 R2-B6b 抓到；平滑前最大单帧 1.7m）。
+       * 位移 > FLY_CAM_SNAP(45m) 视为模式切换（地表↔飞行 / 瞬移重置），
+       *   直接落位，不拖一条飞过去的残影。
+       * ============================================================ */
+      if (M._camPosPrev) {
+        var _nowCP = Date.now();
+        var _dtCP = M._camPosT ? Math.min(0.12, (_nowCP - M._camPosT) / 1000) : 0.016;
+        M._camPosT = _nowCP;
+        var _wantP = cam.position.clone();
+        var _prevP = new THREE.Vector3(M._camPosPrev[0], M._camPosPrev[1], M._camPosPrev[2]);
+        if (_wantP.distanceTo(_prevP) > (M.FLY_CAM_SNAP || 45)) {
+          cam.position.copy(_wantP);
+        } else {
+          var _kp = 1 - Math.exp(-(M.FLY_CAM_SMOOTH || 14) * _dtCP);
+          cam.position.copy(_prevP.lerp(_wantP, _kp));
+        }
+      } else {
+        M._camPosT = Date.now();
+      }
+      M._camPosPrev = cam.position.toArray();
       /* 从相机指向战舰的方向 Δ，再绕 right 抬 θ → 战舰落到 FLY_SCREEN_Y */
       var _delta = _sp.clone().sub(cam.position);
       var _dlen = _delta.length();
@@ -8887,7 +9002,8 @@
       var _tg = cam.position.clone().addScaledVector(_lookDir, (M.FLY_CAM_LOOK || 1200));
       cam.lookAt(_tg);
       M._flyCam = { pos: cam.position.toArray(), up: _camUp.toArray(),
-                    tail: _tailV.toArray(), look: _lookDir.toArray(),
+                    tail: _tailV.toArray(), tail3: _tail3.toArray(),
+                    look: _lookDir.toArray(),
                     screenY: _sy, theta: _theta };
     } else {
       cam.quaternion.copy(camO.quat);

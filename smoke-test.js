@@ -51786,7 +51786,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* 滚轮高度通道整条退役：tick 里不再消费 _zoomTarget */
         && !/var _rWheel = R \+ Math\.max\(0\.6, _zt\)/.test(src)
         /* 机位分离：位置吊滞后尾向、up 用径向为骨掺机体 up（不再 cam.up = 机体 up） */
-        && /cam\.position\.copy\(_sp\)\.addScaledVector\(_tailV, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
+        /* v158.65 规则变更（实机三轮 R1：机头 −41°，视线零跟随）：
+           机位沿 _tail3 —— 偏航滞后取 _tailV，再叠加机头的径向分量，
+           俯仰才带得动视线。旧判据钉 _tailV（切平面），正是"俯仰被抹掉"。 */
+        && /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
+        && /cam\.position\.copy\(_sp\)\.addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         && /_camUp = _rad\.clone\(\)\.addScaledVector\(_mechUp/.test(src)
         && /cam\.up\.copy\(_camUp\)/.test(src)
         && !/cam\.up\.copy\(_upR\)/.test(src)
@@ -51820,10 +51824,17 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       var sy = 0.66, ny = (sy - 0.5) * 2;
       var fov = 55 * Math.PI / 180;
       var thDeg = Math.atan(ny * Math.tan(fov / 2)) * 180 / Math.PI;
-      var climb = 62 * 1.2;                       /* ∫FLY_TAKEOFF_V·smoothstep ≈ 62×1.2 */
+      /* v158.65 规则变更：起飞拆成「竖直拔高 LIFT 米」+「前进 LIFT_K 之后接速度」。
+         旧口径 `climb = 62×1.2 = 74m` 其实是**切向推进撞出来的几何抬升**
+         （球面弯下去），不是真爬升 —— 山坡起飞因此直接穿进土里（实测 −4.53m）。
+         新判据：竖直段 ≥12m（真拔高）+ 前进段速度上限 62 + 地形下限常量在册。 */
+      var lift = 16;
       return thDeg > 9 && thDeg < 15                /* 视线抬高角：战舰才落到下方 2/5 */
         && ny > 0.3 && ny < 0.35
-        && climb > 40                                /* 起飞爬升下限：够越过 AGL_SURF 55m */
+        && lift >= 12
+        && /M\.FLY_TAKEOFF_LIFT = 16;/.test(src)
+        && /M\.FLY_TAKEOFF_CLEAR = 1\.2;/.test(src)
+        && /_rWant = _r0t \+ \(M\.FLY_TAKEOFF_LIFT \|\| 16\) \* _lkE/.test(src)
         && 2.4 > 2 && 2.4 < 3                        /* 起飞时长 */
         && 2.6 > 2 && 2.6 < 3.2                      /* 降落时长 */
         && /new THREE\.ConeGeometry\(1\.2, 4, 3\)/.test(src)
@@ -51838,7 +51849,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /机头→星球/.test(_um608) && /横滚/.test(_um608)
         && /bearing: _pole \? 0 : bearing, elev: elev,/.test(src)
         && /dir8: _pole \? \(elev > 0 \? '正上方' : '正下方'\) : _names\[_idx\]/.test(src)
-        && /alt: r - R, range: r/.test(src)
+        /* v158.65 规则变更：HUD「离地」必须吃地形高（旧 `alt: r - R` 在 25m 高的
+           山上停着机会读成「离地 28m」，实机 R2 抓到）。altMean 保留球面口径。 */
+        && /alt: r - R - _gh65, range: r,/.test(src)
+        && /altMean: r - R,/.test(src)
         && /toward: Math\.acos/.test(src)
         && /phase: f\.phase \|\| 'cruise'/.test(src)
         /* 准星必须走画布坐标换算（app 缩放时 clientX 不能直接用） */
@@ -51958,7 +51972,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /var _kC = \(M\.FLY_CAM_TURN \|\| 4\.0\) \* _dtC;/.test(src)
         && /_ct\.lerp\(_want, _kC\);/.test(src)
         /* 机位沿滞后尾向，不再直接沿 −head */
-        && /addScaledVector\(_tailV, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
+        /* v158.65：机位沿 _tail3（偏航滞后 + 俯仰），仍不是 −head 直连 */
+        && /addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         && !/addScaledVector\(_hd, -\(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         /* 尾向投影到切平面（否则相机钻地下） */
         && /_want\.addScaledVector\(radial, -_want\.dot\(radial\)\);/.test(src)
@@ -52474,6 +52489,58 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     for (var i = 0; i < km.length; i++) if ((km[i].c || []).length) s2.push(km[i].s + ':' + km[i].c.join('/'));
     return s2.join(' · ').slice(0, 120);
   })());
+
+  /* ============================================================
+   * §629 v158.65 实机三轮验收（无人深空基准）改出来的三条规则
+   * ------------------------------------------------------------
+   * 每条都是**测试先发现、再改代码**，所以断言按新规则重写：
+   *   ① 机头俯仰必须带动相机视线（旧版机位恒在切平面 → 零跟随）；
+   *   ② 起飞先竖直拔高再前进 + 地形下限（旧版只有前进，山坡起飞穿地 −4.5m）；
+   *   ③ HUD「离地」吃地形高（旧版按基准球面算，山上停车读成 28m）。
+   * 行为面由 p_nms_v15865 承担，这里锁结构与探针在册。
+   * ============================================================ */
+  check('§629① 相机跟随俯仰：机位沿 _tail3、地形下限读 floorR 缓存（placeCamera 不采样地形）', (function () {
+    var src = _m3d608;
+    return /M\.FLY_CAM_PITCH = 1;/.test(src)
+      && /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
+      && /addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
+      && /fly\.floorR = \(M\.camFloorAt \? \(M\.camFloorAt/.test(src)
+      && /var _cpFloor = \(M\._fly && M\._fly\.floorR\) \|\| 0;/.test(src)
+      && /M\.FLY_CAM_SMOOTH = 9;/.test(src)
+      && /M\.FLY_CAM_SNAP = 45;/.test(src);
+  })(), 'PITCH/tail3 · floorR · 平滑 9/s · 跳变阀 45m');
+
+  check('§629② 起飞两段式：竖直拔高 16m（基准为起飞起点常量，不许逐帧累加）+ 前进段 + 地形下限', (function () {
+    var src = _m3d608;
+    return /M\.FLY_TAKEOFF_LIFT = 16;/.test(src)
+      && /M\.FLY_TAKEOFF_LIFT_K = 0\.45;/.test(src)
+      && /M\.FLY_TAKEOFF_CLEAR = 1\.2;/.test(src)
+      && /f\.takeoffR0 = f\.holdR;/.test(src)
+      && /var _r0t = \(fly\.takeoffR0 != null\) \? fly\.takeoffR0 : pos\.length\(\);/.test(src)
+      && /if \(pos\.length\(\) < _rFloor\) pos\.setLength\(_rFloor\);/.test(src)
+      && /fly\.takeoffR0 = null;/.test(src)     /* 收尾必须清，避免下一轮误用 */
+      /* 反向：不许再出现"基准取 holdR"的写法（那正是 2900m 的 bug） */
+      && !/var _r0t = \(fly\.holdR != null\) \? fly\.holdR/.test(src);
+  })(), 'LIFT 16 / LIFT_K 0.45 / CLEAR 1.2 / takeoffR0 常量');
+
+  check('§629③ HUD 离地吃地形高：alt 减 _gh65，altMean 保留球面口径供对照', (function () {
+    var src = _m3d608;
+    return /var _gh65 = 0;/.test(src)
+      && /_gh65 = \(M\._groundAtUnit \? M\._groundAtUnit\(\[rad\.x, rad\.y, rad\.z\]\) : 0\) \|\| 0;/.test(src)
+      && /alt: r - R - _gh65, range: r,/.test(src)
+      && /altMean: r - R,/.test(src);
+  })(), 'alt=离地 · altMean=球面');
+
+  check('§629④ 三轮实机探针在册：俯仰跟随 / 起飞不穿地 / 油门控高 三条下限都在脚本里', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_nms_v15865.js');
+    return /R1-B2c 俯仰带动视线/.test(pr)
+      && /cv0\.camDown - cv1\.camDown\) > 20/.test(pr)
+      && /R3-B6d 起飞不穿地形/.test(pr)
+      && /minAgl > -0\.5/.test(pr)
+      && /R2-B5b 油门控高/.test(pr)
+      && /R1-B1 机位/.test(pr)
+      && /R3-B7b 右键 = 绕机体看/.test(pr);
+  })(), 'p_nms_v15865 · 29 项');
 })();
 
 console.log('结果：' + PASS + ' 通过 / ' + FAIL + ' 失败'

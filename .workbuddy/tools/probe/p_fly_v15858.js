@@ -48,7 +48,13 @@ const ang = (a, b) => {
     ['角加速度限幅', /var _trStep = \(_turnWant === 0 \? \(M\.FLY_TURN_DECAY \|\| 2\.2\) : \(M\.FLY_TURN_ACCEL \|\| 1\.5\)\) \* dt;/.test(src)],
     ['A-D 清 aim', /if \(a \|\| d\) \{ fly\.aim = null; fly\.aimPitch = null; \}/.test(src)],
     ['camTail 一阶跟随', /var _kC = \(M\.FLY_CAM_TURN \|\| 4\.0\) \* _dtC;/.test(src)],
-    ['机位用 camTail', /addScaledVector\(_tailV, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)],
+    /* v158.65 规则变更（实机三轮 R1 抓出「机头 −41°，视线零跟随」）：
+       机位不再直接用**切平面内**的 _tailV（那会把俯仰整个抹掉），而是先用
+       _tailV 的偏航 + 机头的径向分量合成 _tail3 再后退 —— 视角随俯仰。
+       判据同时要求两条：三维尾向的合成 + 机位用的是它。 */
+    ['机位用 camTail（v158.65：经 _tail3 带俯仰）',
+      /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
+      && /addScaledVector\(_tail3, \(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)],
     ['camTail 切平面投影', /_want\.addScaledVector\(radial, -_want\.dot\(radial\)\);/.test(src)]
   ];
   const bad0 = S.filter((x) => !x[1]).map((x) => x[0]);
