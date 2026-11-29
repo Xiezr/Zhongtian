@@ -1075,7 +1075,11 @@ import './ui.js';
     el.style.display = 'block';
     el.style.left = x + 'px'; el.style.top = y + 'px';
     /* 在屏幕上指向奇观：无夹角则指下（▼）；边缘态按角度转。 */
-    el.style.transform = 'translate(-50%,-50%) rotate(' + (edge ? ang + 90 : 0) + 'deg) scale(2.4)';
+    /* v158.72（老板「奇迹建筑目前的闪电状标志长度缩小一半」）：
+       原 scale(2.4) —— ⚡ 字符在 64px 框里再放大 2.4 倍，屏幕上是一条很长的
+       金色闪电，横跨半屏还压住地形。改 1.2（正好一半）：仍然一眼看见，
+       但不再挡画面。数值改这一处即可，CSS 的框体不动（居中靠 transform）。 */
+    el.style.transform = 'translate(-50%,-50%) rotate(' + (edge ? ang + 90 : 0) + 'deg) scale(1.2)';
     el.dataset.pid = pid;
   };
   /* ============================================================

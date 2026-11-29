@@ -12814,7 +12814,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
     var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'camrig', 'flyctl', 'atmo', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
+      'camrig', 'flyctl', 'atmo', 'minimap', 'surfcam', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
       /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
          —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
          加了模块两边都要加，否则本守卫假红）。 */
@@ -36751,8 +36751,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            规则变更（v158.27）：右键改走抓球路径，回正逻辑整体搬进 `M._rmbOrbit` 分支，
            判定从 `_rmbMoved` 改成**本次的** `moved`（`_rmbMoved` 会被中键残留污染，
            实测导致双击回正永远不触发）。 */
+        /* v158.72 规则变更（老板「地面右键单击，打开地块菜单（不影响现有长按转动视角）」）：
+           判定改成「本次 moved **或** 按下点的像素位移 > 4px」——
+           右键拖动时 mousemove 只写 _rmbMoved 不写 moved，只认 moved 会把
+           拖动误判成单击（转视角 60px 后顺手弹出地块菜单，实测）。 */
         return seg.indexOf('M.resetView(') < 0
-          && /var _movedR = !!moved;/.test(m243)
+          && /var _movedR = !!moved \|\| \(Math\.abs\(_rmbDx\) \+ Math\.abs\(_rmbDy\) > 4\);/.test(m243)
           && /if \(!\s*_movedR\) \{/.test(m243);
       })());
       c243('§243①p 位置量必须取自 camO.dir、不得拿视线当位置（v157.48）· v158.43 起 5 处反算写点', (function () {
@@ -51119,11 +51123,19 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /M\.SURF_CAM_EL_MAX = 1\.35;/.test(_m3d608);
   })());
 
-  check('§615③ 右键松手永不当「点击选格」（否则松手就把小人送过去）', (function () {
+  check('§615③（v158.72 规则变更）右键**单击**开地块菜单；拖动只转视角（长按语义不变）', (function () {
+    /* 规则变更（老板「地面右键单击，打开地块菜单（不影响现有长按转动视角）」）：
+       旧断言是「右键永不当点击选格」（v158.27 为防"松手把小人送过去"）。
+       现在**明确要求**单击开面板，但前提两条仍在：
+         · 只有 `!_movedR`（没拖过）才开；
+         · 开的是 `_openCellPanel` 的面板，不是"走过去"（walkTo 入口一个都不许出现）。 */
     var i = _m3d608.indexOf('if (M._rmbOrbit) {');
     var j = _m3d608.indexOf('_terraceDrag', i);
     var blk = (i >= 0 && j > i) ? _m3d608.slice(i, j) : '';
-    return /return;/.test(blk) && !/pickAt/.test(blk);
+    return /return;/.test(blk)
+      && /M\.pickAt\(e\.target, e\.clientX, e\.clientY\)/.test(blk)
+      && /if \(!_movedR\) \{/.test(blk)
+      && !/walkTo\(/.test(blk);
   })());
 
   check('§615④ 整平刷地只认左键（右键现在也走 mousedown 主路径）', (function () {
@@ -51838,7 +51850,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.68 规则变更（老板「右键可以调整相机观察方向，但不影响飞行控制」）：
            右键从"改目标航向"改成"只累加相机环绕偏移" —— 反向禁止再写航向。 */
         && /_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(src)
-        && /_fly68\.camPitchOff = Math\.max\(-0\.9, Math\.min\(0\.9,/.test(src)
+        /* v158.72 规则变更（老板「飞行中的右键拖动角度，可以使相机低于地面」）：
+           下限 −0.9（机位可下沉 23m、钻到地下）→ −0.35（≈9m），改走具名常量。 */
+        && /_fly68\.camPitchOff = Math\.max\(\(M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO\),/.test(src)
         && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         /* 速度瞬时对齐机头（唯一提交出口）+ 位置沿机头推进 */
@@ -51887,7 +51901,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.66：文案补 Q/E 翻滚与「压满可翻筋斗」（俯仰不再封顶） */
         /* v158.68：文案按新模型重写（速度定高度 / 右键只转相机 / G 导航） */
         /* v158.70：油门键从 W/S 改 Q/E */
-        && /Q\/E 加速减速（速度定高度） · A\/D 转向 · 右键 转相机 · G 回本城 · R 起降/.test(_um608)
+        /* v158.72 规则变更：W/S 从"不参与"变成俯仰通道，文案同步。 */
+        && /Q\/E 加速减速 · W\/S 抬头低头 · A\/D 转向 · 右键 转相机 · G 回本城 · R 起降/.test(_um608)
         /* 反向断言：空格不再有飞行语义 */
         && !/e\.code === 'Space'/.test(_mn608)
         && /e\.code === 'KeyR'/.test(_mn608)
@@ -51992,13 +52007,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
          *   反向三条：平飞辅助(_follow) / 油门换高度(_thrAlt) / 着陆时长(_need)
          *   全部退役 —— 它们各自代表一个旧模型，留着就会跟新通道打架。
          * ============================================================ */
-        && /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)
-        && /var _newAgl = _AT \? _AT\.altSlew\(_curAgl, _wantAgl, dt\)/.test(src)
+        /* v158.72 规则变更（老板「仅在近地面时高度与速度自动匹配。速度不变后，
+           定高定速巡航」）：高度改成**三档来源**，这里锁三档都在：
+             ① 手动俯仰积分（W/S）② 定高巡航 lockR ③ 近地带 altOf（封顶 FLY_LOW_ZONE）。 */
+        && /var _aglCap = \(M\.FLY_LOW_ZONE == null \? 60 : M\.FLY_LOW_ZONE\);/.test(src)
+        && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
+        && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
+        && /_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
         && /_holdR = _terr \+ _newAgl;/.test(src)
         && /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
         && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
         && /fly\.gearSmooth = \(_AT && _AT\.smooth\)/.test(src)
-        && /var _tgtP = _gear;/.test(src)
+        && /var _tgtP = _gear \+ \(fly\.pitchMan \|\| 0\);/.test(src)
         && /_AT\.levelMix\(_since\)/.test(src)
         /* 反向：旧三条通道不许复活 */
         && !/var _follow = \(Math\.max\(0, fly\.v\) \* dt\)/.test(src)
@@ -52283,10 +52303,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            _commitFlight 每帧按位置重写、整个盖掉 —— 实测 1 秒一圈也纹丝不动） */
         && /function _spinPose\(ang\)/.test(src)
         && /if \(M\._surf === false && _onShipNow && _onShipNow\(\)\) _spinPose\(_spinAng\);/.test(src)
-        /* ② v158.68 规则变更：低空"油门换高度"退役，改**速度 → 高度**
-           （atmo.altOf + altSlew）—— 反向禁止旧的 _thrAlt 通道复活。 */
-        && /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)
-        && /_AT\.altSlew\(_curAgl, _wantAgl, dt\)/.test(src)
+        /* ② v158.72 规则变更：速度 → 高度只在**近地带**（≤FLY_LOW_ZONE）生效，
+           且目标封顶 60m；速度稳定后转"定高定速巡航"。 */
+        && /_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+        && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
         && !/var _thrAlt = /.test(src)
         /* ③ 自动着陆退役 + 提示位 + R 起降 */
         && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
@@ -52658,18 +52678,23 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * 这里守两件事：① 新通道的三件套在册；② 旧的自由姿态写法不许复活。
    * 行为面由 p_free_v15866（已按新规则重写）与 p_fly_v15868 承担。
    * ============================================================ */
-  check('§630① v158.68：高度通道接管姿态 —— 分区/速度定高度/地形配平三件套在册', (function () {
+  check('§630①（v158.72 规则变更）高度三档：姿态积分 / 定高巡航 / 近地带 altOf；分区与配平在册', (function () {
     var src = _m3d608;
+    /* 规则变更（老板「仅在近地面时高度与速度自动匹配。速度不变后，定高定速巡航」）：
+       v158.68 的"速度定高度"只在近地带（≤FLY_LOW_ZONE）留用，高空改由姿态积分；
+       太空区的 ALT_MAX_RATE_SPACE 攀升整条退役（反向断言）。 */
     return /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
-      && /var _wantAgl = _AT \? _AT\.altOf\(fly\.v\) : 20;/.test(src)
-      && /var _newAgl = _AT \? _AT\.altSlew\(_curAgl, _wantAgl, dt\)/.test(src)
+      && /var _aglCap = \(M\.FLY_LOW_ZONE == null \? 60 : M\.FLY_LOW_ZONE\);/.test(src)
+      && /_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+      && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
+      && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
       && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
-      && /var _tgtP = _gear;/.test(src)
+      && /var _tgtP = _gear \+ \(fly\.pitchMan \|\| 0\);/.test(src)
       && /_AT\.levelMix\(_since\)/.test(src)
       && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
-      /* 太空区也由速度定高度（"高度持续攀升"） */
-      && /_AT\.ALT_MAX_RATE_SPACE/.test(src);
-  })(), 'zone · altOf · altSlew · gearPitch · levelMix · yawAx');
+      /* 反向：太空不再"由速度推高度" */
+      && !/_AT\.ALT_MAX_RATE_SPACE/.test(src);
+  })(), 'zone · 三档高度 · gearPitch+pitchMan · levelMix · yawAx');
 
   check('§630② 反向守卫：v158.66 的"自由姿态"写法一律不许复活', (function () {
     var src = _m3d608;
@@ -52780,17 +52805,22 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * 「基座要稳」= 一条通道一个键、只读离散输入、姿态/高度全自动。
    * 唯一来源 js/flyctl.js；规范 docs/飞行控制规范.md 与代码同源。
    * ============================================================ */
-  check('§633① 通道表唯一来源：油门 Q/E、方向 A/D、零重叠、W/S 明确不参与', (function () {
+  check('§633①（v158.72 规则变更）通道表唯一来源：油门 Q/E、方向 A/D、俯仰 W/S、零重叠', (function () {
     var fc = _r608('js/flyctl.js');
+    /* 规则变更（老板「飞行中 WS 是上下好吧……不是高度上下，而是飞行方向朝向」）：
+       W/S（及 ↑/↓）从"明确不参与"改成**俯仰通道**；PITCH_AUTO 由 true 改 false。
+       纪律不变：一个键只进一个通道，overlaps 仍须为空。 */
     return /accel: 'KeyQ',/.test(fc) && /brake: 'KeyE',/.test(fc)
-      && /left: 'KeyA',/.test(fc) && /right: 'KeyD'/.test(fc)   /* 末项无逗号 */
-      && /F\.IDLE_KEYS = \['KeyW', 'KeyS', 'ArrowUp'/.test(fc)
+      && /left: 'KeyA',/.test(fc) && /right: 'KeyD',/.test(fc)
+      && /up: 'KeyW',/.test(fc) && /down: 'KeyS'/.test(fc)
+      && /F\.IDLE_KEYS = \[\];/.test(fc)
+      && /pitch: \{ keys: \['KeyW', 'KeyS'\]/.test(fc)
       && /F\.CHANNELS = \{/.test(fc)
       && /F\.overlaps = function \(\)/.test(fc)
-      && /PITCH_AUTO = true;/.test(fc) && /ROLL_AUTO = true;/.test(fc)
+      && /PITCH_AUTO = false;/.test(fc) && /ROLL_AUTO = true;/.test(fc)
       /* 规范文档与代码同源 */
       && /飞行控制行为规范/.test(_r608('docs/飞行控制规范.md'));
-  })(), 'flyctl.KEYS · IDLE_KEYS · overlaps · 规范同源');
+  })(), 'flyctl.KEYS · 三通道 · overlaps · 规范同源');
 
   check('§633② 油门脉冲 + 档位 + 连击窗口：0.14s/档、1/2/3/5、松手 0.45s 才清零', (function () {
     var fc = _r608('js/flyctl.js');
@@ -52905,6 +52935,107 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /俯视/.test(pr) && /mid\.pitchDown > 25/.test(pr)
       && /v15871-A-surf\.png/.test(pr) && /v15871-B-cruise\.png/.test(pr);
   })(), 'p_surf_top_v15871 · 16 项');
+
+  /* ============================================================
+   * §635 v158.72 八条（小地图 / 陡坡 / 右键菜单 / 平整 / 闪电 / 相机 / WS / 定高）
+   * ------------------------------------------------------------
+   * 每条都锁"结构 + 唯一出口"，行为由 p_v15872（21 项）承担。
+   * ============================================================ */
+  check('§635① 小地图数据层：minimap 模块在册 · 图标表 8 类 · 量程自适应 · 单一画面出口', (function () {
+    var mm = _r608('js/minimap.js');
+    var m = _m3d608;
+    var um = _um608;
+    return /GAME\.minimap = MM;/.test(mm)
+      && (mm.match(/shape: '/g) || []).length >= 8          /* 图标形状登记 ≥8 */
+      && /MM\.RANGE_MIN = \{ walk: 120, fly: 240 \};/.test(mm)
+      && /MM\.RANGE_MAX = \{ walk: 1600, fly: 3200 \};/.test(mm)
+      && /range = Math\.max\(kmin, Math\.min\(kmax, near \* 1\.7\)\);/.test(mm)
+      && /MM\.MAX_BLIPS = 28;/.test(mm)
+      && /MM\.BLIP_MIN_PX = 8;/.test(mm)
+      /* 数据 → 画面只有一条路：ui.renderMinimap，调用点在 placeCamera 之后的循环里 */
+      && /ui\.renderMinimap = function \(data\)/.test(um)
+      && /GAME\.ui\.renderMinimap\(M\._mmData\)/.test(m)
+      && /M\._mmData = GAME\.minimap\.build\(_mmOpt\)/.test(m)
+      && /map-minimap/.test(um);
+  })(), 'minimap.js · ICONS · 自适应量程 · renderMinimap');
+
+  check('§635② 陡坡提示：blocked → 1.4s 残影窗口 → ui.renderSlopeHint（不刷 DOM）', (function () {
+    var m = _m3d608;
+    var um = _um608;
+    return /if \(_avOut && _avOut\.blocked\) M\._slopeHintT = 1\.4;/.test(m)
+      && /else if \(M\._slopeHintT > 0\) M\._slopeHintT = Math\.max\(0, M\._slopeHintT - _avDt\);/.test(m)
+      && /var _shOn = \(M\._slopeHintT \|\| 0\) > 0;/.test(m)
+      && /ui\.renderSlopeHint = function \(on\)/.test(um)
+      && /slope-hint/.test(um)
+      && /坡度太陡/.test(um)
+      /* 坡度上限本身还在（提示只是解释它，不是替它） */
+      && /M\.SLOPE_LIMIT = 40;/.test(m);
+  })(), 'blocked · _slopeHintT 1.4s · renderSlopeHint');
+
+  check('§635③ 落位整平 + 海中城市岛屿底座（各走唯一写入口）', (function () {
+    var m = _m3d608;
+    return /M\.autoLevelAround = function \(i, j, radius\)/.test(m)
+      && /M\.SURF_LEVEL_R = 1;/.test(m)
+      && /try \{ M\.autoLevelAround\(_gP\.i, _gP\.j, 1\); \} catch \(eLV72\) \{ \}/.test(m)
+      && /var res = null;/.test(m)
+      && /GAME\.terrain\.paint\(i \+ di, j \+ dj, lv\)/.test(m)
+      /* 海中城市：判水位 + 抬到水面 + 圆柱底座 */
+      && /var _inWater = \(_eNat72 \* HSC\) < \(_wTopH - 0\.001\);/.test(m)
+      && /if \(_inWater\) rr = R \+ _wTopH \+ 0\.36;/.test(m)
+      && /_isles\.push\(\{ d: d, rr: rr, sc: sc \}\)/.test(m)
+      && /new THREE\.CylinderGeometry\(1\.0, 1\.34, 1\.0, 12, 1, false\)/.test(m)
+      && /M\.rebuildTowns = function \(\)/.test(m);
+  })(), 'autoLevelAround · _inWater · CylinderGeometry 底座');
+
+  check('§635④ 雷霆箭头长度减半（scale 2.4 → 1.2）', (function () {
+    var sp = _r608('js/ui-space.js');
+    return /deg\) scale\(1\.2\)'/.test(sp) && !/deg\) scale\(2\.4\)'/.test(sp);
+  })(), 'ui-space syncWonderArrow');
+
+  check('§635⑤ 飞行相机两道闸：输入侧 camPitchOff 下限 + 机位抬升绝对下限', (function () {
+    var m = _m3d608;
+    return /M\.FLY_CAM_OFF_LO = -0\.35;/.test(m)
+      && /M\.FLY_CAM_UP_MIN = 3;/.test(m)
+      && /var _upNow = Math\.max\(_upMin, _upAuto \+ _orbP \* _camBack\);/.test(m)
+      && /addScaledVector\(_camUp, _upNow\);/.test(m)
+      /* 反向：旧的无下限写法不许复活 */
+      && !/addScaledVector\(_camUp, _upAuto \+ _orbP \* _camBack\);/.test(m);
+  })(), 'FLY_CAM_OFF_LO · FLY_CAM_UP_MIN · _upNow');
+
+  check('§635⑥ WS 俯仰 + 近地定高定速（通道/参数/三档高度）', (function () {
+    var fc = _r608('js/flyctl.js');
+    var m = _m3d608;
+    return /F\.PITCH_RATE = 0\.60;/.test(fc)
+      && /F\.PITCH_MAX = 0\.90;/.test(fc)
+      && /F\.PITCH_TAU = 1\.6;/.test(fc)
+      && /var pit = \(pu && pd\) \? 0 : \(pu \? 1 : \(pd \? -1 : 0\)\);/.test(fc)
+      && /var _pitchIn = _in70\.pitch \|\| 0;/.test(m)
+      && /fly\.pitchMan = Math\.max\(-_pmax72, Math\.min\(_pmax72,/.test(m)
+      && /M\.FLY_LOW_ZONE = 60;/.test(m)
+      && /if \(fly\._vStill > 0\.9\) \{/.test(m)
+      && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(m)
+      /* 反向：太空不再用速度推高度 */
+      && !/_newAglS = _AT\s*\? _AT\.altSlew\(_curAglS, _wantAglS/.test(m);
+  })(), 'PITCH_RATE/MAX/TAU · pitchMan · FLY_LOW_ZONE · cruiseLock');
+
+  check('§635⑦ 八条验收探针在册（三模式小地图 / 陡坡 / 右键 / 平整 / 岛 / 闪电 / 相机 / WS）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_v15872.js');
+    return /按住 W 1s：机头抬起/.test(pr)
+      && /抬头同时高度上升/.test(pr)
+      && /进入定高定速巡航/.test(pr)
+      && /巡航中高度锁住/.test(pr)
+      && /机位抬升有绝对下限/.test(pr)
+      && /js\/minimap\.js 在册/.test(pr)
+      && /太空态：模式=space/.test(pr)
+      && /步行态：模式=walk/.test(pr)
+      && /陡坡走不动时弹提示/.test(pr)
+      && /右键\*\*单击\*\*走 pickAt/.test(pr)
+      && /右键\*\*拖动\*\*仍然只转视角/.test(pr)
+      && /3×3 同层/.test(pr)
+      && /海中城市底座/.test(pr)
+      && /雷霆箭头 scale 2\.4 → 1\.2/.test(pr)
+      && /v15872-A-fly-minimap\.png/.test(pr) && /v15872-C-walk-minimap\.png/.test(pr);
+  })(), 'p_v15872 · 21 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

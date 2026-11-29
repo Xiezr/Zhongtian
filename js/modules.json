@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "101fba723209d2c5",
+ "sourceHash": "d9fd490d616343c1",
  "layout": {
   "order": [
    "core",
@@ -61,6 +61,7 @@
    "camrig",
    "flyctl",
    "atmo",
+   "minimap",
    "surfcam",
    "map3d",
    "scene3d",
@@ -194,6 +195,7 @@
   "camrig",
   "flyctl",
   "atmo",
+  "minimap",
   "surfcam",
   "map3d",
   "scene3d",
@@ -292,6 +294,7 @@
    "camrig",
    "flyctl",
    "atmo",
+   "minimap",
    "surfcam",
    "district",
    "vehicle",
@@ -744,7 +747,7 @@
   {
    "name": "flyctl",
    "file": "js/flyctl.js",
-   "lines": 130,
+   "lines": 146,
    "bundle": "core",
    "duty": "js/flyctl.js —— 飞行控制规范（唯一来源）",
    "deps": []
@@ -965,26 +968,27 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 13926,
+   "lines": 14226,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
     "sphere",
     "ui",
     "map",
-    "state",
     "domain",
+    "state",
     "ui-space",
+    "ui-mapui",
     "ui-fx",
     "gltf",
-    "ui-mapui",
     "fog",
-    "data",
     "placement",
+    "data",
     "village",
     "atmo",
     "camp",
     "resource",
+    "minimap",
     "belt",
     "faction",
     "ui-delve",
@@ -1021,6 +1025,18 @@
    "deps": [
     "state",
     "data"
+   ]
+  },
+  {
+   "name": "minimap",
+   "file": "js/minimap.js",
+   "lines": 232,
+   "bundle": "core",
+   "duty": "js/minimap.js —— 小地图 / 仪表盘的数据层（纯计算，可单测）",
+   "deps": [
+    "state",
+    "camp",
+    "sphere"
    ]
   },
   {
@@ -1697,7 +1713,7 @@
   {
    "name": "ui-mapui",
    "file": "js/ui-mapui.js",
-   "lines": 1840,
+   "lines": 2024,
    "bundle": "ui",
    "duty": "ui-mapui.js　地图界面 · 调兵运输 / 据点情报 / 地图本体 / 前哨格",
    "deps": [
@@ -1828,7 +1844,7 @@
   {
    "name": "ui-space",
    "file": "js/ui-space.js",
-   "lines": 1394,
+   "lines": 1398,
    "bundle": "ui",
    "duty": "ui-space.js　星空 · 星系 / 空间站 / 殖民 / 深空远征 / 3D 预览",
    "deps": [

@@ -1410,9 +1410,9 @@ import './ui.js';
     if (!el) {
       el = document.createElement('div');
       el.id = 'fly-land-hint';
-      /* 左上角：顶部工具条 0~30px、其下 30~44px 是「相机离地 xx m（海拔）」读数条，
-         提示压到 68px 才不叠字（实机图 v15863-B 抓到贴边）。 */
-      el.style.cssText = 'position:absolute;left:22px;top:68px;'
+      /* 左上角：顶部工具条 0~30、其下 30~44px 是「相机离地 xx m（海拔）」读数条。
+         v158.72：小地图占了 76~268，提示下移到它**下面**（原来在 68，会叠）。 */
+      el.style.cssText = 'position:absolute;left:18px;top:276px;'
         + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(12,18,26,.86);color:#ffd479;'
         + 'border:1px solid rgba(255,196,80,.6);border-radius:8px;'
@@ -1428,8 +1428,188 @@ import './ui.js';
     return el;
   };
 
-  ui.renderGuideHint = function (on) {
+  /* ============================================================
+   * v158.72（老板「坡度太陡人物走不上去时弹出提示」）
+   * ------------------------------------------------------------
+   * 40° 的陡坡本来就走不上去（SLOPE_LIMIT + 反向滑落），但玩家只看到
+   *   "按着 W 不动"，会以为键坏了。这里给一条明确的一句话。
+   * 位置：底部 168px —— 走近提示在 120px、键位条在 88px，再往上让开。
+   * 由 map3d 的 1.4s 残影窗口驱动（松手后还留一会儿），sig 去重不重写 DOM。
+   * ============================================================ */
+  ui.renderSlopeHint = function (on) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('slope-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'slope-hint';
+      el.style.cssText = 'position:absolute;left:50%;bottom:168px;transform:translateX(-50%);'
+        + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
+        + 'background:rgba(30,16,12,.9);color:#ffb08a;'
+        + 'border:1px solid rgba(255,140,90,.6);border-radius:8px;'
+        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
+      root.appendChild(el);
+    }
+    if (!on || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none';
+      el._on = 0;
+      return el;
+    }
+    if (el._on === 1) return el;
+    el._on = 1;
+    el.innerHTML = '⛰ 坡度太陡 · 走不上去（找缓一点的路，或按 F 上飞行器）';
+    el.style.display = 'block';
+    return el;
+  };
+
+  /* ============================================================
+   * v158.72（老板「梳理并设置地图缩略图和仪表盘（建议放左上角）」）
+   * ------------------------------------------------------------
+   * 三种模式共用一张底盘，只换"画什么"（数据由 js/minimap.js 算好）：
+   *   · 圆盘 + 三道刻度环（1/3、2/3、满量程）；
+   *   · 地图**随朝向旋转**：上方 = 你的前方（老板要"位置关系"，不是罗盘刻度）；
+   *   · 中心 = 自己（chevron），周围 = 重要地点（图标分类见 minimap.ICONS）；
+   *   · 底部一行读数 = 仪表盘（速度 / 离地 / 球心距）。
+   * 性能：sig 取 5°/5m 粒度 + 80ms 节流，飞行时不会每帧重写 innerHTML。
+   * ============================================================ */
+  ui.renderMinimap = function (data) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('map-minimap');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'map-minimap';
+      /* 左上角：工具条 0~30、读数条 30~44 —— 压到 76 起。
+         v158.72：着陆提示（fly-land-hint）原本也在 68，改到小地图**下方**
+         （见 renderLandHint），两者不再叠。 */
+      el.style.cssText = 'position:absolute;left:18px;top:76px;width:168px;'
+        + 'z-index:1902;pointer-events:none;display:none;'
+        + 'background:rgba(10,16,24,.84);border:1px solid rgba(90,160,220,.5);'
+        + 'border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.5);padding:6px;';
+      root.appendChild(el);
+    }
+    if (!data || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none';
+      el._sig = '';
+      return el;
+    }
+    var R = 74, C = 84;                       /* 半径 / 圆心（含 padding 的画布 168） */
+    var mode = data.mode || 'walk';
+    var blips = data.blips || [];
+    /* ---- 去重签名（5°/5m）---- */
+    var sg = [mode, Math.round((data.heading || 0) / 5),
+      Math.round((data.readout && data.readout.spd) || 0)];
+    for (var i = 0; i < blips.length; i++) {
+      sg.push(blips[i].kind + ':' + Math.round(blips[i].rel / 5) + ':' + Math.round(blips[i].dist / 5));
+    }
+    var sig = sg.join('|');
+    var now = Date.now();
+    if (sig === el._sig && now - (el._t || 0) < 80) return el;
+    el._sig = sig; el._t = now;
+
+    var icons = data.icons || {};
+    function shapeOf(kind, x, y, sz, col) {
+      var ic = icons[kind] || { shape: 'dot', color: '#9fe8ff' };
+      var c = col || ic.color;
+      if (ic.shape === 'square') {
+        return '<rect x="' + (x - sz).toFixed(1) + '" y="' + (y - sz).toFixed(1)
+          + '" width="' + (sz * 2).toFixed(1) + '" height="' + (sz * 2).toFixed(1)
+          + '" rx="1" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
+      }
+      if (ic.shape === 'triangle') {
+        return '<path d="M' + x.toFixed(1) + ' ' + (y - sz * 1.25).toFixed(1)
+          + ' L' + (x + sz).toFixed(1) + ' ' + (y + sz).toFixed(1)
+          + ' L' + (x - sz).toFixed(1) + ' ' + (y + sz).toFixed(1)
+          + ' Z" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
+      }
+      if (ic.shape === 'diamond') {
+        return '<path d="M' + x.toFixed(1) + ' ' + (y - sz * 1.2).toFixed(1)
+          + ' L' + (x + sz * 1.2).toFixed(1) + ' ' + y.toFixed(1)
+          + ' L' + x.toFixed(1) + ' ' + (y + sz * 1.2).toFixed(1)
+          + ' L' + (x - sz * 1.2).toFixed(1) + ' ' + y.toFixed(1)
+          + ' Z" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
+      }
+      if (ic.shape === 'star') {
+        var p = '', rr = sz * 1.5, r2 = sz * 0.66;
+        for (var t = 0; t < 10; t++) {
+          var a2 = -Math.PI / 2 + t * Math.PI / 5, rr2 = (t % 2) ? r2 : rr;
+          p += (t ? ' L' : 'M') + (x + Math.cos(a2) * rr2).toFixed(1) + ' '
+            + (y + Math.sin(a2) * rr2).toFixed(1);
+        }
+        return '<path d="' + p + ' Z" fill="' + c + '" stroke="rgba(0,0,0,.5)" stroke-width=".6"/>';
+      }
+      return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + sz.toFixed(1)
+        + '" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
+    }
+
+    var svg = '<svg width="168" height="168" viewBox="0 0 168 168">';
+    /* 底盘 */
+    svg += '<circle cx="84" cy="84" r="' + R + '" fill="rgba(8,14,22,.92)" '
+      + 'stroke="rgba(90,160,220,.55)" stroke-width="1"/>';
+    svg += '<circle cx="84" cy="84" r="' + (R * 0.34).toFixed(1) + '" fill="none" stroke="rgba(90,160,220,.22)"/>';
+    svg += '<circle cx="84" cy="84" r="' + (R * 0.67).toFixed(1) + '" fill="none" stroke="rgba(90,160,220,.22)"/>';
+    /* 十字准线 */
+    svg += '<line x1="84" y1="' + (84 - R) + '" x2="84" y2="' + (84 + R) + '" stroke="rgba(90,160,220,.14)"/>';
+    svg += '<line x1="' + (84 - R) + '" y1="84" x2="' + (84 + R) + '" y2="84" stroke="rgba(90,160,220,.14)"/>';
+    /* 顶部"前"标记 */
+    svg += '<text x="84" y="17" text-anchor="middle" font-size="9" fill="rgba(143,216,255,.75)" '
+      + 'font-weight="700">前</text>';
+
+    if (mode === 'space') {
+      /* 太空：星球盘（大小随高度收缩）+ 中心飞船 */
+      var pl = data.planet || { range: 0 };
+      var kR = Math.max(10, Math.min(R * 0.72, R * (300 / Math.max(320, pl.range || 320)) * 1.6));
+      svg += '<circle cx="84" cy="84" r="' + kR.toFixed(1) + '" fill="rgba(60,130,190,.30)" '
+        + 'stroke="#7fc4ff" stroke-width="1.2"/>';
+      svg += '<circle cx="84" cy="84" r="' + kR.toFixed(1) + '" fill="none" '
+        + 'stroke="rgba(170,225,255,.35)" stroke-dasharray="3 4"/>';
+      /* 高度条：飞船在中心上方，示意"离地多高" */
+      svg += '<line x1="84" y1="' + (84 - kR).toFixed(1) + '" x2="84" y2="62" '
+        + 'stroke="rgba(143,227,255,.55)" stroke-dasharray="2 3"/>';
+      svg += shapeOf('self', 84, 58, 4.4, '#ffe9a8');
+    } else {
+      /* 地面：blips 按 rel 摆（上=前），超出量程的贴边并画成小三角 */
+      for (var b = 0; b < blips.length; b++) {
+        var bp = blips[b];
+        var kk = Math.max(0, Math.min(1, bp.dist / (data.range || 140)));
+        /* v158.72：贴身目标至少离圆心 8px，否则被中心 chevron 整个盖住
+           （实机 v15872-C：飞船停在 14m，图上一点都看不见）。 */
+        var rad = Math.max(8, kk * R * 0.92);
+        var ar = (bp.rel || 0) * Math.PI / 180;
+        var bx = 84 + Math.sin(ar) * rad, by = 84 - Math.cos(ar) * rad;
+        var edge = kk > 0.985;
+        svg += shapeOf(bp.kind, bx, by, edge ? 2.2 : 3.2);
+      }
+      /* 中心：自己（chevron 朝上=前方） */
+      svg += '<path d="M84 76 L89 88 L84 84.6 L79 88 Z" fill="#ffe9a8" '
+        + 'stroke="rgba(0,0,0,.6)" stroke-width=".7"/>';
+    }
+    svg += '</svg>';
+
+    var ro = data.readout || {};
+    var line1, line2;
+    if (mode === 'space') {
+      line1 = '🚀 ' + Math.round(ro.spd || 0) + ' m/s';
+      line2 = '🌍 离地 ' + Math.round((data.planet && data.planet.alt) || 0)
+        + ' m · 球心 ' + Math.round(ro.range || 0) + ' m';
+    } else if (mode === 'fly') {
+      line1 = '🚀 ' + Math.round(ro.spd || 0) + ' m/s · 离地 ' + Math.round(ro.alt || 0) + ' m';
+      line2 = '📍 量程 ' + Math.round(data.range || 0) + ' m';
+    } else {
+      line1 = '🚶 步行 · ' + Math.round(ro.spd || 0) + ' m/s';
+      line2 = '📍 量程 ' + Math.round(data.range || 0) + ' m';
+    }
+    el.innerHTML = svg
+      + '<div style="margin-top:2px;font-size:11px;font-weight:700;color:#9fe8ff;text-align:center;">'
+      + U.escape(line1) + '</div>'
+      + '<div style="font-size:10px;opacity:.72;color:#cfe9ff;text-align:center;">'
+      + U.escape(line2) + '</div>';
+    el.style.display = 'block';
+    return el;
+  };
+
+  ui.renderGuideHint = function (on) {    var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('fly-guide-hint');
     if (!el) {
@@ -1587,21 +1767,25 @@ import './ui.js';
           ? '<div style="margin-top:2px;color:#ffd479;">⚡ 已达第一宇宙速度 '
             + Math.round((GAME.map3d && GAME.map3d.FLY_MAX) || 80)
             + ' m/s · 不会再快（引力范围边界）</div>' : '';
+        /* v158.72：定高定速巡航要明说 —— 否则玩家看不出"为什么加速高度不涨了" */
+        var _lock = f.cruiseLock
+          ? '<div style="margin-top:2px;color:#9fe8ff;">🔒 定高定速巡航 · 高度 '
+            + Math.round(f.lockAgl || 0) + ' m（W/S 抬头低头才改高度）</div>' : '';
         if (z === 'space') {
           return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
             + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
             + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-            + '</div>' + _cap;
+            + '</div>' + _cap + _lock;
         }
         var wa = (f.wantAgl || 0);
         return '<div style="margin-top:4px;color:#8dffb0;">🌍 近地区 · 目标高度 '
           + Math.round(wa) + ' m'
           + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
           + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-          + '</div>' + _cap;
+          + '</div>' + _cap + _lock;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + 'Q/E 加速减速（速度定高度） · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
+      + 'Q/E 加速减速 · W/S 抬头低头 · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };
