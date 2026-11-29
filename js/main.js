@@ -4165,6 +4165,8 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       { s: '通用', k: 'Shift + 1 – 3', c: ['Shift+Digit1', 'Shift+Digit2', 'Shift+Digit3'], t: '公文 / 自动 / 设置' },
       { s: '通用', k: 'Tab / Enter', c: [], t: '弹窗内切焦点 / 确认' },
       { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
+      /* v158.75（老板「M 键三档轮转」） */
+      { s: '地图', k: 'M', c: ['KeyM'], t: '地图三档：无 → 小地图 → 大地图（只用一个键轮转）' },
       { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
         'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
       /* v158.73（老板「增加人物动作：空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」） */
@@ -4297,6 +4299,22 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
               || _f63.phase === 'boarded' || _f63.phase === 'landed') {
             if (_Mft63.flyToggle()) { e.preventDefault(); return; }
           }
+        }
+      }
+      /* ============================================================
+       * v158.75（老板第 2 条「M 键三档轮转：无地图 → 小地图 → 大地图 → 无」）
+       * ------------------------------------------------------------
+       * 放在"玩家输入"分支之前：M 是**视图键**，与人在哪、在不在机上无关。
+       * 只在输入框/下拉框里让路（否则在搜索框打字会切地图）。
+       * ============================================================ */
+      if (e.code === 'KeyM' && !e.repeat && ui.view === 'map'
+          && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        var _tnM = (e.target && e.target.tagName) || '';
+        if (_tnM !== 'INPUT' && _tnM !== 'TEXTAREA' && _tnM !== 'SELECT'
+            && ui.cycleMapLevel) {
+          ui.cycleMapLevel();
+          e.preventDefault();
+          return;
         }
       }
       /* v158.0（P0 大世界）：WASD 只在街区态生效（战略视角走「点地图 = 小人走过去」）。

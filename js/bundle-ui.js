@@ -1309,6 +1309,12 @@
      保留 FADE_FAR=130 而不是更大：130m 处 44 米半径的地表只占画面很小一块，
        再大就成"贴片浮在球上"，且超过 130m 后地图符号必须接管（A2-1 待验）。
      */
+  /* v158.75（老板第 3 条）：轨道 ↔ 地表机位的**过渡带**（离地 m）。
+     上端 = AGL_SURF(55) + AGL_HYST(7) = 62（刚判出地表的那一刻）；
+     下端 38 —— 40 米左右已经是"人站着看前方"的观感，再往下插值没有意义。
+     带内相机沿"先垂直下降、再向后让开"的弧线走（见 _mixCam75）。 */
+  M.CAM_BLEND_HI = 62;
+  M.CAM_BLEND_LO = 38;
   M.SURF_FADE_NEAR = 40;             /* 离地 ≤40 米：全实（原来 10 米就开始虚，走在哪都发虚） */
   /* 过渡带起点取**切换点本身**（AGL_SURF=55），不是更近的值：
      实测取 50 时，45 米高度上 fade 只有 0.04 —— 那一段画面是 globe 的
@@ -7358,6 +7364,9 @@
    *   一旦压杆俯仰就完全交给机头 —— 「辅助」不是「限制」。
    * ============================================================ */
   M.FLY_PITCH_RATE_MAX = 1.15;  /* 鼠标纵向满偏的俯仰角速度（rad/s ≈66°/s） */
+  /* v158.75（老板第 4 条）：翻越 ±90°（筋斗）时的俯仰角速度 —— 没这一档，
+     一个筋斗要 6 秒，玩家会觉得"按了不动"。 */
+  M.FLY_PITCH_LOOP_RATE = 2.2;
   M.FLY_ROLL_RATE = 1.9;        /* Q/E 翻滚角速度（rad/s ≈109°/s）：2 秒翻一圈 */
   M.FLY_ASSIST = 1;             /* 平飞辅助（贴球面）总开关：0 = 纯自由飞行 */
   M.FLY_ASSIST_LEVEL = 0.30;    /* |机头·径向| < 0.30（≈17°）才算"平飞"，才吃辅助 */
@@ -7382,7 +7391,9 @@
   M.FLY_PITCH_MAN_MAX = 0.90;   /* 手动俯仰上限兜底（rad ≈51.6°） */
   M.FLY_PITCH_MAN_TAU = 1.6;    /* 松手回平时间常数兜底（s） */
   M.FLY_SPACE_V = 30;      /* 速度超过它 → 进太空飞行程序（高度持续攀升） */
-  M.FLY_ENTRY_WIN = 1.6;   /* 进入大气层的限速窗口（s）：窗口内强制收到 10m/s */
+  /* v158.75（老板第 5 条）：进大气层 5 秒内收到 1 m/s —— 窗口 1.6 → 5.2s，
+     目标速度由 atmo.ENTRY_V 给（1）。 */
+  M.FLY_ENTRY_WIN = 5.2;   /* 进入大气层的限速窗口（s）：窗口内强制收到 1m/s */
   M.FLY_MIN_AGL = 4;       /* 近地面最低离地（m）：速度再慢也不许贴土 */
   M.FLY_GEAR_RATE = 1.4;   /* 姿态贴合地形的角速度（rad/s）：坡变时慢慢跟 */
   M.FLY_GEAR_SMOOTH = 2.0; /* 坡度采样的一阶低通（1/s）：τ≈0.5s，地形噪声不抖机体 */
@@ -8290,9 +8301,23 @@
     var _pitchIn = _in70.pitch || 0;
     if (_pitchIn !== 0) {
       var _pr72 = (_FC70 && _FC70.PITCH_RATE) || M.FLY_PITCH_MAN_RATE || 0.6;
-      var _pmax72 = (_FC70 && _FC70.PITCH_MAX) || M.FLY_PITCH_MAN_MAX || 0.9;
-      fly.pitchMan = Math.max(-_pmax72, Math.min(_pmax72,
-        (fly.pitchMan || 0) + _pitchIn * _pr72 * dt));
+      /* ============================================================
+       * v158.75（老板第 4 条「上下有界限。取消界限，可以前后连续翻滚任意角度」）
+       * ------------------------------------------------------------
+       * 旧口径把 pitchMan 夹在 ±0.9 rad（±51.6°）—— 抬到那儿就到顶了。
+       * 现在夹在 ±π，并且**每转满一圈就折回 2π**（旋转上等价）：
+       *   · 按住 W 可以一路抬头 → 过顶 → 倒飞 → 再翻回来（连续筋斗）；
+       *   · 折回只影响这个"目标偏移"的表示，不影响机头朝向（2π 旋转是恒等）；
+       *   · 松开后按 τ 衰减，机头自己回平 —— 与"配平"那条纪律不冲突。
+       * 只取消**俯仰**的界限；高度上下限（离地 4m / H_GRAV）仍由高度通道管。
+       * ============================================================ */
+      var _pmax72 = (_FC70 && _FC70.PITCH_MAX) || M.FLY_PITCH_MAN_MAX || Math.PI;
+      fly.pitchMan = (fly.pitchMan || 0) + _pitchIn * _pr72 * dt;
+      var TWO75 = Math.PI * 2;
+      if (fly.pitchMan > _pmax72) fly.pitchMan = _pmax72 - ((fly.pitchMan - _pmax72) % TWO75);
+      if (fly.pitchMan < -_pmax72) fly.pitchMan = -_pmax72 + ((-fly.pitchMan - _pmax72) % TWO75);
+      /* 越过 ±90° 之后 asin 无法再逼近目标 —— 那正是"翻过去"的那一段，
+         速率不能只有配平档（63°/s 会让一个筋斗要 6 秒），单独给 LOOP 档。 */
       fly.levelAt = Date.now();          /* 玩家在动姿态 → 重置"3 秒配平"计时 */
     } else if (fly.pitchMan) {
       var _ptau = (_FC70 && _FC70.PITCH_TAU) || M.FLY_PITCH_MAN_TAU || 1.6;
@@ -8606,9 +8631,9 @@
          动力（altOf 会给一个很大的目标高度），自然把机体推出大气层。 */
       var _zone = ((_holdR - _terr) > _zoneHz) ? 'space' : 'ground';
       if (_zone === 'ground' && _wasZone === 'space') {
-        fly.entryT = M.FLY_ENTRY_WIN || 1.6;
+        fly.entryT = M.FLY_ENTRY_WIN || 5.2;   /* v158.75：窗口 5.2s（目标 1 m/s） */
         fly.entryV0 = fly.v;
-        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🌍 进入大气层 · 速度收敛'); } catch (eE68) { }
+        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🌍 进入大气层 · 5 秒内减速到 1 m/s'); } catch (eE68) { }
       }
       if (_zone === 'space' && _wasZone === 'ground' && fly.v > _spaceV) {
         try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 进入太空飞行程序 · 高度持续攀升'); } catch (eS68) { }
@@ -8616,7 +8641,13 @@
       fly.zone = _zone;
       if (fly.entryT > 0) {
         fly.entryT = Math.max(0, fly.entryT - dt);
-        fly.v = _AT ? _AT.entrySlew(fly.v, dt) : fly.v;
+        var _nvE = _AT ? _AT.entrySlew(fly.v, dt, fly.entryV0) : fly.v;
+        fly.v = _nvE;
+        /* v158.75：**指令速度也要一起压** —— 只压实速的话，物理伺服会在同一帧
+           把它拉回 vt（实测 80 进大气层 6 秒还有 19 m/s，然后又被加速回去）。
+           语义上也对：这是"自动刹车"，刹的是"引擎想要的速度"。 */
+        if (fly.vt > _nvE) fly.vt = _nvE;
+        if (_nvE <= ((_AT && _AT.ENTRY_V) || 1) + 1e-3) fly.entryT = 0;   /* 到点提前结束 */
       }
 
       if (_zone === 'ground') {
@@ -8737,6 +8768,11 @@
           ? ((_FC70 && _FC70.PITCH_RATE) || M.FLY_PITCH_MAN_RATE || 0.6) : 0;
         var _capP = Math.max(_driftP,
           (M.FLY_LEVEL_RATE || 1.1) * (0.12 + 0.88 * _bm), _manRate) * dt;
+        /* v158.75：目标越过 ±90° 时 asin 永远追不上（那是"翻过去"本身），
+           速率提到 FLY_PITCH_LOOP_RATE —— 一个筋斗 ≈3 秒，不是 6 秒。 */
+        if (Math.abs(fly.pitchMan || 0) > Math.PI * 0.5 - 0.02) {
+          _capP = Math.max(_capP, (M.FLY_PITCH_LOOP_RATE || 2.2) * dt);
+        }
         if (_dP > _capP) _dP = _capP;
         if (_dP < -_capP) _dP = -_capP;
         if (Math.abs(_dP) > 1e-5) {
@@ -9445,6 +9481,85 @@
    *   太空（非地表且 zone=space）far 开到 42000（多星球/太阳在那个尺度）。
    * far/near 比值都压在两万以内，深度精度不比原来差。
    * ============================================================ */
+  /* ============================================================
+   * v158.75（老板第 3 条「还是在 60~40 这个区间，相机从俯视骤然降为一个低空平视。
+   *   做一个平滑过渡……垂直下降，稍微向远方让出中间的景物区间，然后停止，
+   *   平视或稍微俯视视野正中点」）
+   * ------------------------------------------------------------
+   * 病根：地表/轨道是**两套机位**，切换点（离地 55m，带 7m 滞回）那一刻
+   *   相机从"在球外 55m 看向球心"直接换成"在人物身后 5.5m 平视" ——
+   *   位置差 50 米、朝向差 60°，一帧完成，所以每轮都说"突变"。
+   *
+   * 做法：在切换带（离地 62 → 38m）里**同时算两套机位再插值**。
+   *   · 位置走二次贝塞尔：控制点 = 轨道机位**原地方向、降到地表机位的半径** ——
+   *     于是轨迹先沿径向垂直下降，再向后方让出景物，正好是老板描述的那条弧；
+   *   · 朝向走四元数 slerp（等价"平滑抬头"），不做欧拉插值（会翻）；
+   *   · 两端都连续：t=0 与轨道机位逐位一致，t=1 与地表机位逐位一致 ——
+   *     所以**无论在哪一侧跨过 55m**，画面都不会跳。
+   * 上行（拉远）走同一套公式的反向：t 从 1 回到 0，轨迹从地表姿态沿径向升回去。
+   * ⚠️ 只在地表/轨道两种相机里用；飞行（人在机上）完全不受影响。
+   * ============================================================ */
+  var _orbPose75 = null, _surfPose75 = null;
+  function _smooth75(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+  function _blendT75() {
+    var agl = (M._rAlt != null) ? M._rAlt : (camO.dist - R);
+    var hi = (M.CAM_BLEND_HI != null) ? M.CAM_BLEND_HI : 62;
+    var lo = (M.CAM_BLEND_LO != null) ? M.CAM_BLEND_LO : 38;
+    return _smooth75((hi - agl) / Math.max(1, hi - lo));
+  }
+  /* ============================================================
+   * 下降路径：**先沿径向垂直降，再水平让位**（老板第 3 条原话）
+   * ------------------------------------------------------------
+   * P0 = 轨道机位（高空、看向球心），P1 = 地表机位（人身后 5.5m、平视）。
+   *   t ∈ [0, 0.55]：从 P0 沿**同一条径向**降到 P1 的高度 —— 纯垂直下降；
+   *   t ∈ [0.55, 1]：再从这个"正上方点"平移/后退到 P1 —— 让出中间景物。
+   * 为什么不用二次贝塞尔：贝塞尔的时间不均匀，t=0.26 时半径已经掉到 40
+   *   （实测），玩家看到的是"前 1/4 段就摔下去了"。分段线性 + smoothstep
+   *   在 t 上是均匀的，2m 一档的高度变化只有 ~3m，没有可感知的阶跃。
+   * 上行 = 同一函数反向求值（两个分支喂同一对端点，保证跨分支连续）。
+   * ============================================================ */
+  var _VERT_K75 = 0.55;
+  function _descPath75(P0, P1, t) {
+    var out = new THREE.Vector3();
+    var r1 = P1.length();
+    var k = _VERT_K75;
+    if (t <= k) {
+      var a = _smooth75(t / k);
+      var drop = P0.clone().setLength(r1);        /* P0 方向、P1 半径 */
+      out.copy(P0).lerp(drop, a);
+    } else {
+      var b = _smooth75((t - k) / (1 - k));
+      var drop2 = P0.clone().setLength(r1);
+      out.copy(drop2).lerp(P1, b);
+    }
+    return out;
+  }
+  /* which: 'surf' = 本帧刚算完地表机位；'orbit' = 本帧刚算完轨道机位 */
+  function _mixCam75(which) {
+    if (M.inVehicle && M.inVehicle()) return;          /* 飞行态不吃这套 */
+    var t = _blendT75();
+    if (which === 'surf') {
+      _surfPose75 = { p: cam.position.clone(), q: cam.quaternion.clone() };
+      if (t >= 0.999 || !_orbPose75) return;
+      cam.position.copy(_descPath75(_orbPose75.p, cam.position, t));
+      var q = _orbPose75.q.clone().slerp(cam.quaternion, t);
+      cam.quaternion.copy(q);
+      cam.updateMatrixWorld();
+    } else {
+      _orbPose75 = { p: cam.position.clone(), q: cam.quaternion.clone() };
+      if (t <= 0.001 || !_surfPose75) return;
+      /* 端点顺序与地表分支一致：起点永远是"轨道"，终点永远是"地表" —— */
+      cam.position.copy(_descPath75(cam.position, _surfPose75.p, t));
+      var q2 = cam.quaternion.clone().slerp(_surfPose75.q, t);
+      cam.quaternion.copy(q2);
+      cam.updateMatrixWorld();
+    }
+  }
+  M._camBlend = function () {
+    return { t: +_blendT75().toFixed(3), hasOrbit: !!_orbPose75, hasSurf: !!_surfPose75,
+      hi: M.CAM_BLEND_HI, lo: M.CAM_BLEND_LO };
+  };
+
   function _setClip74(dd) {
     var _srf = !!M._surf;
     var _deep = !!(!_srf && M._fly && M._fly.zone === 'space');
@@ -9809,6 +9924,7 @@
           if (M._surfAvatarCam()) { cam.updateMatrixWorld(); return; }
         } catch (eSC22) { }
       }
+      try { _mixCam75('surf'); } catch (eMix75c) { }
       cam.updateMatrixWorld();
       return;
     }
@@ -10119,6 +10235,8 @@
     if (M._hemi) M._hemi.intensity = 0.28 + 0.46 * _nearK;
     /* 见 _setClip74（在 placeCamera 开头定义）—— 这里只补一次轨道/太空态。 */
     _setClip74(d);
+    /* v158.75：轨道机位也要参与过渡带混合（上行时从地表姿态沿径向升回去）。 */
+    try { _mixCam75('orbit'); } catch (eMix75b) { if (!M._mixErr) M._mixErr = String(eMix75b && eMix75b.message); }
   }
 
   M.render = function (target2d) {
@@ -10173,6 +10291,9 @@
         var _ag46 = M._rAlt != null ? M._rAlt : (camO.dist - R);
         var _sig46 = Math.round(Math.max(0, _ag46));
         var _now46 = Date.now();
+        /* v158.75：**刻度条常驻**（它是贴在上沿的"界面基底"，不是读数），
+           右下数字仍按老板 v158.46c 的口径"静止 3 秒淡出"。 */
+        if (GAME.ui.renderAltRuler) GAME.ui.renderAltRuler(_ag46);
         if (_sig46 !== (M._altHudSig || -1)) {
           M._altHudSig = _sig46;
           M._altLastChg = _now46;
@@ -10932,12 +11053,14 @@
         : ('【' + _kname + '】' + M._cell.name + ' · 等级 ' + M._cell.level
           + ' · 球系坐标 ' + (GAME.map.coordText ? GAME.map.coordText(M._cell.x, M._cell.y) : (Math.round(M._cell.lon) + '°E ' + Math.round(M._cell.lat) + '°'))
           + (_facName ? ('　⚔ ' + _facName) : ''));
-      /* v90.66（老板）：字号缩到与底部导航栏一致（原 bold 20px 偏大）。 */
+      /* v90.66（老板）：字号缩到与底部导航栏一致（原 bold 20px 偏大）。
+         v158.75：整条下移到 y=34 —— 顶上 0~26px 现在是**贴边刻度尺**的地盘，
+         信息条压在它下面会叠字（实机图抓到）。 */
       ctx.font = '13px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       var tw = ctx.measureText(txt).width;
-      ctx.fillStyle = 'rgba(10,14,20,.78)'; ctx.fillRect(14, 12, tw + 22, 28);
-      ctx.strokeStyle = 'rgba(200,230,255,.7)'; ctx.lineWidth = 1.5; ctx.strokeRect(14, 12, tw + 22, 28);
-      ctx.fillStyle = '#eaf4ff'; ctx.fillText(txt, 25, 20);
+      ctx.fillStyle = 'rgba(10,14,20,.78)'; ctx.fillRect(14, 34, tw + 22, 28);
+      ctx.strokeStyle = 'rgba(200,230,255,.7)'; ctx.lineWidth = 1.5; ctx.strokeRect(14, 34, tw + 22, 28);
+      ctx.fillStyle = '#eaf4ff'; ctx.fillText(txt, 25, 42);
     }
     /* v90.81：自转驱动器 —— 地图页静止 10s 后**每 33ms 步进 + 重绘**（setInterval，稳）。
        非自转态（有操作 / 非地图页）自动停。 */
@@ -13196,6 +13319,9 @@
       /* 不许静默：接触阴影定位失败要能被探针看见（首版就是这样丢了 opacity） */
       if (!M._csErr) M._csErr = String(eCS2 && (eCS2.message || eCS2));
     }
+    /* v158.75（老板第 3 条）：地表机位算完**先别交出去** —— 在 62→38m 的过渡带里
+       要与轨道机位插值，否则跨 55m 那一帧就是从俯视硬切到平视。 */
+    try { _mixCam75('surf'); } catch (eMix75) { if (!M._mixErr) M._mixErr = String(eMix75 && eMix75.message); }
     return true;
   };
 
@@ -37234,6 +37360,137 @@ ui.openDuel = function (fid, moveId) {
    * 地图页常驻一行相机离地高度（米），由 map3d 渲染循环按 sig 去重驱动
    * （取整变化才写一次 DOM）。左上角，不挡中央视野。
    * ============================================================ */
+  /* ============================================================
+   * v158.75（老板第 1 条「近地面的上方标尺依附于上界面，不要做一个浮框，
+   *   以上界面为基底，然后有一些刻度条」）
+   * ------------------------------------------------------------
+   * 旧版是一枚 `left:12; top:70` 的**浮框药丸**（圆角 + 边框 + 阴影），
+   *   压在小地图上面，看着像"飘在地图上的一张卡片"。
+   * 现在拆成两件东西，各自贴边、各自有明确职责：
+   *   · `#alt-ruler`  —— **顶部刻度条**：整条贴在画布上沿（左端接小地图右沿），
+   *                      底色向下渐隐、等距刻度 + 当前位置的游标与数值；
+   *   · `#alt-hud`   —— **右下角读数**：数值 + 竖直小标尺（0~满量程）。
+   * 两个都相对 **.map-wrap（画布区）** 定位：layerRoot 是整窗坐标，
+   *   所以用画布矩形换算出 top/left —— 窗口变化时重算一次即可。
+   * ============================================================ */
+  /* ⚠️ v158.75：整个应用套在 `#app-scale{transform:scale(.8889)}` 里 ——
+     getBoundingClientRect 给的是**屏幕像素**（已乘缩放），而写回 CSS 的
+     left/top 是**变换前**的坐标。直接混用就会差 11%（实测小地图偏 6px、
+     标尺偏 20px）。这里统一换算到 layerRoot 的本地坐标并带回缩放系数。 */
+  ui._mapRect = function () {
+    var w = (typeof document !== 'undefined' && document.querySelector)
+      ? document.querySelector('.map-wrap') : null;
+    if (!w || !w.getBoundingClientRect) return null;
+    var r = w.getBoundingClientRect();
+    if (!r || !r.width) return null;
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    var rr = root && root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+    var s = 1;
+    if (rr && rr.width > 0) {
+      var lw = root.offsetWidth || root.clientWidth || rr.width;
+      if (lw > 0) s = rr.width / lw;
+    }
+    if (!rr || !rr.width) return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), s: 1 };
+    return {
+      x: (r.left - rr.left) / s, y: (r.top - rr.top) / s,
+      w: r.width / s, h: r.height / s, s: s
+    };
+  };
+  /* 标尺满量程：近地面 0~240m（走、飞都够用）；进太空换成 0~3600m（= 引力边界） */
+  ui._altScaleOf = function (agl) {
+    return (agl != null && agl > 240) ? (GAME.atmo && GAME.atmo.H_GRAV) || 3600 : 240;
+  };
+  ui._altPctOf = function (agl) {
+    var mx = ui._altScaleOf(agl);
+    return Math.max(0, Math.min(1, (+agl || 0) / Math.max(1, mx)));
+  };
+
+  /* ============================================================
+   * v158.75（老板第 2 条「M 键三档轮转：无 → 小地图 → 大地图 → 无」）
+   * ------------------------------------------------------------
+   * 状态只有 `ui._mapLevel` 一个数（0/1/2），**没有第二处记忆**：
+   *   · 读者：renderMinimap（决定画不画、多大）；
+   *   · 写者：cycleMapLevel（唯一入口，M 键与将来的菜单按钮都调它）。
+   * 为什么不存进 state/存档：这是**视图偏好**，不是世界状态；
+   *   读档后默认"小地图"即可，不必为它做迁移。
+   * ============================================================ */
+  ui._mapLevel = 1;
+  ui.MAP_LEVELS = 3;            /* 0 无图 / 1 小地图 / 2 大地图 */
+  ui.cycleMapLevel = function () {
+    ui._mapLevel = ((ui._mapLevel == null ? 1 : ui._mapLevel) + 1) % ui.MAP_LEVELS;
+    try { if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas(); } catch (eCL) { }
+    try {
+      if (GAME.ui && GAME.ui.toast) {
+        GAME.ui.toast(['🗺 地图已收起', '🧭 小地图', '🗺 大地图'][ui._mapLevel] + '（M 切换）');
+      }
+    } catch (eT) { }
+    return ui._mapLevel;
+  };
+  ui.mapLevel = function () { return ui._mapLevel == null ? 1 : ui._mapLevel; };
+
+  ui.renderAltRuler = function (agl) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('alt-ruler');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'alt-ruler';
+      root.appendChild(el);
+    }
+    var r = ui._mapRect();
+    if (!r || agl == null || !isFinite(agl) || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none'; el._sig = '';
+      return el;
+    }
+    /* 小地图占左上角 → 标尺从它**右沿**起，一直到画布右沿。
+       168 是 SVG 宽度，再加上左右 padding(6×2) 与右边框 1px = 181；
+       ⚠️ 这个数必须跟着小地图的盒模型走，否则标尺会压在小地图上 12px（实测）。 */
+    var mmW = 181;
+    el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
+      + 'left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;'
+      + 'width:' + Math.max(120, r.w - mmW) + 'px;height:26px;z-index:1900;'
+      + 'background:linear-gradient(to bottom,rgba(8,14,22,.78),rgba(8,14,22,.28) 62%,rgba(8,14,22,0));'
+      + 'border-top:1px solid rgba(150,205,245,.6);'
+      + 'box-shadow:0 1px 0 rgba(0,0,0,.35);';
+    var w = Math.max(120, r.w - mmW);
+    var pct = ui._altPctOf(agl);
+    var mx = ui._altScaleOf(agl);
+    var sig = Math.round(pct * 400) + ':' + mx + ':' + w;
+    if (el._sig === sig) return el;
+    el._sig = sig;
+    /* 刻度：11 条等距竖线（0/10/…/100%），每 25% 加一条长刻度 + 数值 */
+    var ticks = '';
+    for (var i = 0; i <= 10; i++) {
+      var x = (i / 10) * 100;
+      var big = (i % 5 === 0);
+      var mid = (i % 2 === 0);
+      ticks += '<i style="position:absolute;left:' + x + '%;bottom:0;width:1px;'
+        + 'height:' + (big ? 11 : (mid ? 7 : 5)) + 'px;background:rgba(170,215,250,'
+        + (big ? '.95' : '.55') + ');"></i>';
+      if (big) {
+        ticks += '<b style="position:absolute;left:' + x + '%;top:1px;transform:translateX(-50%);'
+          + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
+          + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
+          + Math.round(mx * i / 10) + '</b>';
+      }
+    }
+    /* 游标：一条竖线 + 数值气泡（贴在刻度条下沿，不遮挡画面中央） */
+    var cur = '<i style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;top:0;bottom:0;'
+      + 'width:2px;background:#7fe3ff;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
+      + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;bottom:2px;'
+      + 'transform:translateX(-50%);padding:0 4px;border-radius:3px;'
+      + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:9px;font-weight:700;'
+      + 'white-space:nowrap;">' + Math.round(agl) + 'm</b>';
+    /* 一条实底线 + 挂在它上面的刻度 —— 这样才像"尺"，而不是一排飘着的小短线 */
+    el.innerHTML = '<div style="position:absolute;inset:0;">'
+      + ticks
+      + '<i style="position:absolute;left:0;right:0;bottom:0;height:1px;'
+      + 'background:rgba(160,210,245,.55);"></i>'
+      + cur + '</div>';
+    return el;
+  };
+
+  /* 右下角读数（老板第 3 条「相机的高度示意放在右下角」） */
   ui.renderAltHud = function (agl) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
@@ -37241,28 +37498,34 @@ ui.openDuel = function (fid, moveId) {
     if (!el) {
       el = document.createElement('div');
       el.id = 'alt-hud';
-      el.style.cssText = 'position:absolute;left:12px;top:70px;z-index:1900;'
-        + 'pointer-events:none;display:none;white-space:nowrap;'
-        + 'background:rgba(12,18,26,.72);color:#bfe3ff;'
-        + 'border:1px solid rgba(110,160,210,.35);border-radius:6px;'
-        + 'padding:3px 9px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;'
-        + 'opacity:1;transition:opacity .6s;';
       root.appendChild(el);
     }
-    if (agl == null || !isFinite(agl)) {
-      /* v158.46c（老板「不要占据用户的心智」）：静止即淡出，不留残影 */
-      if (el.style.display !== 'none') {
-        el.style.transition = 'opacity .6s';
-        el.style.opacity = '0';
-        if (ui._ahTimer) clearTimeout(ui._ahTimer);
-        ui._ahTimer = setTimeout(function () { el.style.display = 'none'; }, 650);
-      }
+    var r = ui._mapRect();
+    if (!r || agl == null || !isFinite(agl) || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none'; el._sig = '';
       return el;
     }
-    el.style.transition = 'none';
-    el.style.opacity = '1';
-    el.textContent = '📐 相机高度 ' + Math.round(agl) + ' m（海拔）';
-    el.style.display = 'block';
+    var mx = ui._altScaleOf(agl);
+    var pct = ui._altPctOf(agl);
+    el.style.cssText = 'position:absolute;pointer-events:none;display:flex;align-items:flex-end;gap:6px;'
+      + 'left:' + (r.x + r.w - 116) + 'px;top:' + (r.y + r.h - 92) + 'px;'
+      + 'width:104px;height:80px;z-index:1900;justify-content:flex-end;';
+    var sig = Math.round(pct * 200) + ':' + mx;
+    if (el._sig === sig) return el;
+    el._sig = sig;
+    /* 竖直标尺：底 0、顶满量程；当前值用亮块标出来 */
+    el.innerHTML =
+      '<div style="position:relative;width:6px;height:74px;border-radius:3px;'
+      + 'background:linear-gradient(to top,rgba(60,120,170,.75),rgba(120,200,255,.25));">'
+      + '<i style="position:absolute;left:-3px;width:12px;height:2px;background:#7fe3ff;'
+      + 'bottom:' + (pct * 100).toFixed(1) + '%;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
+      + '</div>'
+      + '<div style="text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.9);">'
+      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">相机高度</div>'
+      + '<div style="font-size:20px;font-weight:800;color:#cfeeff;line-height:1.05;'
+      + 'font-variant-numeric:tabular-nums;">' + Math.round(agl) + '<span style="font-size:11px;"> m</span></div>'
+      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + mx + ' m</div>'
+      + '</div>';
     return el;
   };
 
@@ -37436,28 +37699,51 @@ ui.openDuel = function (fid, moveId) {
     if (!el) {
       el = document.createElement('div');
       el.id = 'map-minimap';
-      /* 左上角：工具条 0~30、读数条 30~44 —— 压到 76 起。
-         v158.72：着陆提示（fly-land-hint）原本也在 68，改到小地图**下方**
-         （见 renderLandHint），两者不再叠。 */
-      el.style.cssText = 'position:absolute;left:18px;top:76px;width:168px;'
-        + 'z-index:1902;pointer-events:none;display:none;'
-        + 'background:rgba(10,16,24,.84);border:1px solid rgba(90,160,220,.5);'
-        + 'border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.5);padding:6px;';
       root.appendChild(el);
     }
-    if (!data || (ui.modalVisible && ui.modalVisible())) {
+    /* ============================================================
+     * v158.75（老板第 1/2 条）
+     * ------------------------------------------------------------
+     * ① 贴边：小地图的**左边与上边**贴住画布区的左/上边界（原来是 left:18/top:76
+     *    的浮块，四周都留白，像贴纸）。贴边后只保留右下角圆角。
+     * ② 三级轮转（M 键）：0 无图 / 1 小地图（贴角 168）/ 2 大地图（居中 512）。
+     *    同一份数据、同一个 SVG（viewBox 固定 168），只是容器尺寸不同。
+     * ============================================================ */
+    var _lv = (ui.mapLevel ? ui.mapLevel() : 1) | 0;   /* v158.75：唯一读数出口 */
+    var _big = _lv >= 2;
+    var _S = _big ? 512 : 168;
+    var _r = ui._mapRect ? ui._mapRect() : null;
+    if (!data || _lv <= 0 || (ui.modalVisible && ui.modalVisible())) {
       el.style.display = 'none';
       el._sig = '';
       return el;
     }
+    el.style.cssText = 'position:absolute;z-index:' + (_big ? 1904 : 1902) + ';pointer-events:none;'
+      + 'display:block;width:' + _S + 'px;box-sizing:content-box;'
+      + (_big
+        ? ('left:' + ((_r ? _r.x + _r.w / 2 : 640) - _S / 2) + 'px;'
+          + 'top:' + ((_r ? _r.y + _r.h / 2 : 400) - _S / 2) + 'px;'
+          + 'background:rgba(8,14,22,.9);border:1px solid rgba(90,160,220,.55);'
+          + 'border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.65);padding:8px;')
+        : ('left:' + (_r ? _r.x : 10) + 'px;top:' + (_r ? _r.y : 52) + 'px;'
+          + 'background:rgba(10,16,24,.84);border:1px solid rgba(90,160,220,.45);'
+          + 'border-width:0 1px 1px 0;border-radius:0 0 14px 0;'
+          + 'box-shadow:0 6px 18px rgba(0,0,0,.5);padding:6px;'));
     var R = 74, C = 84;                       /* 半径 / 圆心（含 padding 的画布 168） */
     var mode = data.mode || 'walk';
     var blips = data.blips || [];
     /* ---- 去重签名（5°/5m）---- */
-    var sg = [mode, Math.round((data.heading || 0) / 5),
+    var sg = [_lv, mode, Math.round((data.heading || 0) / 5),
       Math.round((data.readout && data.readout.spd) || 0)];
     for (var i = 0; i < blips.length; i++) {
       sg.push(blips[i].kind + ':' + Math.round(blips[i].rel / 5) + ':' + Math.round(blips[i].dist / 5));
+    }
+    /* ⚠️ v158.75：**位置每帧都重算**，不能放在 sig 去重之后 ——
+       首次渲染时 .map-wrap 可能还没定尺（侧栏/工具条还在布局），
+       一旦 sig 命中就再也不更新，贴边就会差 6~20px（探针实测）。 */
+    if (_r) {
+      el.style.left = (_big ? (_r.x + _r.w / 2 - _S / 2) : _r.x) + 'px';
+      el.style.top = (_big ? (_r.y + _r.h / 2 - _S / 2) : _r.y) + 'px';
     }
     var sig = sg.join('|');
     var now = Date.now();
@@ -37499,7 +37785,8 @@ ui.openDuel = function (fid, moveId) {
         + '" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
     }
 
-    var svg = '<svg width="168" height="168" viewBox="0 0 168 168">';
+    var svg = '<svg width="' + _S + '" height="' + _S + '" viewBox="0 0 168 168" '
+      + 'style="display:block;">';
     /* 底盘 */
     svg += '<circle cx="84" cy="84" r="' + R + '" fill="rgba(8,14,22,.92)" '
       + 'stroke="rgba(90,160,220,.55)" stroke-width="1"/>';
@@ -37588,7 +37875,11 @@ ui.openDuel = function (fid, moveId) {
       line1 = '🚶 步行 · ' + Math.round(ro.spd || 0) + ' m/s';
       line2 = '📍 量程 ' + Math.round(data.range || 0) + ' m';
     }
-    el.innerHTML = svg
+    el.innerHTML = (_big
+      ? ('<div style="font-size:13px;font-weight:800;color:#9fe8ff;padding:2px 6px 4px;">'
+        + '🗺 星球图 · 量程 ' + Math.round(data.range || 0) + ' m'
+        + '<span style="float:right;font-weight:600;opacity:.7;font-size:11px;">M 关闭</span></div>')
+      : '') + svg
       + '<div style="margin-top:2px;font-size:11px;font-weight:700;color:#9fe8ff;text-align:center;">'
       + U.escape(line1) + '</div>'
       + '<div style="font-size:10px;opacity:.72;color:#cfe9ff;text-align:center;">'
@@ -48385,6 +48676,8 @@ ui.openDuel = function (fid, moveId) {
       { s: '通用', k: 'Shift + 1 – 3', c: ['Shift+Digit1', 'Shift+Digit2', 'Shift+Digit3'], t: '公文 / 自动 / 设置' },
       { s: '通用', k: 'Tab / Enter', c: [], t: '弹窗内切焦点 / 确认' },
       { s: '通用', k: 'F2', c: ['F2'], t: '性能条开关（只读统计）' },
+      /* v158.75（老板「M 键三档轮转」） */
+      { s: '地图', k: 'M', c: ['KeyM'], t: '地图三档：无 → 小地图 → 大地图（只用一个键轮转）' },
       { s: '地面', k: 'W A S D · ↑ ↓ ← →', c: ['KeyW', 'KeyA', 'KeyS', 'KeyD',
         'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'], t: '走动（屏幕方向，与镜头无关）' },
       /* v158.73（老板「增加人物动作：空格跳跃 / 双击空格飞行包 / Shift+方向 加速跑」） */
@@ -48517,6 +48810,22 @@ ui.openDuel = function (fid, moveId) {
               || _f63.phase === 'boarded' || _f63.phase === 'landed') {
             if (_Mft63.flyToggle()) { e.preventDefault(); return; }
           }
+        }
+      }
+      /* ============================================================
+       * v158.75（老板第 2 条「M 键三档轮转：无地图 → 小地图 → 大地图 → 无」）
+       * ------------------------------------------------------------
+       * 放在"玩家输入"分支之前：M 是**视图键**，与人在哪、在不在机上无关。
+       * 只在输入框/下拉框里让路（否则在搜索框打字会切地图）。
+       * ============================================================ */
+      if (e.code === 'KeyM' && !e.repeat && ui.view === 'map'
+          && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        var _tnM = (e.target && e.target.tagName) || '';
+        if (_tnM !== 'INPUT' && _tnM !== 'TEXTAREA' && _tnM !== 'SELECT'
+            && ui.cycleMapLevel) {
+          ui.cycleMapLevel();
+          e.preventDefault();
+          return;
         }
       }
       /* v158.0（P0 大世界）：WASD 只在街区态生效（战略视角走「点地图 = 小人走过去」）。

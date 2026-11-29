@@ -36645,7 +36645,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /var _altN = \(M\._rAlt != null\) \? M\._rAlt : \(M\._agl \|\| 0\)/.test(m243)
         /* v157.50：地形高先取到 `_gh`（同一份快照），f1 也要用它对齐切模式高度 */
         && /Math\.max\(0, _altN - _gh\)/.test(m243)
-        && !/var agl = \(M\._rAlt != null\) \? M\._rAlt/.test(m243)
+        /* v158.75：反向判据要**带尾巴** —— 新的过渡带代码里也有一句
+           `var agl = (M._rAlt != null) ? M._rAlt : (camO.dist - R)`（相机离地，
+           不是海拔−地形），只认前缀会误杀。 */
+        && !/var agl = \(M\._rAlt != null\) \? M\._rAlt : \(M\._agl \|\| 0\)/.test(m243)
         && /M\._fadeGround = M\._groundAt\(\)/.test(m243)
         && /if \(on && M\._groundAt\) M\._fadeGround = M\._groundAt\(\)/.test(m243)
         /* v158.48 规则变更（老板「相机在海拔 60-40 之间，景物加载有跳变」）：
@@ -52055,8 +52058,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && !/var _thrAlt = /.test(src)
         && !/var _need = Math\.abs\(_r0 - _r1\)/.test(src)
         /* 进大气层限速窗口 */
-        && /fly\.entryT = M\.FLY_ENTRY_WIN \|\| 1\.6;/.test(src)
-        && /fly\.v = _AT \? _AT\.entrySlew\(fly\.v, dt\) : fly\.v;/.test(src)
+        /* v158.75 规则变更（老板第 5 条「进大气层 5 秒内衰减到 1 m/s」）：
+           窗口 1.6→5.2、目标 10→1，且**指令速度也一起压**（否则伺服同帧拉回）。 */
+        && /fly\.entryT = M\.FLY_ENTRY_WIN \|\| 5\.2;/.test(src)
+        && /_AT\.entrySlew\(fly\.v, dt, fly\.entryV0\)/.test(src)
+        && /if \(fly\.vt > _nvE\) fly\.vt = _nvE;/.test(src)
         /* 不再自动抢操纵：tick 里没有任何自动 flyLand 调用 */
         && !/M\.flyLand\(\);\s*\n\s*\}\s*\n\s*_commitFlight/.test(src)
         && /fly\.landHint = / .test(src)
@@ -52449,9 +52455,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * （取整变化才写 DOM），不挡中央视野。
    * v158.46c（老板「不要占据用户的心智」）：**变化时显示、静止 3 秒淡出**。
    * ============================================================ */
-  check('§625① 高度 HUD 挂载：renderAltHud 出口 + 海拔口径（_rAlt，不读地形）+ sig 去重 + 静止 3s 淡出', (function () {
-    return /ui\.renderAltHud = function \(agl\)/.test(_um608)
-      && /海拔/.test(_um608)
+  check('§625①（v158.75 口径）高度 HUD 拆两件：顶部刻度尺（常驻）+ 右下读数（3s 淡出）', (function () {
+    /* 规则变更（老板第 1/3 条「标尺依附上界面」「高度示意放右下角」）：
+       原来是一条浮框药丸；现在 renderAltRuler（贴画布上沿、常驻）与
+       renderAltHud（右下角、静止 3 秒淡出）各管一件事，数据同源 _rAlt。 */
+    return /ui\.renderAltRuler = function \(agl\)/.test(_um608)
+      && /renderAltRuler\(_ag46\)/.test(_m3d608)
+      && /量程/.test(_um608)
+      && /ui\.renderAltHud = function \(agl\)/.test(_um608)
       && /M\._rAlt != null \? M\._rAlt : \(camO\.dist - R\)/.test(_m3d608)
       && /_sig46 !== \(M\._altHudSig \|\| -1\)/.test(_m3d608)
       && /renderAltHud\(_ag46\)/.test(_m3d608)
@@ -53048,11 +53059,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var fc = _r608('js/flyctl.js');
     var m = _m3d608;
     return /F\.PITCH_RATE = 0\.60;/.test(fc)
-      && /F\.PITCH_MAX = 0\.90;/.test(fc)
+      /* v158.75 规则变更（老板第 4 条「上下有界限。取消界限，可以前后连续翻滚」）：
+         ±0.90 rad → **±π**（翻过顶由 map3d 每圈折回 2π）。 */
+      && /F\.PITCH_MAX = Math\.PI;/.test(fc)
       && /F\.PITCH_TAU = 1\.6;/.test(fc)
       && /var pit = \(pu && pd\) \? 0 : \(pu \? 1 : \(pd \? -1 : 0\)\);/.test(fc)
       && /var _pitchIn = _in70\.pitch \|\| 0;/.test(m)
-      && /fly\.pitchMan = Math\.max\(-_pmax72, Math\.min\(_pmax72,/.test(m)
+      /* v158.75：夹紧改成"累积 + 每圈折回"（取消 ±0.9 界限） */
+      && /fly\.pitchMan = \(fly\.pitchMan \|\| 0\) \+ _pitchIn \* _pr72 \* dt;/.test(m)
+      && /fly\.pitchMan = _pmax72 - \(\(fly\.pitchMan - _pmax72\) % TWO75\);/.test(m)
       && /M\.FLY_LOW_ZONE = 60;/.test(m)
       && /if \(fly\._vStill > 0\.9\) \{/.test(m)
       && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(m)
@@ -53260,6 +53275,79 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && pr.indexOf('v15874-A-surf.png') >= 0
       && pr.indexOf('v15874-B-space.png') >= 0;
   })(), 'p_v15874 · 19 项');
+
+  /* ============================================================
+   * §638 v158.75 五条（贴边标尺 / M 键三档 / 相机过渡带 / 俯仰无界 / 限速 1m/s）
+   * 判据一律 indexOf（避免复杂正则把文件写坏）
+   * ============================================================ */
+  check('§638① 顶部刻度尺贴画布上沿 + 左下小地图贴左/上边 + 高度读数在右下角', (function () {
+    var um = _um608;
+    return um.indexOf('ui.renderAltRuler = function (agl)') >= 0
+      && um.indexOf("left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;") >= 0
+      && um.indexOf('ui._mapRect = function ()') >= 0
+      /* 贴边坐标必须走 layerRoot 本地坐标（整应用有 #app-scale 缩放） */
+      && um.indexOf('(r.left - rr.left) / s') >= 0
+      && um.indexOf("border-radius:0 0 14px 0;") >= 0
+      /* 右下角读数：左边界 = 画布右沿 - 116、上边界 = 画布下沿 - 92 */
+      && um.indexOf("left:' + (r.x + r.w - 116) + 'px;top:' + (r.y + r.h - 92) + 'px;") >= 0;
+  })(), '_mapRect · 贴边 · ruler/HUD 位置');
+
+  check('§638② M 键三档轮转（唯一入口 cycleMapLevel · 层级决定尺寸与位置）', (function () {
+    var um = _um608;
+    var mn = _mn608;
+    return um.indexOf('ui.cycleMapLevel = function ()') >= 0
+      && um.indexOf('ui.MAP_LEVELS = 3;') >= 0
+      && um.indexOf("ui._mapLevel = ((ui._mapLevel == null ? 1 : ui._mapLevel) + 1) % ui.MAP_LEVELS;") >= 0
+      && um.indexOf('var _lv = (ui.mapLevel ? ui.mapLevel() : 1) | 0;') >= 0
+      && um.indexOf('var _S = _big ? 512 : 168;') >= 0
+      && mn.indexOf("if (e.code === 'KeyM' && !e.repeat && ui.view === 'map'") >= 0
+      && mn.indexOf('ui.cycleMapLevel();') >= 0;
+  })(), 'cycleMapLevel · MAP_LEVELS 3 · KeyM');
+
+  check('§638③ 相机过渡带：轨道↔地表在 62~38m 插值（先垂直降再水平让位）', (function () {
+    var m = _m3d608;
+    return m.indexOf('M.CAM_BLEND_HI = 62;') >= 0
+      && m.indexOf('M.CAM_BLEND_LO = 38;') >= 0
+      && m.indexOf('function _descPath75(P0, P1, t)') >= 0
+      && m.indexOf('var _VERT_K75 = 0.55;') >= 0
+      && m.indexOf("try { _mixCam75('surf'); }") >= 0
+      && m.indexOf("try { _mixCam75('orbit'); }") >= 0
+      && m.indexOf('M._camBlend = function ()') >= 0;
+  })(), 'CAM_BLEND 62/38 · _descPath75 · 两侧混合');
+
+  check('§638④ 俯仰取消界限（±π + 每圈折回 2π + 翻越段角速度）', (function () {
+    var m = _m3d608;
+    var fc = _r608('js/flyctl.js');
+    return fc.indexOf('F.PITCH_MAX = Math.PI;') >= 0
+      && m.indexOf('var _pmax72 = (_FC70 && _FC70.PITCH_MAX) || M.FLY_PITCH_MAN_MAX || Math.PI;') >= 0
+      && m.indexOf('fly.pitchMan = _pmax72 - ((fly.pitchMan - _pmax72) % TWO75);') >= 0
+      && m.indexOf('M.FLY_PITCH_LOOP_RATE = 2.2;') >= 0
+      /* 反向：旧的 ±0.9 夹紧不许复活 */
+      && m.indexOf('Math.max(-_pmax72, Math.min(_pmax72,') < 0;
+  })(), 'PITCH_MAX=π · 折回 · LOOP_RATE · 反向');
+
+  check('§638⑤ 进大气层：目标 1 m/s、窗口 5.2s、按进场速度反算线性减速', (function () {
+    var a = _r608('js/atmo.js');
+    var m = _m3d608;
+    return a.indexOf('A.ENTRY_V = 1;') >= 0
+      && a.indexOf('A.ENTRY_WIN = 5.2;') >= 0
+      && a.indexOf('A.ENTRY_T = 4.6;') >= 0
+      && a.indexOf('var _rate = Math.max(4, (_t0 - A.ENTRY_V) / Math.max(0.5, A.ENTRY_T));') >= 0
+      && m.indexOf('M.FLY_ENTRY_WIN = 5.2;') >= 0
+      && m.indexOf('_AT.entrySlew(fly.v, dt, fly.entryV0)') >= 0;
+  })(), 'ENTRY_V 1 · WIN 5.2 · 线性反算');
+
+  check('§638⑥ 五条验收探针在册（贴边 / M 三档 / 过渡带 / 翻越 / 限速）', (function () {
+    var pr = _r608('.workbuddy/tools/probe/p_v15875.js');
+    return pr.indexOf('小地图左/上贴住画布边界') >= 0
+      && pr.indexOf('顶部标尺贴画布上沿') >= 0
+      && pr.indexOf('M 键三档轮转') >= 0
+      && pr.indexOf('过渡带：相邻档相机半径最大跳变') >= 0
+      && pr.indexOf('俯仰偏移越过旧上限') >= 0
+      && pr.indexOf('5 秒内降到 1 m/s') >= 0
+      && pr.indexOf('v15875-A-surf.png') >= 0
+      && pr.indexOf('v15875-B-bigmap.png') >= 0;
+  })(), 'p_v15875 · 10 项');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

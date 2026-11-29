@@ -17133,6 +17133,137 @@ import './ui.js';
    * 地图页常驻一行相机离地高度（米），由 map3d 渲染循环按 sig 去重驱动
    * （取整变化才写一次 DOM）。左上角，不挡中央视野。
    * ============================================================ */
+  /* ============================================================
+   * v158.75（老板第 1 条「近地面的上方标尺依附于上界面，不要做一个浮框，
+   *   以上界面为基底，然后有一些刻度条」）
+   * ------------------------------------------------------------
+   * 旧版是一枚 `left:12; top:70` 的**浮框药丸**（圆角 + 边框 + 阴影），
+   *   压在小地图上面，看着像"飘在地图上的一张卡片"。
+   * 现在拆成两件东西，各自贴边、各自有明确职责：
+   *   · `#alt-ruler`  —— **顶部刻度条**：整条贴在画布上沿（左端接小地图右沿），
+   *                      底色向下渐隐、等距刻度 + 当前位置的游标与数值；
+   *   · `#alt-hud`   —— **右下角读数**：数值 + 竖直小标尺（0~满量程）。
+   * 两个都相对 **.map-wrap（画布区）** 定位：layerRoot 是整窗坐标，
+   *   所以用画布矩形换算出 top/left —— 窗口变化时重算一次即可。
+   * ============================================================ */
+  /* ⚠️ v158.75：整个应用套在 `#app-scale{transform:scale(.8889)}` 里 ——
+     getBoundingClientRect 给的是**屏幕像素**（已乘缩放），而写回 CSS 的
+     left/top 是**变换前**的坐标。直接混用就会差 11%（实测小地图偏 6px、
+     标尺偏 20px）。这里统一换算到 layerRoot 的本地坐标并带回缩放系数。 */
+  ui._mapRect = function () {
+    var w = (typeof document !== 'undefined' && document.querySelector)
+      ? document.querySelector('.map-wrap') : null;
+    if (!w || !w.getBoundingClientRect) return null;
+    var r = w.getBoundingClientRect();
+    if (!r || !r.width) return null;
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    var rr = root && root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+    var s = 1;
+    if (rr && rr.width > 0) {
+      var lw = root.offsetWidth || root.clientWidth || rr.width;
+      if (lw > 0) s = rr.width / lw;
+    }
+    if (!rr || !rr.width) return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), s: 1 };
+    return {
+      x: (r.left - rr.left) / s, y: (r.top - rr.top) / s,
+      w: r.width / s, h: r.height / s, s: s
+    };
+  };
+  /* 标尺满量程：近地面 0~240m（走、飞都够用）；进太空换成 0~3600m（= 引力边界） */
+  ui._altScaleOf = function (agl) {
+    return (agl != null && agl > 240) ? (GAME.atmo && GAME.atmo.H_GRAV) || 3600 : 240;
+  };
+  ui._altPctOf = function (agl) {
+    var mx = ui._altScaleOf(agl);
+    return Math.max(0, Math.min(1, (+agl || 0) / Math.max(1, mx)));
+  };
+
+  /* ============================================================
+   * v158.75（老板第 2 条「M 键三档轮转：无 → 小地图 → 大地图 → 无」）
+   * ------------------------------------------------------------
+   * 状态只有 `ui._mapLevel` 一个数（0/1/2），**没有第二处记忆**：
+   *   · 读者：renderMinimap（决定画不画、多大）；
+   *   · 写者：cycleMapLevel（唯一入口，M 键与将来的菜单按钮都调它）。
+   * 为什么不存进 state/存档：这是**视图偏好**，不是世界状态；
+   *   读档后默认"小地图"即可，不必为它做迁移。
+   * ============================================================ */
+  ui._mapLevel = 1;
+  ui.MAP_LEVELS = 3;            /* 0 无图 / 1 小地图 / 2 大地图 */
+  ui.cycleMapLevel = function () {
+    ui._mapLevel = ((ui._mapLevel == null ? 1 : ui._mapLevel) + 1) % ui.MAP_LEVELS;
+    try { if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas(); } catch (eCL) { }
+    try {
+      if (GAME.ui && GAME.ui.toast) {
+        GAME.ui.toast(['🗺 地图已收起', '🧭 小地图', '🗺 大地图'][ui._mapLevel] + '（M 切换）');
+      }
+    } catch (eT) { }
+    return ui._mapLevel;
+  };
+  ui.mapLevel = function () { return ui._mapLevel == null ? 1 : ui._mapLevel; };
+
+  ui.renderAltRuler = function (agl) {
+    var root = (ui.layerRoot && ui.layerRoot()) || null;
+    if (!root || !root.appendChild) return null;
+    var el = document.getElementById('alt-ruler');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'alt-ruler';
+      root.appendChild(el);
+    }
+    var r = ui._mapRect();
+    if (!r || agl == null || !isFinite(agl) || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none'; el._sig = '';
+      return el;
+    }
+    /* 小地图占左上角 → 标尺从它**右沿**起，一直到画布右沿。
+       168 是 SVG 宽度，再加上左右 padding(6×2) 与右边框 1px = 181；
+       ⚠️ 这个数必须跟着小地图的盒模型走，否则标尺会压在小地图上 12px（实测）。 */
+    var mmW = 181;
+    el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
+      + 'left:' + (r.x + mmW) + 'px;top:' + r.y + 'px;'
+      + 'width:' + Math.max(120, r.w - mmW) + 'px;height:26px;z-index:1900;'
+      + 'background:linear-gradient(to bottom,rgba(8,14,22,.78),rgba(8,14,22,.28) 62%,rgba(8,14,22,0));'
+      + 'border-top:1px solid rgba(150,205,245,.6);'
+      + 'box-shadow:0 1px 0 rgba(0,0,0,.35);';
+    var w = Math.max(120, r.w - mmW);
+    var pct = ui._altPctOf(agl);
+    var mx = ui._altScaleOf(agl);
+    var sig = Math.round(pct * 400) + ':' + mx + ':' + w;
+    if (el._sig === sig) return el;
+    el._sig = sig;
+    /* 刻度：11 条等距竖线（0/10/…/100%），每 25% 加一条长刻度 + 数值 */
+    var ticks = '';
+    for (var i = 0; i <= 10; i++) {
+      var x = (i / 10) * 100;
+      var big = (i % 5 === 0);
+      var mid = (i % 2 === 0);
+      ticks += '<i style="position:absolute;left:' + x + '%;bottom:0;width:1px;'
+        + 'height:' + (big ? 11 : (mid ? 7 : 5)) + 'px;background:rgba(170,215,250,'
+        + (big ? '.95' : '.55') + ');"></i>';
+      if (big) {
+        ticks += '<b style="position:absolute;left:' + x + '%;top:1px;transform:translateX(-50%);'
+          + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
+          + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
+          + Math.round(mx * i / 10) + '</b>';
+      }
+    }
+    /* 游标：一条竖线 + 数值气泡（贴在刻度条下沿，不遮挡画面中央） */
+    var cur = '<i style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;top:0;bottom:0;'
+      + 'width:2px;background:#7fe3ff;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
+      + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;bottom:2px;'
+      + 'transform:translateX(-50%);padding:0 4px;border-radius:3px;'
+      + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:9px;font-weight:700;'
+      + 'white-space:nowrap;">' + Math.round(agl) + 'm</b>';
+    /* 一条实底线 + 挂在它上面的刻度 —— 这样才像"尺"，而不是一排飘着的小短线 */
+    el.innerHTML = '<div style="position:absolute;inset:0;">'
+      + ticks
+      + '<i style="position:absolute;left:0;right:0;bottom:0;height:1px;'
+      + 'background:rgba(160,210,245,.55);"></i>'
+      + cur + '</div>';
+    return el;
+  };
+
+  /* 右下角读数（老板第 3 条「相机的高度示意放在右下角」） */
   ui.renderAltHud = function (agl) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
@@ -17140,28 +17271,34 @@ import './ui.js';
     if (!el) {
       el = document.createElement('div');
       el.id = 'alt-hud';
-      el.style.cssText = 'position:absolute;left:12px;top:70px;z-index:1900;'
-        + 'pointer-events:none;display:none;white-space:nowrap;'
-        + 'background:rgba(12,18,26,.72);color:#bfe3ff;'
-        + 'border:1px solid rgba(110,160,210,.35);border-radius:6px;'
-        + 'padding:3px 9px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;'
-        + 'opacity:1;transition:opacity .6s;';
       root.appendChild(el);
     }
-    if (agl == null || !isFinite(agl)) {
-      /* v158.46c（老板「不要占据用户的心智」）：静止即淡出，不留残影 */
-      if (el.style.display !== 'none') {
-        el.style.transition = 'opacity .6s';
-        el.style.opacity = '0';
-        if (ui._ahTimer) clearTimeout(ui._ahTimer);
-        ui._ahTimer = setTimeout(function () { el.style.display = 'none'; }, 650);
-      }
+    var r = ui._mapRect();
+    if (!r || agl == null || !isFinite(agl) || (ui.modalVisible && ui.modalVisible())) {
+      el.style.display = 'none'; el._sig = '';
       return el;
     }
-    el.style.transition = 'none';
-    el.style.opacity = '1';
-    el.textContent = '📐 相机高度 ' + Math.round(agl) + ' m（海拔）';
-    el.style.display = 'block';
+    var mx = ui._altScaleOf(agl);
+    var pct = ui._altPctOf(agl);
+    el.style.cssText = 'position:absolute;pointer-events:none;display:flex;align-items:flex-end;gap:6px;'
+      + 'left:' + (r.x + r.w - 116) + 'px;top:' + (r.y + r.h - 92) + 'px;'
+      + 'width:104px;height:80px;z-index:1900;justify-content:flex-end;';
+    var sig = Math.round(pct * 200) + ':' + mx;
+    if (el._sig === sig) return el;
+    el._sig = sig;
+    /* 竖直标尺：底 0、顶满量程；当前值用亮块标出来 */
+    el.innerHTML =
+      '<div style="position:relative;width:6px;height:74px;border-radius:3px;'
+      + 'background:linear-gradient(to top,rgba(60,120,170,.75),rgba(120,200,255,.25));">'
+      + '<i style="position:absolute;left:-3px;width:12px;height:2px;background:#7fe3ff;'
+      + 'bottom:' + (pct * 100).toFixed(1) + '%;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
+      + '</div>'
+      + '<div style="text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.9);">'
+      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">相机高度</div>'
+      + '<div style="font-size:20px;font-weight:800;color:#cfeeff;line-height:1.05;'
+      + 'font-variant-numeric:tabular-nums;">' + Math.round(agl) + '<span style="font-size:11px;"> m</span></div>'
+      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + mx + ' m</div>'
+      + '</div>';
     return el;
   };
 
@@ -17335,28 +17472,51 @@ import './ui.js';
     if (!el) {
       el = document.createElement('div');
       el.id = 'map-minimap';
-      /* 左上角：工具条 0~30、读数条 30~44 —— 压到 76 起。
-         v158.72：着陆提示（fly-land-hint）原本也在 68，改到小地图**下方**
-         （见 renderLandHint），两者不再叠。 */
-      el.style.cssText = 'position:absolute;left:18px;top:76px;width:168px;'
-        + 'z-index:1902;pointer-events:none;display:none;'
-        + 'background:rgba(10,16,24,.84);border:1px solid rgba(90,160,220,.5);'
-        + 'border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.5);padding:6px;';
       root.appendChild(el);
     }
-    if (!data || (ui.modalVisible && ui.modalVisible())) {
+    /* ============================================================
+     * v158.75（老板第 1/2 条）
+     * ------------------------------------------------------------
+     * ① 贴边：小地图的**左边与上边**贴住画布区的左/上边界（原来是 left:18/top:76
+     *    的浮块，四周都留白，像贴纸）。贴边后只保留右下角圆角。
+     * ② 三级轮转（M 键）：0 无图 / 1 小地图（贴角 168）/ 2 大地图（居中 512）。
+     *    同一份数据、同一个 SVG（viewBox 固定 168），只是容器尺寸不同。
+     * ============================================================ */
+    var _lv = (ui.mapLevel ? ui.mapLevel() : 1) | 0;   /* v158.75：唯一读数出口 */
+    var _big = _lv >= 2;
+    var _S = _big ? 512 : 168;
+    var _r = ui._mapRect ? ui._mapRect() : null;
+    if (!data || _lv <= 0 || (ui.modalVisible && ui.modalVisible())) {
       el.style.display = 'none';
       el._sig = '';
       return el;
     }
+    el.style.cssText = 'position:absolute;z-index:' + (_big ? 1904 : 1902) + ';pointer-events:none;'
+      + 'display:block;width:' + _S + 'px;box-sizing:content-box;'
+      + (_big
+        ? ('left:' + ((_r ? _r.x + _r.w / 2 : 640) - _S / 2) + 'px;'
+          + 'top:' + ((_r ? _r.y + _r.h / 2 : 400) - _S / 2) + 'px;'
+          + 'background:rgba(8,14,22,.9);border:1px solid rgba(90,160,220,.55);'
+          + 'border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.65);padding:8px;')
+        : ('left:' + (_r ? _r.x : 10) + 'px;top:' + (_r ? _r.y : 52) + 'px;'
+          + 'background:rgba(10,16,24,.84);border:1px solid rgba(90,160,220,.45);'
+          + 'border-width:0 1px 1px 0;border-radius:0 0 14px 0;'
+          + 'box-shadow:0 6px 18px rgba(0,0,0,.5);padding:6px;'));
     var R = 74, C = 84;                       /* 半径 / 圆心（含 padding 的画布 168） */
     var mode = data.mode || 'walk';
     var blips = data.blips || [];
     /* ---- 去重签名（5°/5m）---- */
-    var sg = [mode, Math.round((data.heading || 0) / 5),
+    var sg = [_lv, mode, Math.round((data.heading || 0) / 5),
       Math.round((data.readout && data.readout.spd) || 0)];
     for (var i = 0; i < blips.length; i++) {
       sg.push(blips[i].kind + ':' + Math.round(blips[i].rel / 5) + ':' + Math.round(blips[i].dist / 5));
+    }
+    /* ⚠️ v158.75：**位置每帧都重算**，不能放在 sig 去重之后 ——
+       首次渲染时 .map-wrap 可能还没定尺（侧栏/工具条还在布局），
+       一旦 sig 命中就再也不更新，贴边就会差 6~20px（探针实测）。 */
+    if (_r) {
+      el.style.left = (_big ? (_r.x + _r.w / 2 - _S / 2) : _r.x) + 'px';
+      el.style.top = (_big ? (_r.y + _r.h / 2 - _S / 2) : _r.y) + 'px';
     }
     var sig = sg.join('|');
     var now = Date.now();
@@ -17398,7 +17558,8 @@ import './ui.js';
         + '" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
     }
 
-    var svg = '<svg width="168" height="168" viewBox="0 0 168 168">';
+    var svg = '<svg width="' + _S + '" height="' + _S + '" viewBox="0 0 168 168" '
+      + 'style="display:block;">';
     /* 底盘 */
     svg += '<circle cx="84" cy="84" r="' + R + '" fill="rgba(8,14,22,.92)" '
       + 'stroke="rgba(90,160,220,.55)" stroke-width="1"/>';
@@ -17487,7 +17648,11 @@ import './ui.js';
       line1 = '🚶 步行 · ' + Math.round(ro.spd || 0) + ' m/s';
       line2 = '📍 量程 ' + Math.round(data.range || 0) + ' m';
     }
-    el.innerHTML = svg
+    el.innerHTML = (_big
+      ? ('<div style="font-size:13px;font-weight:800;color:#9fe8ff;padding:2px 6px 4px;">'
+        + '🗺 星球图 · 量程 ' + Math.round(data.range || 0) + ' m'
+        + '<span style="float:right;font-weight:600;opacity:.7;font-size:11px;">M 关闭</span></div>')
+      : '') + svg
       + '<div style="margin-top:2px;font-size:11px;font-weight:700;color:#9fe8ff;text-align:center;">'
       + U.escape(line1) + '</div>'
       + '<div style="font-size:10px;opacity:.72;color:#cfe9ff;text-align:center;">'
