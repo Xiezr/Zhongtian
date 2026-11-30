@@ -968,6 +968,32 @@ import './core.js';
     }
   };
   DATA.WEAPON_ORDER = { figure: ['rifle', 'arc'], ship: ['pulse', 'lance'] };
+
+  /* ============================================================
+   * v158.82 野怪（老板「设置野怪，海陆空和太空怪物，最小实现即可」）
+   * ------------------------------------------------------------
+   * `domain` 是**唯一的域判据**，决定这只怪站在哪：
+   *   land  —— 贴着可站立表面（陆）
+   *   sea   —— 浮在水面（海）
+   *   air   —— 陆地上方 40~80m（空）
+   *   space —— 地表上方 300m+（太空）
+   * 数值都很小：最小实现只需要"能看见、能打、打得死"。
+   * ============================================================ */
+  DATA.MOBS = {
+    beast: { id: 'beast', name: '岩甲兽', icon: '🦎', domain: 'land',
+      hp: 120, dmg: 14, speed: 3, color: 0x8a6a3a, size: 1.1,
+      note: '贴着地面爬，皮厚但慢' },
+    tide: { id: 'tide', name: '潮行蟹', icon: '🦀', domain: 'sea',
+      hp: 90, dmg: 10, speed: 2, color: 0x2f7f8f, size: 1.0,
+      note: '浮在海面，靠近才会看出来' },
+    sky: { id: 'sky', name: '浮空鳐', icon: '🛸', domain: 'air',
+      hp: 70, dmg: 12, speed: 8, color: 0x9a7fd8, size: 0.9,
+      note: '在低空盘旋，打它会飘走（本轮只做"能打"）' },
+    void: { id: 'void', name: '虚空游尘', icon: '✨', domain: 'space',
+      hp: 200, dmg: 20, speed: 12, color: 0xd8b0ff, size: 1.4,
+      note: '太空区的大团游尘，血最厚' }
+  };
+  DATA.MOB_ORDER = ['beast', 'tide', 'sky', 'void'];
   /* 命中换算：1 点伤害 = 多少人马。定这个数而不是"每发杀人"，
      是为了让"轻武器打不动重甲"这类差别能只靠数据表达。 */
   DATA.WEAPON_TUNE = { killPerDmg: 12, maxProj: 64, propHp: 1 };

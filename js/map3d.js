@@ -3701,6 +3701,8 @@ import './gltf.js';
     try { _warpTick(_epDt); } catch (eW81) { if (!M._w81Err) M._w81Err = String(eW81 && eW81.message); }
     /* 跃迁中锁输入由 _warpTick 自己做（见那里） */
     if (_warp) { GAME._flyKeys = {}; }
+    /* v158.82：野怪游荡（遮罩期间也走，回来时它们已经挪过位置） */
+    try { _mobTick(_epDt); } catch (eMB) { if (!M._mbErr) M._mbErr = String(eMB && eMB.message); }
     placeCamera();
           if (wcv && typeof window !== 'undefined') {
             wcv.width = window.innerWidth || 1680; wcv.height = window.innerHeight || 900;
@@ -15556,12 +15558,102 @@ import './gltf.js';
     return out;
   };
   /* 敌方行军：位置按进度在"出发城 → 目标点"之间插值（与 3D 箭头的弹道同源） */
+  /* ============================================================
+   * v158.82 野怪渲染（老板「设置野怪，海陆空和太空怪物，最小实现即可」）
+   * ------------------------------------------------------------
+   * 逻辑在 `js/mobs.js`（纯函数、jsdom 可跑）；这里只做**呈现**：
+   *   四域四种小模型（陆=方体 / 海=扁锥 / 空=细锥 / 太空=多面体），
+   *   高度由 `_mobHeightOf` 按域算 —— 逻辑层只存方向，永远不会有"怪悬在半空"。
+   * 数量 10 只/星球，每只一个 Mesh（不做 InstancedMesh：10 个对象不值得上批处理）。
+   * ============================================================ */
+  var _mobRoot = null;
+  var _mobMeshes = {};
+  var _mobUp = (typeof THREE !== 'undefined' && THREE.Vector3) ? new THREE.Vector3(0, 1, 0) : null;
+
+  function _mobHeightOf(m) {
+    var gh = 0;
+    try { gh = M._groundAtUnit(m.dir) || 0; } catch (eG) { gh = 0; }
+    var R = M.R;
+    if (m.domain === 'sea') return R + 1.4;                       /* 浮在水面 */
+    if (m.domain === 'space') return R + Math.max(0, gh) + 320;    /* 太空区 */
+    if (m.domain === 'air') return R + Math.max(0, gh) + 55 + Math.sin(m.t * 0.8) * 8;
+    return R + Math.max(0, gh) + 1.6;                              /* 陆地贴地 */
+  }
+  M.mobHeightOf = _mobHeightOf;
+
+  function buildMobs() {
+    if (!scene || !GAME.mobs) return 0;
+    if (_mobRoot) {
+      scene.remove(_mobRoot);
+      try { disposeTree(_mobRoot); } catch (eD) { }
+      _mobRoot = null;
+    }
+    _mobMeshes = {};
+    if (!GAME.mobs.list().length) {
+      var seed = 1;
+      try { seed = (GAME.state && GAME.state.map && GAME.state.map.seed) || 1; } catch (eS) { }
+      GAME.mobs.reset(seed + 31);
+    }
+    var D = (GAME.DATA && GAME.DATA.MOBS) || {};
+    _mobRoot = new THREE.Group();
+    _mobRoot.name = 'mobs';
+    var list = GAME.mobs.list();
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i], def = D[m.kind] || {};
+      var geo;
+      if (m.domain === 'sea') geo = new THREE.ConeGeometry(1.5, 1.0, 7);
+      else if (m.domain === 'air') geo = new THREE.ConeGeometry(1.2, 1.8, 5);
+      else if (m.domain === 'space') geo = new THREE.IcosahedronGeometry(1.7, 0);
+      else geo = new THREE.BoxGeometry(1.5, 1.1, 2.0);
+      var mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: def.color || 0xffffff
+      }));
+      mesh.scale.setScalar(def.size || 1);
+      mesh.name = m.id;
+      mesh.frustumCulled = false;
+      _mobRoot.add(mesh);
+      _mobMeshes[m.id] = mesh;
+    }
+    scene.add(_mobRoot);
+    return list.length;
+  }
+  M.buildMobs = buildMobs;
+
+  function _mobTick(dt) {
+    if (!GAME.mobs) return 0;
+    if (!_mobRoot && globe) { try { buildMobs(); } catch (eB) { } }
+    var n = GAME.mobs.tick(dt);
+    if (!_mobRoot) return n;
+    /* 先全隐，再按活着的摆位 —— 死亡的那只自然就不见了 */
+    for (var id in _mobMeshes) if (_mobMeshes[id]) _mobMeshes[id].visible = false;
+    var list = GAME.mobs.list();
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i], mesh = _mobMeshes[m.id];
+      if (!mesh || !_mobUp) continue;
+      var hr = _mobHeightOf(m);
+      mesh.position.set(m.dir[0] * hr, m.dir[1] * hr, m.dir[2] * hr);
+      /* 朝向：把 +Y 对齐到径向（锥尖朝外/朝上），再随机自转一点显得不是死物 */
+      try {
+        mesh.quaternion.setFromUnitVectors(_mobUp,
+          new THREE.Vector3(m.dir[0], m.dir[1], m.dir[2]));
+      } catch (eQ) { }
+      mesh.rotateY(m.t * 0.6);
+      mesh.visible = true;
+    }
+    return n;
+  }
+  M._mobTick = _mobTick;
+
   M.weaponTargets = function () {
     var out = [];
     var sl = null;
     try { sl = (GAME.mapSliceOf && GAME.mapSliceOf()) || {}; } catch (eS) { sl = {}; }
     var marches = sl.marches || [];
-    if (!marches.length) return out;
+    /* ⚠️ v158.82：不能再"没有行军就早退" —— 野怪是独立目标源，
+       早退会让整颗球的野怪都打不到（首版就是这个坑）。 */
+    if (!marches.length) {
+      return _mobTargets(out);
+    }
     var cities = sl.cities || [];
     var npc = (GAME.state && GAME.state.map && GAME.state.map.cities) || [];
     var myIds = {};
@@ -15603,10 +15695,36 @@ import './gltf.js';
       out.push({ id: mg.id, kind: 'march', pos: [dir[0] * rr, dir[1] * rr, dir[2] * rr],
         r: 12, ref: mg, enemy: !myIds[mg.cityId] });
     }
-    return out;
+    return _mobTargets(out);
   };
+  /* 野怪进目标列表（射程由武器层自己过滤；这里只负责"有什么可打"） */
+  function _mobTargets(out) {
+    if (!GAME.mobs) return out;
+    var ml = GAME.mobs.list();
+    for (var i = 0; i < ml.length; i++) {
+      var mo = ml[i];
+      var rr = _mobHeightOf(mo);
+      out.push({
+        id: mo.id, kind: 'mob', mobKind: mo.kind, hp: mo.hp, hpMax: mo.hpMax,
+        pos: [mo.dir[0] * rr, mo.dir[1] * rr, mo.dir[2] * rr], r: 10, ref: mo
+      });
+    }
+    return out;
+  }
   /* 命中目标：削兵力（1 点伤害 = TUNE.killPerDmg 人）。归零 → 整支抹掉。 */
   M.weaponHit = function (t, dmg, def) {
+    /* v158.82：野怪 —— 扣血、归零即消失，并给一句人能读的反馈 */
+    if (t && t.kind === 'mob') {
+      var res = GAME.mobs ? GAME.mobs.hit(t.ref, dmg) : null;
+      if (res && t.ref && _mobMeshes[t.ref.id]) _mobMeshes[t.ref.id].visible = false;
+      try {
+        if (GAME.ui && GAME.ui.toast && res) {
+          var dn = ((GAME.DATA && GAME.DATA.MOBS || {})[t.ref.kind] || {}).name || '野怪';
+          GAME.ui.toast(res.killed ? ('💀 击杀 ' + dn) : ('🎯 ' + dn + ' ' + res.hp + '/' + res.hpMax));
+        }
+      } catch (eMT) { }
+      return res || { killed: false };
+    }
     var mg = (t && t.ref) ? t.ref : null;
     if (!mg || !mg.army) return { killed: false };
     var per = ((GAME.DATA && GAME.DATA.WEAPON_TUNE) || {}).killPerDmg || 12;
@@ -16084,6 +16202,18 @@ import './gltf.js';
     _scatterMeshes = []; _scatterByCi = {}; _scatterSkipped = 0;
     _plantSig = ''; _plantLeveled = {};
     if (plantRoot) { scene.remove(plantRoot); disposeTree(plantRoot); plantRoot = null; }
+    /* v158.82：换星球/换表面 → 野怪按新球重新生成（旧球的方向在新球上没有意义） */
+    if (_mobRoot) { scene.remove(_mobRoot); try { disposeTree(_mobRoot); } catch (eMR) { } _mobRoot = null; }
+    _mobMeshes = {};
+    try {
+      if (GAME.mobs) {
+        var _ms = (GAME.state && GAME.state.map && GAME.state.map.seed) || 1;
+        GAME.mobs.reset(_ms + 31);
+        /* 立刻重建模型（不等下一帧 tick）—— 换球后玩家可能第一时间就在跃迁遮罩外看，
+           拖一帧会出现"野怪空窗"（探针也按"rebuild 完就有 10 只"验）。 */
+        buildMobs();
+      }
+    } catch (eMR2) { }
   };
   /* ============================================================
    * v158.81 星际跃迁：多星系统的跨行星加载（老板「去往另外一个行星过程中，
