@@ -54117,6 +54117,70 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /陡上坡（背后是坡）/.test(pr) && /unit\.up\.v > unit\.flat\.v \+ 1\.0/.test(pr)
       && /v15867-A-uphill\.png/.test(pr);
   })(), 'p_surf_v15867 · 14 项');
+
+  /* ============================================================
+   * §652 v158.93 近地飞行的锯齿（老板「近地飞行时视野范围内的这个锯齿…
+   *   不要再出现锯齿。即使你不设置这个视野范围也比出现锯齿好」）
+   * ------------------------------------------------------------
+   * 两个硬缺口，各自都带**反向守卫**（改回旧写法立刻红）：
+   *   ① **渲染缓冲从来只有 CSS 像素**：`canvas.width = clientWidth` + `setPixelRatio(1)`
+   *      → dpr=1.5/2 的屏幕上是"先按 1× 采样、再放大到物理像素"，
+   *      4x MSAA 的边缘只剩 1 个 CSS 像素宽，放大后就是台阶。
+   *      （实测：dpr=1.5 时 cssW=1408 / bufW=1408 —— 一个多余样本都没有。）
+   *   ② **地平线是几何折线**，抗锯齿抹不掉：R=300 上 30m 高的地平线只有 √(2Rh)≈134m，
+   *      球面网格边长 5.6m → 一格张角 2.4°，1080p 上约 47 像素一段直线接一个转角。
+   *      加密到不显眼要 ×8 面数（8 万→65 万），不可接受 → 走大气透视（雾混向天空色）。
+   * 断言必须带**下限**：ss≥2、飞行态 k>0.9、地表 k<0.05 —— 否则"全关"也能通过。
+   * ============================================================ */
+  check('§652 近地飞行无锯齿：缓冲超采样 ≥2× + 地平线雾到地平线内 + 地表不启用', (function () {
+    var m = _m3d608;
+    /* ① 超采样：唯一出口、渲染处真按 ss 放大缓冲、降采样开高质量 */
+    /* v158.93：改成**函数声明**（ssaaOfPure / hazeTickPure）—— 这样才能被
+       "无 THREE 的早退分支"注册，门禁里真调的就是浏览器跑的那一份。 */
+    var ssFn = /function ssaaOfPure\(cw, ch\)/.test(m)
+      && /M\.ssaaOf = ssaaOfPure;/.test(m)
+      && /var ss = Math\.max\(base, Math\.min\(\+Mx\.SS_MAX \|\| 2\.5, dpr \* 1\.25\)\);/.test(m)
+      && /if \(ss > lim\) ss = Math\.max\(1\.25, lim\);/.test(m)
+      && /ssaaOf: ssaaOfPure, hazeTick: hazeTickPure/.test(m);   /* 早退分支也注册同一份 */
+    var ssUse = /var _bw93 = Math\.max\(1, Math\.round\(cw \* _ss93\)\)/.test(m)
+      && /R3\.setSize\(_bw93, _bh93, false\)/.test(m)
+      && /ctx\.imageSmoothingQuality = 'high'/.test(m)
+      && m.indexOf("R3.setSize(cw, ch, false); cam.aspect = cw / ch") < 0;   /* 反向：不许退回 CSS 像素缓冲 */
+    /* ② 雾：只在飞行态、远界落在地平线以内、色值是普通对象（绕开 sRGB 转换） */
+    var haze = /function hazeTickPure\(agl, dt\)/.test(m)
+      && /M\.hazeTick = hazeTickPure;/.test(m)
+      && /var dHor = Math\.sqrt\(2 \* R \* Math\.max\(1, a\)\);/.test(m)
+      && /fr = dHor \* 0\.92/.test(m)
+      && /var want = Mx\._surf \? 0 : \(1 - _ss\(60, 150, a\)\)/.test(m)
+      && /col: \{ value: \{ x: 10 \/ 255, y: 16 \/ 255, z: 32 \/ 255 \} \}/.test(m)
+      && /float _hz = smoothstep\(uHazeNear, uHazeFar, vFogD\) \* uHazeK;/.test(m)
+      && /uHzCol/.test(m);                                   /* 地表景物（草/树/岩石）同一条雾 */
+    var pr = _r608('.workbuddy/tools/probe/p_v15893_alias.js');
+    var probe = /v15893-/.test(pr) && /M\.flyTick/.test(pr);  /* 探针从飞行入口真跑 */
+    /* ③ 行为：真调纯函数（不依赖 THREE） */
+    var MM = (typeof G !== 'undefined' && G.map3d) ? G.map3d : null;
+    var beh = false, dbg = 'no map3d';
+    if (MM && typeof MM.ssaaOf === 'function' && typeof MM.hazeTick === 'function') {
+      var wasSurf = MM._surf, wasK = MM._hzKNow;
+      var ss = +MM.ssaaOf(1408, 787);
+      MM._surf = false; MM._hzKNow = null;
+      var fly = MM.hazeTick(30, 0);
+      MM._surf = true; MM._hzKNow = null;
+      var gnd = 1;
+      for (var iG = 0; iG < 80; iG++) gnd = MM.hazeTick(1.7, 0.05).k;
+      MM._surf = wasSurf; MM._hzKNow = wasK;
+      beh = (ss >= 2) && !!fly && fly.k > 0.9 && fly.near < fly.far && gnd < 0.05;
+      dbg = 'ss=' + ss + ' flyK=' + (fly && fly.k) + ' near/far=' + (fly && fly.near) + '/'
+        + (fly && fly.far) + ' gndK=' + gnd;
+    }
+    var okAll = ssFn && ssUse && haze && probe && beh;
+    if (!okAll && typeof console !== 'undefined' && console.log) {
+      console.log('   §652 dbg: ssFn=' + ssFn + ' ssUse=' + ssUse + ' haze=' + haze
+        + ' probe=' + probe + ' beh=' + beh + ' ' + dbg);
+    }
+    return okAll;
+  })(), 'ssaaOf≥2 · 飞行 k>0.9 · 地表 k<0.05');
+
 })();
 
 console.log('结果：' + PASS + ' 通过 / ' + FAIL + ' 失败'

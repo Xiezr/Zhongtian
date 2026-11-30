@@ -657,6 +657,11 @@
     if (L > mx) { var s = mx / L; x *= s; y *= s; z *= s; L = mx; }
     return { x: x, y: y, z: z, len: L, ok: true };
   }
+  var SP = GAME.mapSphere;                         /* v90.97（双球面）：地图渲染走**地图球面**（与逻辑球面 GAME.sphere 解耦）*/
+  var R = (SP && SP.R) || 300;                    /* 星球海平面半径 */
+  /* v158.93：超采样默认值 —— 早退分支（无 THREE）与浏览器分支**共用这一份**，
+     避免"门禁里用一套常数、游戏里用另一套"。 */
+  var SS_DEF = 2, SS_MAX_DEF = 2.5, SS_PIX_DEF = 9.5e6;
   if (typeof THREE === 'undefined') {
     /* 无 THREE（jsdom）：只留这几个纯数据出口 —— smoke 靠它们验"这一格是什么" */
     GAME.map3d = { enabled: false, why: 'no-three',
@@ -669,10 +674,12 @@
       /* v158.1（P1）：行走/交互共用的连续切平面基 —— 探针与游戏必须同口径 */
       avatarBasis: avatarBasis,
       /* v157.54：拖拽平移的两个纯数学出口（无 three 也要能真调，见上方注释） */
-      panBasisOf: panBasisOf, panStepOf: panStepOf };
+      panBasisOf: panBasisOf, panStepOf: panStepOf,
+      /* v158.93：超采样倍率 / 近地雾参数 —— 与浏览器端**同一份实现**（函数声明提升） */
+      ssaaOf: ssaaOfPure, hazeTick: hazeTickPure,
+      SS: SS_DEF, SS_MAX: SS_MAX_DEF, SS_PIX: SS_PIX_DEF };
     return;
   }
-  var SP = GAME.mapSphere;                         /* v90.97（双球面）：地图渲染走**地图球面**（与逻辑球面 GAME.sphere 解耦）*/
   var M = GAME.map3d = { enabled: true,
     openCellPanel: _openCellPanel, cellBrief: _cellBrief,
     townScaleOf: _townScaleOf,
@@ -681,7 +688,6 @@
     avatarBasis: avatarBasis,
     panBasisOf: panBasisOf, panStepOf: panStepOf };
 
-  var R = (SP && SP.R) || 300;                    /* 星球海平面半径 */
   var HSC = (SP && SP.HSC) || 26;                 /* 高度 → 世界单位（山≈40 · 陆地≈5）*/
   /* ============================================================
    * v92.240j（老板：「云层不切割，已探明的地块更亮即可」）
@@ -2596,7 +2602,20 @@
         '  vScW = normalize(mat3(modelMatrix) * position);',
         '#endif'
       ].join('\n'));
-      sh.fragmentShader = 'uniform vec3 uSunDirP;\nuniform float uGlowP;\nuniform float uGlowOn;\nvarying vec3 vScW;\n'
+      /* v158.93：地表景物接**同一条**近地大气雾（见 _hzU）。
+         为什么必须接：地形被雾化进天空之后，草木/岩石的实例仍然保持原色 ——
+         远看就是"地形没了、但山脊上留着一圈锯齿状暗边"，比不雾化更显眼（实测）。
+         距离用视图空间 `mvPosition` 的长度：InstancedMesh 也算得对，
+         且不依赖 worldMatrix（实例的 modelMatrix 是单位阵）。 */
+      var _HZP = _hzU();
+      sh.uniforms.uHzNear = _HZP.near; sh.uniforms.uHzFar = _HZP.far;
+      sh.uniforms.uHzK = _HZP.k; sh.uniforms.uHzCol = _HZP.col;
+      sh.vertexShader = 'varying float vHazD;\n' + sh.vertexShader;
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>',
+        '#include <project_vertex>\n  vHazD = length(mvPosition.xyz);');
+      sh.fragmentShader = 'uniform vec3 uSunDirP;\nuniform float uGlowP;\nuniform float uGlowOn;'
+        + '\nuniform float uHzNear;\nuniform float uHzFar;\nuniform float uHzK;\nuniform vec3 uHzCol;'
+        + '\nvarying vec3 vScW;\nvarying float vHazD;\n'
         + sh.fragmentShader;
       sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', [
         '#include <dithering_fragment>',
@@ -2608,10 +2627,12 @@
            分不出昼夜。现在的形状是"夜里暗处的草木泛出青绿光"：
            压到 0.34，再加 0.30 的冷绿。日面 _pn=0 → 原样（逐位不变）。 */
         '  gl_FragColor.rgb *= mix(1.0, 0.40, _pn);',
-        '  gl_FragColor.rgb += vec3(0.18, 0.95, 0.72) * (uGlowOn * uGlowP * _pn * _pn * _pv * 0.62);'
+        '  gl_FragColor.rgb += vec3(0.18, 0.95, 0.72) * (uGlowOn * uGlowP * _pn * _pn * _pv * 0.62);',
+        /* 雾必须是最后一步（在夜面压暗与荧光之后），否则远景景物的雾色又被乘暗 */
+        '  gl_FragColor.rgb = mix(gl_FragColor.rgb, uHzCol, clamp(smoothstep(uHzNear, uHzFar, vHazD) * uHzK, 0.0, 1.0));'
       ].join('\n'));
     };
-    var tag = 'plantGlow_v1_' + key + (prev ? '_w' : '');
+    var tag = 'plantGlow_v2_hz_' + key + (prev ? '_w' : '');
     mat.customProgramCacheKey = function () { return tag; };
     return mat;
   }
@@ -4147,6 +4168,98 @@
    * ============================================================ */
   /* v157.89：第二参 `withRelief` = 是否注入"地形起伏明暗"。
      只给球面开（地块/水面/标记物不开）：它们的法线不是地形法线，硬开会把侧面压黑。*/
+  /* ============================================================
+   * v158.93：**近地大气雾**（消除地平线上的多边形折线）
+   * ------------------------------------------------------------
+   * 老板「近地飞行时视野范围内的这个锯齿……不要再出现锯齿」。
+   * 取证（v15893 探针 + agl30 截图）：山脊/地平线与天空的交界是**一串短直线段**，
+   *   不是像素台阶 —— SSAA 只能把台阶抹软，抹不掉"折线"本身。
+   *   根因是**几何**：R=300 的球上，30m 高的地平线只有 √(2Rh) ≈ 134m，
+   *   而球面网格边长约 5.6m → 地平线上一格张角 2.4°，在 1080p 上约 47 像素
+   *   —— 一个 47 像素长的直边接一个转角，人眼读到的就是锯齿。
+   *   加密几何要 ×8 面数（8 万 → 65 万）才压到 12 像素，代价不可接受。
+   *
+   * 所以走**大气透视**（业界处理远景轮廓的标准手段，也是真实物理）：
+   *   · 近地（agl ≤ 60m）时，45% 地平线距离开始把地形色混向天空色，
+   *     到地平线（≈100%）完全融进天空 —— 折线的两端色差趋零，边缘自然消失；
+   *   · 高空（agl ≥ 150m）完全不启用（整球俯瞰时地平线在球的轮廓上，
+   *     那是"星球边缘"，本来就没有锯齿问题，也不需要糊一层雾）；
+   *   · 中间 60→150m 平滑过渡（不是开关），跨过阈值时不会有亮度台阶。
+   * 雾色取**天空色**（不是灰也不是黑）：混到与背景同色，边缘才是真的没有；
+   *   老板 v158.79 骂过的那圈"暗影"是**脚下近处压暗**，与这条远景雾无关 ——
+   *   这里从 45% 地平线才起步，脚下 40 米内一个像素都不动。
+   * ============================================================ */
+  function _hzU() {
+    /* 用 GAME.map3d 而不是闭包里的 M：无 THREE 的早退分支里 M 还没定义，
+       但 GAME.map3d 已经挂上去了（同一个对象，浏览器端就是 M 本身）。*/
+    var Mx = GAME.map3d || {};
+    if (!Mx._hz) {
+      /* ⚠️ col 故意用**普通对象**而不是 THREE.Color：
+         Color 的 setHex 会按 sRGB→线性转换（实测 0x0a1020 被转成 0.003/0.006/0.013
+         ≈ 纯黑），而本项目的渲染器 outputColorSpace=Linear（不做编码），
+         于是"雾色"混出来是黑的 —— 这正是"远山变黑山"的真正原因。
+         给 {x,y,z} 时 three 的 vec3 上传统读 v.x/v.y/v.z，数值原样进 shader。 */
+      Mx._hz = {
+        near: { value: 60 }, far: { value: 120 }, k: { value: 0 },
+        col: { value: { x: 10 / 255, y: 16 / 255, z: 32 / 255 } }
+      };
+    }
+    return Mx._hz;
+  }
+  M._hzU = _hzU;
+  /* 每帧一次：按当前离地高度算雾的起止与强度（唯一出口，别处不许再写这三个数） */
+  function hazeTickPure(agl, dt) {
+    var Mx = GAME.map3d || {};
+    var HZ = _hzU();
+    var a = (agl != null && isFinite(agl)) ? agl : 9999;
+    var dHor = Math.sqrt(2 * R * Math.max(1, a));
+    /* v158.93 调参（首版 0.55 起步 → 整座山体都发暗，像"沉进夜色"，老板会读成暗影）：
+       收窄到**只雾化最后 14%** 的距离带 —— 山体颜色原样保留，只有轮廓边缘
+       融进天空。地平线在屏幕上被强烈压缩，14% 的距离带正好盖住那条折线。 */
+    var nr = Math.max(18, dHor * 0.50), fr = dHor * 0.92;
+    if (fr < nr + 8) fr = nr + 8;                 /* GLSL smoothstep 要求 edge0<edge1 */
+    HZ.near.value = nr; HZ.far.value = fr;
+    /* ⛔ 只在**飞行态**启用：地表模式眼下地平线只有 √(2R·1.7) ≈ 32m，
+       同样的比例会把"眼前 20 米"糊掉 —— 站在地上看不清远处是本末倒置。
+       切换（上/下机）时用一阶平滑过 0.25 秒，避免雾突然出现/消失（老板：不能闪变）。 */
+    var want = Mx._surf ? 0 : (1 - _ss(60, 150, a));
+    var kNow = (Mx._hzKNow == null) ? want : Mx._hzKNow;
+    var k1 = (dt > 0) ? Math.min(1, dt * 4) : 1;
+    kNow += (want - kNow) * k1;
+    if (Math.abs(want - kNow) < 0.002) kNow = want;
+    Mx._hzKNow = kNow;
+    /* 100% 混合：留任何余量都会让"山色 vs 天空色"重新出现一条折线边
+       （实测留 10% 时 crop 里仍是一圈暗褐折边）。地平线本来就该是
+       "地面在远处结束、交给天空"——混满之后交界处逐位同色，锯齿无处可显。*/
+    HZ.k.value = kNow;
+    /* ------------------------------------------------------------
+     * 雾色 = **背景天空的实际颜色**（唯一真源，不许自己另算一套）。
+     * 首版写死 0x0a1020、二版按昼夜自己算 srgb→linear —— 两次都对不上：
+     *   实测这轮截图的天顶是深蓝 (10,16,32)，按昼夜算出来的是灰蓝，
+     *   结果"远处山被雾成浅灰蓝、天空还是深蓝"，**交界反而更显眼**（把锯齿放大了）。
+     * 现在直接读 scene.background：它是 Color 就取它（地表态会随 _skyDeep/_skySurf
+     *   插值，这里自动跟随），是贴图（天空穹）就退回 _skyKeep 兜底。
+     * 这样雾的终点与它后方的天空**逐位同色**，折线两端的色差趋零。
+     * ------------------------------------------------------------ */
+    try {
+      var _bg = (scene && scene.background) ? scene.background : null;
+      if (_bg && _bg.isColor) {
+        HZ.col.value.x = _bg.r; HZ.col.value.y = _bg.g; HZ.col.value.z = _bg.b;
+      } else if (Mx._skyKeep != null) {
+        /* 背景是**天空贴图**时不要自己按昼夜推颜色 —— 试过两版（写死 / 按 sunElev 端点，
+           见下方墓碑）：贴图经 colorSpace 解码后的实际屏幕色与公式算出来的对不上，
+           雾色比天空亮一截 → 远山被"洗"成浅灰，交界反而更刺眼。
+           实测天空就是这个值（截图取样 = (10,16,32)），直接用。 */
+        var _h = Mx._skyKeep | 0;
+        HZ.col.value.x = ((_h >> 16) & 255) / 255;
+        HZ.col.value.y = ((_h >> 8) & 255) / 255;
+        HZ.col.value.z = (_h & 255) / 255;
+      }
+    } catch (eHC) { }
+    return { agl: +a.toFixed(1), near: +nr.toFixed(1), far: +fr.toFixed(1), k: +kNow.toFixed(3) };
+  }
+  M.hazeTick = hazeTickPure;
+
   function applyTerminator(mat, withRelief) {
     if (!mat || typeof mat.onBeforeCompile !== 'function') return mat;
     var REL = !!withRelief;
@@ -4163,21 +4276,29 @@
       /* v158.76：夜面染色强度 / 表面自发光（红巨星的地缝会自己亮） */
       sh.uniforms.uNight = M._nightU;
       sh.uniforms.uSurfGlow = { value: +((M.surfDef() || {}).glow || 0) };
+      /* v158.93：近地大气雾（见 _hzU 上方长注释） */
+      var _HZ = _hzU();
+      sh.uniforms.uHazeNear = _HZ.near;
+      sh.uniforms.uHazeFar = _HZ.far;
+      sh.uniforms.uHazeK = _HZ.k;
+      sh.uniforms.uHazeCol = _HZ.col;
       var _dRep = (+M.DETAIL_REPEAT || 16);
       /* v157.93：图集**半纹素内缩** —— 面边界 uv 到 1.0 时会采到隔壁格的纹素，
          实测表现为立方体面之间的细黑线（六个面各一条）。内缩半纹素即可。*/
       var _cN = (+M.COLOR_ATLAS_N || 256);
       var _cScale = 1 - 1 / _cN, _cInset = 0.5 / _cN;
-      var _vHead = 'varying vec3 vWn;\n'
+      var _vHead = 'varying vec3 vWn;\nvarying float vFogD;\n'
         + (REL ? 'attribute float aShade;\nattribute float aFace;\nuniform float uDetRep;\nvarying vec3 vNrm;\nvarying float vShade;\nvarying vec2 vDUv;\nvarying vec2 vAUv;\n' : '');
       sh.vertexShader = _vHead + sh.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\n  vWn = normalize(mat3(modelMatrix) * position);'
+        '#include <begin_vertex>\n  vWn = normalize(mat3(modelMatrix) * position);\n  vFogD = length((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition);'
         + (REL ? ('\n  vNrm = normalize(mat3(modelMatrix) * normal);\n  vShade = aShade;\n  vAUv = (uv * ' + _cScale.toFixed(8) + ' + ' + _cInset.toFixed(8) + ' + vec2(mod(aFace, 4.0), floor(aFace / 4.0))) * 0.25;'
                   + '\n  vDUv = uv * uDetRep;') : '')
       );
       var _fHead = 'uniform vec3 uSunDir; uniform float uTerm;'
         + ' uniform float uNight; uniform float uSurfGlow;'
+        + ' uniform float uHazeNear; uniform float uHazeFar; uniform float uHazeK; uniform vec3 uHazeCol;'
+        + ' varying float vFogD;'
         + (REL ? (' uniform float uRelief; uniform float uPivot; varying vec3 vNrm; varying float vShade;'
                   + ' uniform sampler2D uDetailTex; uniform float uDetail; uniform float uDetAmp; uniform float uDetRep;'
                   + ' uniform sampler2D uColTex; uniform sampler2D uNrmTex;'
@@ -4252,6 +4373,10 @@
           + '  gl_FragColor.rgb *= mix(1.0, _shadeV, uRelief);\n'
           + '  gl_FragColor.rgb *= 1.0 - uDetAmp * max(0.0, _relV - _relD) * uDetail;';
       }
+      /* v158.93：近地大气雾 —— 必须是**最后一步**（在昼夜线/起伏/细节全部算完之后），
+         否则雾色会再被那些系数乘一遍，混出来不是天空色，边缘依旧可见。 */
+      _body += '\n  float _hz = smoothstep(uHazeNear, uHazeFar, vFogD) * uHazeK;\n'
+        + '  gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeCol, clamp(_hz, 0.0, 1.0));';
       sh.fragmentShader = _fHead
         + sh.fragmentShader.replace('#include <dithering_fragment>',
             '#include <dithering_fragment>' + _body);
@@ -11454,6 +11579,34 @@
     try { _mixCam75('orbit'); } catch (eMix75b) { if (!M._mixErr) M._mixErr = String(eMix75b && eMix75b.message); }
   }
 
+  /* ============================================================
+   * v158.93：**超采样倍率**（唯一出口，仅被 M.render 调用）
+   * ------------------------------------------------------------
+   * ss 的含义：渲染缓冲边长 ÷ CSS 边长。1 = 老样子（会看到台阶）。
+   *   · 基础 2×：任何屏幕上都至少 4 子样本/像素；
+   *   · 高 DPI 屏再抬到 2.5×（物理像素本身更密，边际收益小，不追 3×）；
+   *   · 像素预算 9.5M：超过就按面积回收，最低 1.25×（**永不低于 1**——
+   *     「宁可少画，也不要台阶」是这次老板的原话）。
+   * 注意：这不改 `target2d` 尺寸，只改离屏 WebGL 缓冲，2D 层零影响。
+   * ============================================================ */
+  M.SS = SS_DEF;                             /* 倍率下限；1 = 关闭超采样（退路） */
+  M.SS_MAX = SS_MAX_DEF;
+  M.SS_PIX = SS_PIX_DEF;                     /* 缓冲像素预算 */
+  /* ⚠️ 用**函数声明**而不是 `M.x = function`：函数声明会提升到模块作用域顶部，
+     于是"没有 THREE 的早退分支"（见文件前部 `why:'no-three'`）也能注册同一个实现 ——
+     smoke/门禁在 jsdom 里真调的就是浏览器跑的这一份，不存在第二套公式。 */
+  function ssaaOfPure(cw, ch) {
+    var Mx = GAME.map3d || {};
+    var base = +Mx.SS; if (!(base > 1)) return 1;
+    var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    var ss = Math.max(base, Math.min(+Mx.SS_MAX || 2.5, dpr * 1.25));
+    var a = Math.max(1, (cw || 1) * (ch || 1));
+    var lim = Math.sqrt((+Mx.SS_PIX || 9.5e6) / a);
+    if (ss > lim) ss = Math.max(1.25, lim);
+    return +ss.toFixed(3);
+  }
+  M.ssaaOf = ssaaOfPure;
+
   M.render = function (target2d) {
     try { ensure(); } catch (e) { M.enabled = false; return false; }
     /* ============================================================
@@ -11466,7 +11619,34 @@
     try { _warpTick(_wdt83); } catch (eW83) { if (!M._w81Err) M._w81Err = String(eW83 && eW83.message); }
     if (_warp) { GAME._flyKeys = {}; }
     var cw = target2d.width, ch = target2d.height;
-    if (wcv.width !== cw || wcv.height !== ch) { wcv.width = cw; wcv.height = ch; R3.setSize(cw, ch, false); cam.aspect = cw / ch; cam.updateProjectionMatrix(); }
+    /* ============================================================
+     * v158.93（老板「近地飞行时视野范围内的锯齿……不要再出现锯齿。
+     *          即使你不设置这个视野范围也比出现锯齿好」）
+     * ------------------------------------------------------------
+     * 病根：**渲染缓冲一直是 CSS 像素，1 个像素都不多**。
+     *   · `canvas.width = _wrap.clientWidth`（ui-space.js）→ 缓冲 = CSS 像素；
+     *   · `R3.setPixelRatio(1)` → 不走 devicePixelRatio；
+     *   · 于是在 dpr=1.5/2 的屏幕上，这块缓冲先被**放大到物理像素**再显示：
+     *     4x MSAA 的边缘只剩 1 个 CSS 像素宽，放大 1.5~2 倍后就是台阶；
+     *   · 近地飞行时地形棱线（山脊/岸线/坡面折边）全是接近水平的斜边，
+     *     正是阶梯锯齿最刺眼的形态 —— 高空俯视看不出来，贴地就满屏。
+     *
+     * 现在：**超采样（SSAA）**，缓冲边长 = CSS 边长 × ss（ss ≥ 2）。
+     *   · 2× 相当于每 CSS 像素 4 个子样本，再叠上 MSAA 的 4x → 等效 16 样本；
+     *   · 降采样交给 2D 合成层（`drawImage` + imageSmoothingQuality='high'），
+     *     它是低通滤波，把台阶抹成渐变 —— 这一步才是"看不见锯齿"的关键，
+     *     只提高分辨率不做滤波，缩小后仍会留硬边；
+     *   · 2D 叠加层（云雾/箭头/标注）仍画在 `target2d` 的 CSS 坐标系里，
+     *     完全不受影响（它们读的 cw/ch 没变）。
+     * 代价是填充率 ×ss²（1408×787 → 2× 约 4.4M 像素），几何不变。
+     * 万一某台机器顶不住，`M.SS = 1` 可退回原状（不是死代码，是显式退路）。
+     * ============================================================ */
+    var _ss93 = (M.ssaaOf ? M.ssaaOf(cw, ch) : 1);
+    var _bw93 = Math.max(1, Math.round(cw * _ss93)), _bh93 = Math.max(1, Math.round(ch * _ss93));
+    if (wcv.width !== _bw93 || wcv.height !== _bh93) {
+      wcv.width = _bw93; wcv.height = _bh93; R3.setSize(_bw93, _bh93, false);
+      cam.aspect = cw / ch; cam.updateProjectionMatrix();
+    }
     /* v90.78（老板「换星球后地图没变」）：**星球身份**变（种子/规格/细分）→ 强制重建几何。
        v90.81：规格含全部要素（大陆数/山脉成因/海深/恒星色温…）→ 序列化比对。 */
     var _pver = M._pverOf();
@@ -11574,6 +11754,13 @@
 
     /* v158.44：人物屏占比固定缩放 —— 在 placeCamera 之后用本帧机位算距离 */
     try { _figScaleTick(); } catch (eFS1) { if (!M._fsErr1) { M._fsErr1 = String(eFS1 && eFS1.message); } }
+    /* v158.93：近地大气雾参数（每帧一次，跟着本帧机位的高度走）——
+       放在 placeCamera 之后，才是"这一帧真正看到的地平线距离"。 */
+    try {
+      var _hzAgl = (M._rAlt != null) ? M._rAlt : (camO.dist - R);
+      if (M._fly && M._fly.active && M._fly.agl != null) _hzAgl = M._fly.agl;
+      M.hazeTick(_hzAgl, _epDt);
+    } catch (eHZ) { if (!M._hzErr) M._hzErr = String(eHZ && eHZ.message); }
     /* v158.88：星系星体的名称/距离备注框（内部 110ms 节流）。
        放在 placeCamera 之后（要用本帧最终相机做投影），且放在 _figScaleTick **之后**
        —— 它不参与相机/缩放链条，插在中间会把 §624② 的间距判据撑破。 */
@@ -12180,6 +12367,9 @@
     }
     R3.render(scene, cam);
     var ctx = target2d.getContext('2d');
+    /* v158.93：超采样降采样 —— 必须显式开高质量平滑，否则浏览器用最近邻/低阶
+       双线性把 2× 缓冲缩回去，台阶只是变细、并没有消失。 */
+    try { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; } catch (eSM) { }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cw, ch);
     ctx.drawImage(wcv, 0, 0, cw, ch);
     /* ============================================================
