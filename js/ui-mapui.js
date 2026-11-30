@@ -1979,16 +1979,17 @@ import './ui.js';
 
     var ro = data.readout || {};
     var line1, line2;
+    /* v158.92：与飞行 HUD 同一口径 —— 去图标、去「球心」（调试量，不改变决策）。
+       小地图底下只留一行：速度 + 离地。 */
     if (mode === 'space') {
-      line1 = '🚀 ' + Math.round(ro.spd || 0) + ' m/s';
-      line2 = '🌍 离地 ' + Math.round((data.planet && data.planet.alt) || 0)
-        + ' m · 球心 ' + Math.round(ro.range || 0) + ' m';
+      line1 = Math.round(ro.spd || 0) + ' m/s';
+      line2 = '离地 ' + Math.round((data.planet && data.planet.alt) || 0) + ' m';
     } else if (mode === 'fly') {
-      line1 = '🚀 ' + Math.round(ro.spd || 0) + ' m/s · 离地 ' + Math.round(ro.alt || 0) + ' m';
-      line2 = '📍 量程 ' + Math.round(data.range || 0) + ' m';
+      line1 = Math.round(ro.spd || 0) + ' m/s';
+      line2 = '离地 ' + Math.round(ro.alt || 0) + ' m';
     } else {
-      line1 = '🚶 步行 · ' + Math.round(ro.spd || 0) + ' m/s';
-      line2 = '📍 量程 ' + Math.round(data.range || 0) + ' m';
+      line1 = '步行 · ' + Math.round(ro.spd || 0) + ' m/s';
+      line2 = '';
     }
     el.innerHTML = (_big
       ? ('<div style="font-size:13px;font-weight:800;color:#9fe8ff;padding:2px 6px 4px;">'
@@ -2128,29 +2129,25 @@ import './ui.js';
         + '<circle cx="' + _cx.toFixed(1) + '" cy="' + _cy.toFixed(1) + '" r="5" '
         + 'fill="#ffb648" stroke="#fff0c8" stroke-width="1.2"/>'
         + '</svg>'
+        /* ============================================================
+         * v158.92（老板「这个飞行控制这个弹窗这个示意，又是一个占据用户心智、
+         *   占据屏幕的绝佳反例……如果操纵手感好，根本不需要这些垃圾的提示」）
+         * ------------------------------------------------------------
+         * 原来这里三行：方位/离地/半径、机头夹角/横滚、升降率/姿态角。
+         * 六个数字里，玩家驾驶时真正要的只有两个：**朝哪、多高**。
+         * 其余四个（半径、机头夹角、横滚角、俯仰角）是调试量 —— 它们不改变
+         * 任何操作决策，只占眼睛。全部删除，压成一行。
+         * 下沉/爬升也不印：手感对了，玩家自己看得见在掉高度。
+         * ============================================================ */
         + '<div style="line-height:1.6;">'
-        + '<div style="color:#ffcf7a;">🌍 星球 ' + U.escape(nav.dir8 + _um)
-        + ' · 离地 ' + U.escape(String(Math.round(nav.alt)))
-        + ' m · 球心 ' + U.escape(String(Math.round(nav.range))) + ' m</div>'
-        + '<div style="opacity:.7;font-size:12px;">机头→星球 '
-        + U.escape(String(Math.round(nav.toward)))
-        + '° · 横滚 ' + U.escape(String(Math.round(nav.bank))) + '°</div>'
-        /* v158.57：把"为什么在掉高度"直接印出来 —— 平飞时引力会让高度缓慢
-           下降，玩家看得见下沉率就不会以为操控坏了。 */
-        + '<div style="opacity:.7;font-size:12px;">↕ '
-        + (function (sk) {
-          if (sk > 0.06) return '下沉 ' + sk.toFixed(1);
-          if (sk < -0.06) return '爬升 ' + (-sk).toFixed(1);
-          return '持平 0.0';
-        })(Number(nav.sink) || 0)
-        + ' m/s · 仰角 ' + ((Number(nav.pitch) || 0) >= 0 ? '+' : '')
-        + U.escape(String(Math.round(Number(nav.pitch) || 0))) + '°</div>'
+        + '<div style="color:#ffcf7a;">星球 ' + U.escape(nav.dir8 + _um)
+        + ' · 离地 ' + U.escape(String(Math.round(nav.alt))) + ' m</div>'
         + '</div></div>';
     }
     /* v158.63（规则变更）：起降键从空格改 **R**；登机/下机归 **F**；
        A/D 是**转向**（v158.58 起就不是横滚了，文案一直没跟上）。
        boarded 是新中间态：人在机上、输入冻结，必须按 R 才能升空。 */
-    el.innerHTML = '<div><span style="opacity:.9;">🚀 空天战舰 · </span>'
+    el.innerHTML = '<div><span style="opacity:.9;">空天战舰 · </span>'
       + U.escape(String(_sp)) + ' m/s · ' + (v >= 0 ? '推进' : '倒飞')
       + (nav && nav.phase === 'takeoff' ? ' · <span style="color:#ffd479;">起飞中</span>'
         : (nav && nav.phase === 'landing' ? ' · <span style="color:#ffd479;">降落中</span>'
@@ -2165,38 +2162,27 @@ import './ui.js';
       + (function () {
         var f = (GAME.map3d && GAME.map3d._fly) || {};
         var z = f.zone || 'ground';
-        /* v158.71：撞到第一宇宙速度要**明说** —— 按 Q 没反应不是键坏了，是到顶了。 */
-        var _cap = f.capHit
-          ? '<div style="margin-top:2px;color:#ffd479;">⚡ 已达第一宇宙速度 '
-            + Math.round((GAME.map3d && GAME.map3d.FLY_MAX) || 80)
-            + ' m/s · 不会再快（引力范围边界）</div>' : '';
+        /* v158.92：第一宇宙速度、定高锁、相机档位三行全部删除 ——
+           老板「如果操纵手感好，根本不需要这些垃圾的提示。目前这些提示也并没有
+           发生任何作用」。它们不改变任何操作决策，只占眼睛和屏幕。
+           （速度到顶时 HUD 的数字本身就是证据，不需要再写一句解释。） */
+        var _cap = '';
         /* v158.72：定高定速巡航要明说 —— 否则玩家看不出"为什么加速高度不涨了" */
         /* v158.83：定高行同样不能低于禁飞区下限（与"目标高度"同一个口径） */
         var _lkShow = (f.lockAgl || 0);
         if ((f.floor || 0) > 0 && (f.floorOn || f.floorHold) && _lkShow < (f.floor || 0)) _lkShow = f.floor;
-        var _lock = f.cruiseLock
-          ? '<div style="margin-top:2px;color:#9fe8ff;">🔒 定高定速巡航 · 高度 '
-            + Math.round(_lkShow) + ' m（W/S 抬头低头才改高度）</div>' : '';
-        /* v158.85：相机距离档位要**常驻可见** —— 老板要"多套模式"，
-           不给读数的话玩家按了 C 也不知道自己在哪一档。 */
-        var _camStep = (f.camStep == null) ? 1 : (f.camStep | 0);
-        var _camMode = (GAME.map3d && GAME.map3d.CAM_DIST_MODES && GAME.map3d.CAM_DIST_MODES[_camStep])
-          || { name: '中距离' };
-        /* v158.87：相机现在有**独立姿态**（camRig），HUD 必须说清自己是哪一态 ——
-           否则玩家拖过之后不知道"为什么机头转了画面不跟"，会当成坏了。 */
-        var _rig87 = (GAME.map3d && GAME.map3d.camRig) || null;
-        var _camFree87 = !!(_rig87 && _rig87.free);
-        var _camLine = '<div style="margin-top:2px;color:#9fb0c0;">📷 相机 · '
-          + _camMode.name + ' · '
-          + (_camFree87 ? '<span style="color:#8dffb0;">自由</span>'
-                        : '<span style="color:#9fe8ff;">跟随</span>')
-          + '（C 距离 · 右拖转视角 · Z 回正）</div>';
+        var _lock = '';      /* v158.92：定高锁提示删除（同上） */
+        /* v158.92：相机档位/自由态那行也删除 —— C 键按下去有 toast 回执，
+           不需要一条常驻说明。HUD 只留"我在哪、多高"。 */
+        var _camLine = '';
         if (z === 'space') {
-          return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
-            + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
-            + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-            + '</div>' + _camLine + _cap + _lock;
+          /* v158.92：太空区那行（含"高度上限 3600m"）删除 —— 常量和分区名
+             不改变任何操作决策。只保留"导航中"这种**正在发生**的状态。 */
+          return (f.goto
+            ? '<div style="margin-top:3px;color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + ' m</div>'
+            : '') + _flLine0();
         }
+        function _flLine0() { return ''; }
         /* v158.79：禁飞区要**明说**（红-E4 读数不骗人）——
            被抬升时给"已抬升"，没被抬也常驻一行"禁飞区 ≥ xx m"，
            否则玩家不知道自己为什么压不下去。 */
@@ -2211,16 +2197,24 @@ import './ui.js';
           ? '<div style="margin-top:2px;color:' + (f.floorOn ? '#ffd479' : '#9fb0c0') + ';">'
             + '🛡 禁飞区 · 最低离地 ' + Math.round(_fl) + ' m'
             + (f.floorOn ? ' · 已自动抬升' : '') + '</div>' : '';
-        return '<div style="margin-top:4px;color:#8dffb0;">🌍 近地区 · 目标高度 '
-          + Math.round(wa) + ' m'
-          + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
-          + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-          + '</div>' + _flLine + _camLine + _cap + _lock;
+        /* v158.92：「目标高度 / 坡度」删除 —— 玩家要的是"我现在多高"（上面那行
+           已经有离地读数），不是系统心里的目标值。只保留两件**正在发生**的事：
+           禁飞区抬升（解释为什么压不下去）、导航中（目的地与剩余距离）。 */
+        return (f.goto
+          ? '<div style="margin-top:3px;color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + ' m</div>'
+          : '') + _flLine + _camLine + _cap + _lock;
       })()
-      + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      /* v158.87：键位说明按**当前真实键位**写（上一版还留着 v158.72 的
-         「W/S 抬头低头」，而 W/S 已改油门 —— 说明文字骗人比不写更坏）。 */
-      + 'Q/E 加速减速 · W/S 上下 · A/D 左右 · 右键 转视角 · Z 回正 · G 回本城 · R 起降 · F 上下机</div>';
+      /* ============================================================
+       * v158.92（老板「这又是一个占据用户心智、占据屏幕的绝佳反例。
+       *   我说了控制设置放在哪里，我也没有说过。我有没有说过？说过却没有实现」）
+       * ------------------------------------------------------------
+       * 说过 —— v158.73 原话：「在设置里给一个按钮+弹窗，进行操纵提醒和设置」。
+       * 而且 v158.73 的交付里明写「数据只来自 GAME.KEYMAP，**不手写第二份**」。
+       * 我却在这里又手写了一份键位文案（还写错过两轮），既违背"提示只放设置页"，
+       * 又造出了 KEYMAP 之外的第二套来源。
+       * 现在：HUD 一个字的键位都不印，全部回设置页「操作提醒」弹窗（读 KEYMAP）。
+       * ============================================================ */
+      ;
     el.style.display = 'block';
     return el;
   };
