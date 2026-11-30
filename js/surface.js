@@ -89,6 +89,10 @@
       id: 'terran', name: '类地', icon: '🌍',
       water: true, life: true, glow: 0, islands: false,
       tint: [1, 1, 1],
+      /* v158.79 禁飞区：巡航态最低离地（米）。经验值，不是物理量 ——
+         取值目标只有两个：① 低空掠过山坡时不要贴着地形起伏；
+         ② 不能高到看不见地面细节（老板「这个下限也不能太高」）。 */
+      floor: 40,
       note: '海陆山俱全，草木正常生长 —— 老家的样子',
       elev: function () { return null; }      /* null = 交给 sphere 原公式 */
     },
@@ -98,6 +102,7 @@
       id: 'ocean', name: '水世界', icon: '🌊',
       water: true, life: true, glow: 0, islands: false,
       tint: [0.80, 1.00, 1.18],
+      floor: 32,                       /* 水世界起伏小，40 会显得"悬在天上" */
       note: '几乎没有大陆，只有岛链；水面占绝对多数，船比车有用',
       elev: function (d, ctx) {
         var sd = ctx.seed;
@@ -119,6 +124,7 @@
       id: 'barren', name: '荒漠岩球', icon: '🏜',
       water: false, life: false, glow: 0, islands: false,
       tint: [1.26, 0.96, 0.70],
+      floor: 45,                       /* 岩脊高差大，兜底要高一点才不"爬坡" */
       note: '没有水也没有植被；只有岩脊与风蚀沟，昼夜温差极大',
       elev: function (d, ctx) {
         var sd = ctx.seed;
@@ -134,6 +140,7 @@
       id: 'star', name: '红巨星残骸', icon: '☀',
       water: false, life: false, glow: 0.85, islands: false,
       tint: [1.62, 0.66, 0.36],
+      floor: 50,                       /* 岩浆壳裂谷深，贴太近读不出"壳" */
       note: '冷却中的红巨星：地表是裂开的岩浆壳，夜面自己发暗红的光',
       elev: function (d, ctx) {
         var sd = ctx.seed;
@@ -151,6 +158,7 @@
       id: 'float', name: '悬浮群岛', icon: '🪨',
       water: false, life: true, glow: 0.10, islands: true,
       tint: [0.88, 1.02, 1.16],
+      floor: 55,                       /* 台地之间是深沟：下限低了等于在沟里穿行 */
       note: '重力异常：地面碎成一块块台地，头顶还浮着一层空岛',
       elev: function (d, ctx) {
         var sd = ctx.seed;
@@ -193,6 +201,24 @@
     return S.ofPlanet(o && o.PLANET);
   };
   S.currentKind = function () { return S.current().id; };
+
+  /* ============================================================
+   * v158.79 禁飞区（老板「为每个星球设置禁飞区，就是飞行高度有下限」）
+   * ------------------------------------------------------------
+   * 每颗星球一个**最低巡航离地高度**（米，经验值）。语义：
+   *   · 巡航态（phase=cruise）离地低于它 → 平滑抬升到它；
+   *   · 巡航态**只升不降** → 航线不被山坡带得上上下下；
+   *   · 起飞 / 降落 / 进入地表**完全不受限**（老板「不影响降落的下限」）。
+   * 优先级：星球参数 `PLANET.flyFloor` > 表面默认 `kind.floor` > 0（关闭）。
+   * 0 或负数 = 这颗球没有禁飞区（探针/关卡可用）。
+   * ============================================================ */
+  S.floorOf = function (sp) {
+    var o = sp || GAME.mapSphere || GAME.sphere || null;
+    var P = (o && o.PLANET) || {};
+    if (P.flyFloor != null && isFinite(P.flyFloor)) return +P.flyFloor;
+    var k = S.ofPlanet(P);
+    return (k && isFinite(k.floor)) ? +k.floor : 0;
+  };
 
   /* 地面高程：只有非类地会真的算；类地返回 null 让调用方走原公式 */
   S.elev = function (d, ctx) {

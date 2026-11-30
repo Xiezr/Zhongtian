@@ -53646,6 +53646,51 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), 'p_v15878 · 17 项 · 台账 39 条');
 
   /* ============================================================
+   * §642 v158.79 禁飞区 + 水面抖动
+   * ------------------------------------------------------------
+   * 老板：「为每个星球设置禁飞区，就是飞行高度有下限。但不影响降落的下限……
+   *   主要是使其航线不要起伏太大」／「目前视野周围还是有一圈这个暗影」
+   *
+   * 这一组守三件事（都不读产品行为，读**声明与文档**，行为由 p_v15879 验）：
+   *   ① 五种表面都声明了 floor，且在 25~60 的经验值域内；
+   *   ② 出口唯一：`M.flyFloor()` 与 `surface.floorOf()` 都存在；
+   *   ③ 水面片元带抖动（8bit 色阶带 = 那一圈暗影，修法是 dither）。
+   * 为什么 ① 要在 smoke 里：新加一种表面时最容易漏掉 floor，
+   *   漏了就会静默回落到 0（= 没有禁飞区），玩家只看到"这颗球特别贴地"。
+   * ============================================================ */
+  check('§642 禁飞区：五种表面都有 floor（25~60）· 出口唯一 · 水面片剂带抖动', (function () {
+    var sv = _r608('js/surface.js');
+    var m3 = _r608('js/map3d.js');
+    var kinds = ['terran', 'ocean', 'barren', 'star', 'float'];
+    var floors = (sv.match(/floor:\s*\d+/g) || []);
+    var inRange = floors.length >= kinds.length
+      && floors.every(function (s) {
+        var v = +(s.split(':')[1]);
+        return v >= 25 && v <= 60;
+      });
+    var api = sv.indexOf('S.floorOf = function') >= 0
+      && m3.indexOf('M.flyFloor = function') >= 0;
+    /* 抖动：两路哈希 + 1/255 偏移（单路 sin 哈希会出规律网纹，不许回调） */
+    var dither = m3.indexOf('43758.5453') >= 0
+      && m3.indexOf('24634.6345') >= 0
+      && m3.indexOf(') / 255.0;') >= 0;
+    /* 只升不降必须换算绝对半径 —— 直接拿离地量取 max 是错的 */
+    var ratchet = m3.indexOf('var _rKeep = Math.max(_holdR, _terr + _newAgl);') >= 0;
+    return floors.length >= kinds.length && inRange && api && dither && ratchet;
+  })(), '五种 floor · flyFloor/floorOf · dither · 只升不降走绝对半径');
+
+  check('§642b 禁飞区规范与验收条目在册（飞行规范 §十四 · 验收清单 §十五）', (function () {
+    var fly = _r608('docs/飞行控制规范.md');
+    var acc = _r608('docs/玩家体验验收清单.md');
+    var pr = _r608('.workbuddy/tools/probe/p_v15879.js');
+    return fly.indexOf('## 十四、禁飞区') >= 0
+      && fly.indexOf('不影响降落') >= 0
+      && acc.indexOf('## 十五、v158.79 新增/变更条目') >= 0
+      && pr.indexOf('A2 贴着地面巡航') >= 0
+      && pr.indexOf('B1 水面片元在量化前加抖动') >= 0;
+  })(), '规范 §十四 · 清单 §十五 · p_v15879 两条关键判据');
+
+  /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）
    * ------------------------------------------------------------
    *   ① 左键点地不再选方向，位移唯一来源 = WASD；

@@ -17968,11 +17968,19 @@ import './ui.js';
             + '</div>' + _cap + _lock;
         }
         var wa = (f.wantAgl || 0);
+        /* v158.79：禁飞区要**明说**（红-E4 读数不骗人）——
+           被抬升时给"已抬升"，没被抬也常驻一行"禁飞区 ≥ xx m"，
+           否则玩家不知道自己为什么压不下去。 */
+        var _fl = (f.floor || 0);
+        var _flLine = _fl > 0
+          ? '<div style="margin-top:2px;color:' + (f.floorOn ? '#ffd479' : '#9fb0c0') + ';">'
+            + '🛡 禁飞区 · 最低离地 ' + Math.round(_fl) + ' m'
+            + (f.floorOn ? ' · 已自动抬升' : '') + '</div>' : '';
         return '<div style="margin-top:4px;color:#8dffb0;">🌍 近地区 · 目标高度 '
           + Math.round(wa) + ' m'
           + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
           + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-          + '</div>' + _cap + _lock;
+          + '</div>' + _flLine + _cap + _lock;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
       + 'Q/E 加速减速 · W/S 抬头低头 · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
