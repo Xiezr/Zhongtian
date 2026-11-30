@@ -533,7 +533,8 @@ import './gltf.js';
          所以从 100~200 米俯瞰时，头顶那层 fbm 云正好盖在海面上 —— 就是老板截图里
          那片"雾状色斑"。高空看整球时云是观感加分，贴近看地面时云就是脏。
          口径：agl 120→380 米线性 0→1（远景满云，中近景只剩 8% 均匀底雾）。 */
-      uniforms: { uTime: { value: 0 }, uFade: { value: 1 }, uIn: { value: 0 }, uClean: { value: 1 } },
+      uniforms: { uTime: { value: 0 }, uFade: { value: 1 }, uIn: { value: 0 }, uClean: { value: 1 },
+        uSunDirW: { value: M._sunDir || new THREE.Vector3(0, 1, 0) } },
       vertexShader: [
         'varying vec3 vP;',
         'varying vec3 vN;',
@@ -547,7 +548,7 @@ import './gltf.js';
         '}'
       ].join('\n'),
       fragmentShader: [
-        'uniform float uTime; uniform float uFade; uniform float uIn; uniform float uClean;',
+        'uniform float uTime; uniform float uFade; uniform float uIn; uniform float uClean; uniform vec3 uSunDirW;',
         'varying vec3 vP; varying vec3 vN; varying vec3 vW;',
         'float h31(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }',
         'float n31(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);',
@@ -596,7 +597,13 @@ import './gltf.js';
         '  float dens2 = dens * uClean;',
         '  float a = (dens2 * cloudMask * 0.92 + 0.08) * edge * ' + atmA().toFixed(3) + ' * uFade * (1.0 + uIn * 1.35);',
         '  if (a > 1.0) a = 1.0;',
-        '  vec3 col = mix(vec3(0.76, 0.80, 0.87), vec3(0.98, 0.99, 1.0), dens2);',
+        /* v158.80（老板「恒星光线逻辑，白天黑夜完善」）：云也要吃太阳。
+           原来不管昼夜都是一层纯白 —— 夜里那层白就是"天上有块亮布"。
+           现在按法线·太阳方向给 0.22~1.0 的亮度，夜面再往冷蓝偏一点。 */
+        '  float _csd = dot(normalize(vN), normalize(uSunDirW));',
+        '  float _clit = 0.22 + 0.78 * smoothstep(-0.12, 0.34, _csd);',
+        '  vec3 col = mix(vec3(0.76, 0.80, 0.87), vec3(0.98, 0.99, 1.0), dens2) * _clit;',
+        '  col = mix(col, col * vec3(0.72, 0.82, 1.10), (1.0 - smoothstep(-0.10, 0.30, _csd)) * 0.55);',
         '  gl_FragColor = vec4(col, a);',
         '}'
       ].join('\n'),
@@ -674,6 +681,136 @@ import './gltf.js';
       scene.add(grp);
     })();
   }
+  /* ============================================================
+   * v158.80 天空（老板「恒星光线逻辑，白天黑夜完善」）
+   * ------------------------------------------------------------
+   * 病根：天空是 `scene.background` 一个**单色**（飞行态 0x0a1020、地表 0x8e97a4），
+   *   与太阳方向毫无关系 —— 正对太阳飞是深蓝黑、背对太阳也是深蓝黑；
+   *   晨昏线只有地面在变明暗，天上没有任何颜色过渡；夜面没有星星。
+   *
+   * 实现：一张 **128×64 的等距柱状贴图**当 `scene.background`，按当前
+   *   「当地上方向 up」与「太阳方向 sunDir」**重新着色**（同一套公式），
+   *   于是无论玩家站在哪、看向哪，背景的"地平线"都在当地地平线上。
+   *
+   * 为什么不用一个 BackSide 天空球（首版就是它，已退役）：
+   *   实测无论 `renderOrder` 取 −1000 还是 1000、`depthTest` 开关怎么配，
+   *   它都会整屏糊住地面（纯红实验：连脚下的星球都被盖掉）。天空球这条
+   *   在 three 的透明/不透明分队列里没法稳定压到"所有物体之下"，
+   *   而背景贴图天然在所有 3D 之前绘制、且不参与深度 —— 一次做对。
+   *
+   * 成本：只在 up / sunDir 变化超过阈值时重绘（8192 像素 ≈ 1ms），
+   *   相机静止时一帧都不重绘。
+   * ============================================================ */
+  function buildSkyTex() {
+    if (typeof THREE === 'undefined' || !scene) return null;
+    try {
+      var cv = document.createElement('canvas');
+      cv.width = 256; cv.height = 128;   /* v158.80：192×64 时星点被双线性糊成灰雾，256 才能读出点 */
+      var tex = new THREE.CanvasTexture(cv);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = (THREE.SRGBColorSpace != null) ? THREE.SRGBColorSpace : tex.colorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      if (M._skyTex && M._skyTex.dispose) { try { M._skyTex.dispose(); } catch (eD) { } }
+      M._skyTex = tex; M._skyTexCv = cv;
+      M._skyTexUp = null; M._skyTexSun = null;
+      scene.background = tex;
+      _skyTexTick(true);
+      return tex;
+    } catch (eSkyT) {
+      /* 兜底：退回单色背景（老版本 canvas/Texture 异常时也不至于黑屏闪） */
+      if (!scene.background || !scene.background.isColor) scene.background = new THREE.Color(0x0a1020);
+      return null;
+    }
+  }
+  M.buildSkyTex = buildSkyTex;
+
+  /* 重绘背景贴图：force=true 强制；否则只在 up/sunDir 变化 > 阈值时重绘 */
+  var _skyUpTmp = null;     /* 复用向量（模块作用域 —— 严格模式下未声明赋值会直接抛错） */
+  function _skyTexTick(force) {
+    var tex = M._skyTex, cv = M._skyTexCv;
+    if (!tex || !cv || !cam || !M._sunDir) return;
+    var L = cam.position.length() || 1;
+    var up = _skyUpTmp || (_skyUpTmp = new THREE.Vector3());
+    up.set(cam.position.x / L, cam.position.y / L, cam.position.z / L);
+    var sun = M._sunDir;
+    if (!force && M._skyTexUp && M._skyTexSun) {
+      var d1 = Math.abs(up.x - M._skyTexUp[0]) + Math.abs(up.y - M._skyTexUp[1]) + Math.abs(up.z - M._skyTexUp[2]);
+      var d2 = Math.abs(sun.x - M._skyTexSun[0]) + Math.abs(sun.y - M._skyTexSun[1]) + Math.abs(sun.z - M._skyTexSun[2]);
+      if (d1 < 0.004 && d2 < 0.004) return;      /* 阈值内：一帧都不重绘 */
+    }
+    M._skyTexUp = [up.x, up.y, up.z];
+    M._skyTexSun = [sun.x, sun.y, sun.z];
+    var g = cv.getContext('2d');
+    if (!g) return;
+    var W = cv.width, H = cv.height;
+    var img = g.createImageData(W, H);
+    var data = img.data;
+    var PI = Math.PI;
+    for (var j = 0; j < H; j++) {
+      /* 等距柱状：v=0 → 天顶（世界 +Y），v=1 → 底 */
+      var phi = (j + 0.5) / H * PI;               /* 0..π */
+      var dy = Math.cos(phi);
+      var sp = Math.sin(phi);
+      for (var i = 0; i < W; i++) {
+        var th = (i + 0.5) / W * 2 * PI;          /* 0..2π */
+        var dx = sp * Math.cos(th), dz = sp * Math.sin(th);
+        var sunD = dx * sun.x + dy * sun.y + dz * sun.z;
+        var upD = dx * up.x + dy * up.y + dz * up.z;
+        /* ⚠️ 关键区分（首版就错在这）：`sunD` 是"这个天空方向离太阳多近"，
+           **不是**太阳高度。昼夜必须由**太阳相对当地地平的仰角**
+           `sunElev = dot(up, sunDir)` 决定 —— 它全局只有一个值。
+           首版拿 sunD 当昼夜判据 → 背对太阳的天空被判成"夜"，整片发黑。 */
+        var sunElev = up.x * sun.x + up.y * sun.y + up.z * sun.z;
+        var day = _ss(-0.14, 0.22, sunElev);
+        var horiz = Math.pow(1 - Math.min(1, Math.abs(upD)), 3);
+        /* 昼：天顶深蓝 → 地平线灰蓝；夜：近黑 + 冷蓝底 */
+        var r = (0.125 + (0.615 - 0.125) * horiz) * day
+              + (0.012 + 0.020 * horiz) * (1 - day);
+        var gg = (0.255 + (0.705 - 0.255) * horiz) * day
+              + (0.018 + 0.030 * horiz) * (1 - day);
+        var bb = (0.470 + (0.805 - 0.470) * horiz) * day
+              + (0.034 + 0.052 * horiz) * (1 - day);
+        /* 晨昏暖带：太阳贴地平线（|sunElev| 小）时，**朝太阳那一侧的地平线**泛橙。
+           深夜（sunElev < −0.4）不暖 —— 否则整片夜空发橙。 */
+        var dusk = Math.exp(-Math.abs(sunElev) * 4.2) * horiz
+                 * _ss(-0.42, -0.05, sunElev) * _ss(-0.15, 0.85, sunD);
+        r += 0.68 * dusk; gg += 0.30 * dusk; bb += 0.10 * dusk;
+        /* 太阳盘（≈1°）+ 光晕：只在真正看得见太阳的方向 */
+        if (sunD > 0.99955) {
+          var k = Math.min(1, (sunD - 0.99955) / 0.00031);
+          r += 2.40 * k; gg += 2.28 * k; bb += 2.02 * k;
+        }
+        var halo = Math.pow(Math.max(0, sunD), 260) * 0.55 * day;
+        r += halo; gg += 0.86 * halo; bb += 0.66 * halo;
+        /* 星点：只在地平线以上、且只在夜面 */
+        if (day < 0.35 && upD > 0.06) {
+          var hsh = Math.sin((i * 12.9898 + j * 78.233) * 43758.5453) * 0.5 + 0.5;
+          if (hsh > 0.9935) {
+            var sb = (0.45 + 0.55 * ((hsh * 137) % 1)) * (1 - day);
+            r += sb; gg += sb; bb += sb * 1.05;
+          }
+        }
+        var o = (j * W + i) * 4;
+        data[o] = Math.max(0, Math.min(255, r * 255));
+        data[o + 1] = Math.max(0, Math.min(255, gg * 255));
+        data[o + 2] = Math.max(0, Math.min(255, bb * 255));
+        data[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    tex.needsUpdate = true;
+  }
+  /* 内部用：GLSL smoothstep 的 JS 版（只给天空配色用，别拿去算产品逻辑） */
+  function _ss(a, b, x) {
+    var t = (x - a) / (b - a);
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    return t * t * (3 - 2 * t);
+  }
+  M._skyTexTick = _skyTexTick;
+
+
   M.buildSkyClouds = buildSkyClouds;
 
   /* v157.71（老板「地图上各种地块颜色，根本分不清是什么」）：
@@ -1049,8 +1186,11 @@ import './gltf.js';
     if (scene && M._skyKeep != null) {
       if (!_skyDeep) _skyDeep = new THREE.Color(M._skyKeep);
       if (!_skySurf) _skySurf = new THREE.Color(0x8e97a4);
-      if (!scene.background || !scene.background.isColor) scene.background = new THREE.Color();
-      scene.background.copy(_skyDeep).lerp(_skySurf, f);
+      /* v158.80：背景现在是**天空贴图**（按太阳方向程序生成）——
+         这里只对"还是单色"的兜底情况做旧插值，绝不把贴图换成 Color。 */
+      if (scene.background && scene.background.isColor) {
+        scene.background.copy(_skyDeep).lerp(_skySurf, f);
+      }
     }
     if (!SR || !SR.root) return;
     /* fade≈0 时整组跳过：省掉几千个半透明图元的排序与混合 */
@@ -5071,6 +5211,8 @@ import './gltf.js';
     water.visible = !!(M.surfDef() || {}).water;
     scene.add(water);
     try { if (!M._sky) buildSkyClouds(); } catch (eSky0) { }
+    /* v158.80：天空穹与大气壳同寿命（重建球面时一起重建，表面/星球换了也不会残留旧天色） */
+    try { buildSkyTex(); } catch (eSD0) { }
   }
 
   /* ---- 构建六边球地块（拓扑/地形/几何一律取自 sphere.js）----
@@ -10547,6 +10689,8 @@ import './gltf.js';
      * 只做位置还有一个好处：不会在两个模式的 up/朝向逻辑之间打架。
      * ============================================================ */
     try { _camTweenTick(_epDt); } catch (eCT69) { if (!M._camTwErr) M._camTwErr = String(eCT69 && eCT69.message); }
+    /* v158.80：天空穹跟着相机走（必须在 placeCamera + 机位过渡之后，用本帧最终机位） */
+    try { _skyTexTick(); } catch (eSD1) { if (!M._sdErr) M._sdErr = String(eSD1 && eSD1.message); }
     /* v158.44：人物屏占比固定缩放 —— 在 placeCamera 之后用本帧机位算距离 */
     try { _figScaleTick(); } catch (eFS1) { if (!M._fsErr1) { M._fsErr1 = String(eFS1 && eFS1.message); } }
     /* ============================================================
