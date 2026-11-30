@@ -8327,7 +8327,7 @@ import './ui.js';
      *   （记到元素上，不猜 block/flex —— 飞行面板本来该隐藏时也不会被强行点亮）。
      * ============================================================ */
     try {
-      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud', 'sys-labels', 'ship-chip'];
+      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud', 'sys-labels', 'ship-chip', 'weapon-hud'];
       for (var _mi = 0; _mi < _mapOnlyIds.length; _mi++) {
         var _mel = document.getElementById(_mapOnlyIds[_mi]);
         if (!_mel) continue;
@@ -17343,6 +17343,16 @@ import './ui.js';
    * 只在**有武器**时出现（武器模块缺失/未装备 → 不占屏）。
    * ============================================================ */
   ui.renderWeaponHud = function (hud) {
+    /* ⛔ v158.90（老板「那些该死的图标还是不分场合的出现了」）：
+       武器 HUD 是**地图页专属**，可它从来没有视图守卫 —— 切到城市页后
+       仍然 display:block（实测 199×45 @905,589），浮在别的界面上。
+       与 alt-ruler/alt-hud/fly-hud 同一套口径：入口直接 return，
+       因为下面会用 cssText 整体重写样式、把 display:none 冲掉。 */
+    if (ui.view !== 'map') {
+      var _gw = document.getElementById('weapon-hud');
+      if (_gw) _gw.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('weapon-hud');
@@ -17356,8 +17366,10 @@ import './ui.js';
       el.style.display = 'none'; el._sig = ''; return el;
     }
     el.style.display = 'block';
+    /* v158.90（老板「舰载脉冲炮这种信息请放在左右好吗？不要放在正中间，
+       我说了不要占据用户心智」）：从底部正中挪到**右下角**，不再抢视线中心。 */
     el.style.cssText = 'position:absolute;pointer-events:none;z-index:1901;'
-      + 'left:' + (r.x + r.w / 2 - 132) + 'px;top:' + (r.y + r.h - 66) + 'px;'
+      + 'left:' + (r.x + r.w - 276) + 'px;top:' + (r.y + r.h - 66) + 'px;'
       + 'width:264px;padding:6px 10px;box-sizing:border-box;border-radius:10px;'
       + 'background:linear-gradient(to top,rgba(8,14,22,.82),rgba(8,14,22,.28));'
       + 'border:1px solid rgba(120,190,240,.35);';
@@ -17369,7 +17381,6 @@ import './ui.js';
     var pct = Math.max(0, Math.min(1, hud.ammo / Math.max(1, hud.ammoMax)));
     el.innerHTML =
       '<div style="display:flex;align-items:center;gap:8px;">'
-      + '<span style="font-size:17px;">' + (hud.icon || '🔫') + '</span>'
       + '<span style="font-size:13px;font-weight:800;color:' + col + ';letter-spacing:.5px;">'
       + U.escape(hud.name) + '</span>'
       + '<span style="margin-left:auto;font-size:16px;font-weight:800;color:#e8f6ff;'
@@ -17427,7 +17438,7 @@ import './ui.js';
       ? (info.line / 1000).toFixed(1) + ' km' : Math.round(info.line) + ' m';
     el.style.display = 'block';
     el.style.borderColor = inRange ? 'rgba(120,255,170,.5)' : 'rgba(140,200,255,.3)';
-    el.innerHTML = '🚀 飞行器 · <span style="color:' + (inRange ? '#8dffb0' : '#9fe8ff') + ';">'
+    el.innerHTML = '飞行器 · <span style="color:' + (inRange ? '#8dffb0' : '#9fe8ff') + ';">'
       + txt + '</span>' + (inRange ? ' · 按 F 登机' : ' · 走近 ' + br + 'm 可登机');
     return el;
   };
@@ -17463,8 +17474,10 @@ import './ui.js';
       d.style.display = 'block';
       d.style.left = it.x + 'px';
       d.style.top = it.y + 'px';
-      d.innerHTML = (it.sun ? '☀️ ' : '🪐 ') + it.name
-        + '<span style="opacity:.72;margin-left:7px;">' + it.dist + '</span>';
+      /* v158.90：去图标（老板「永远不要用这些臭图标……没有指示意义」），
+         名称 + 距离，用字重和透明度分层即可。 */
+      d.innerHTML = '<span style="font-weight:600;">' + it.name + '</span>'
+        + '<span style="opacity:.68;margin-left:7px;">' + it.dist + '</span>';
     }
     for (var j = n; j < pool.length; j++) pool[j].style.display = 'none';
   };
@@ -18172,7 +18185,7 @@ import './ui.js';
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
       /* v158.87：键位说明按**当前真实键位**写（上一版还留着 v158.72 的
          「W/S 抬头低头」，而 W/S 已改油门 —— 说明文字骗人比不写更坏）。 */
-      + 'W/↑ 前进 · S/↓ 后退 · A/D 转向 · 右键 转视角 · Z 相机回正 · G 回本城 · R 起降 · F 上下机</div>';
+      + 'Q/E 加速减速 · W/S 上下 · A/D 左右 · 右键 转视角 · Z 回正 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };

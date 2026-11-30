@@ -2200,16 +2200,23 @@
     background: var(--grad-gold); transition: width var(--dur-progress) linear; }
   .boot-loading .bl-pct { margin-top: 8px; color: var(--cyan); font-variant-numeric: tabular-nums; font-size: var(--fs-sub); }
   /* v90.64（老板）：右上角**行政检索**下拉（选省/市/区 → 增亮该区、其余调暗） */
-  .adm-search { position: absolute; top: 14px; right: 20px; z-index: 5; display: flex; gap: 6px; align-items: flex-start; }
+  /* v158.90（老板「说好的右上角的搜索框改放下这个菜单栏。选项以纵向，纵向排列」）：
+     从"浮在右上角、与菜单栏抢同一行"改成**菜单栏下方的纵向面板** ——
+     不再遮住页签，也不再横向铺开挤占画面；每一项单独一行，从上往下读。 */
+  .adm-search { position: absolute; top: 46px; right: 20px; z-index: 5;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
   .adm-search select { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-sub); max-width: 150px;
     background: var(--slab-1); color: var(--text); border: 1px solid var(--gold-dark); border-radius: var(--r-sm); }
   /* v90.68（老板 0a）：检索栏**收纳按钮** —— 静止 10s 把筛选收进侧边，只留按钮；点按钮展开。 */
   .adm-search .adm-toggle { flex: none; width: 30px; height: 30px; padding: 0; border-radius: 50%; cursor: pointer;
     background: rgba(var(--sh-rgb),.72); color: var(--gold-light); border: 1px solid rgba(var(--gold-rgb),.5); font-size: var(--fs-body); }
   .adm-search .adm-toggle:hover { background: rgb(var(--gold-rgb)); color: var(--sh-rgb); }
-  .adm-search .adm-fields { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 62vw;
+  .adm-search .adm-fields { display: flex; flex-direction: column; align-items: stretch; gap: 5px; justify-content: flex-start; max-width: 62vw;
     transition: max-width var(--dur-normal) var(--ease-out), opacity var(--dur-fast) var(--ease-out), margin var(--dur-fast) var(--ease-out); overflow: hidden; }
-  .adm-search:not(.open) .adm-fields { max-width: 0; opacity: 0; margin-left: -6px; }
+  .adm-search:not(.open) .adm-fields { max-width: 0; max-height: 0; opacity: 0; margin-top: -6px; }
+  /* 纵向展开时给个上限高度，超过就自己滚，不许把画面顶穿 */
+  .adm-search.open .adm-fields { max-height: 62vh; overflow-y: auto; }
+  .adm-search select { width: 168px; }
   /* v27（需求 6）：数字输入框的原生上下箭头也去掉 —— 它同样是个"小下拉"，
      在暗色界面里尤其突兀；数量增减交给面板上的「最大」「+/-」按钮，
      或直接键盘输入。 */
@@ -4844,9 +4851,9 @@
      · 三包**顺序不能改**：core（引擎数据）→ war（战斗素材）→ ui（界面启动）。
        经典 script 保证顺序执行，window.GAME 全局共享，行为与单包完全一致。
      · 构建：python .workbuddy/tools/patch/build_bundle.py（改源码后须重建）。 -->
-<script src="vendor/three.min.js?v=381ef0af"></script>
-<script src="js/bundle-core.js?v=381ef0af"></script>
-<script src="js/bundle-war.js?v=381ef0af"></script>
-<script src="js/bundle-ui.js?v=381ef0af"></script>
+<script src="vendor/three.min.js?v=d8c5b4f3"></script>
+<script src="js/bundle-core.js?v=d8c5b4f3"></script>
+<script src="js/bundle-war.js?v=d8c5b4f3"></script>
+<script src="js/bundle-ui.js?v=d8c5b4f3"></script>
 </body>
 </html>

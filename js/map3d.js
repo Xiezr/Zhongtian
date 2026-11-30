@@ -8229,6 +8229,8 @@ import './gltf.js';
       var eg = new THREE.SphereGeometry(0.5, 8, 6);
       M._shipEngine = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: 0xffb84d }));
       scene.add(M._shipMesh); scene.add(M._shipEngine);
+      /* v158.90：机体一建就异步换真模型（失败保持三棱锥，不阻塞渲染） */
+      try { _loadShipGlb(); } catch (eLG0) { }
       /* ⛔ v158.57 退役：尾迹 THREE.Line（见 M._fly 上方墓碑）。 */
     } catch (eS) { M._shipErr = String(eS && eS.message); }
     return M._shipMesh || null;
@@ -8267,11 +8269,111 @@ import './gltf.js';
       var _bY = new THREE.Vector3().crossVectors(_bZ, _bX).normalize();
       M._shipMesh.quaternion.setFromRotationMatrix(
         new THREE.Matrix4().makeBasis(_bX, _bY, _bZ));
-      M._shipEngine.position.copy(p).addScaledVector(h, -2.2);
+      /* v158.90：机体换成 8m 真模型后，尾端在 −4m（原来 4m 锥是 −2.2） */
+      M._shipEngine.position.copy(p).addScaledVector(h, (M._shipGlb && M._shipGlb.state === 'ready') ? -4.2 : -2.2);
       /* ⛔ v158.57 退役：尾迹填充（见 M._fly 上方墓碑）。 */
     } catch (eP) { if (!M._shipPaintErr) M._shipPaintErr = String(eP && eP.message); }
   }
   M.paintShip = _paintShip;
+  /* ============================================================
+   * v158.90（老板「飞机不见了，repeat飞机不见了。我的画面中没有飞机。
+   *   用 E://Deepseekdb//assets//飞行器」）
+   * ------------------------------------------------------------
+   * 之前机体是 `ConeGeometry(1.2, 4, 3)` —— 一个三棱锥，在 97m 外只有 20px，
+   * 玩家看到的是"一颗青色小三角"，根本不像飞机，也不会认为那是自己的船。
+   * 现在加载 assets/飞行器.glb（96MB：89.6 万顶点 / 450 万索引 / 3 张 PNG）。
+   *
+   * 取舍：**只取几何，不取贴图**。
+   *   · 三张 PNG 合计 50MB，解码后是 4K 级显存（单张 8192² = 256MB），集显会爆；
+   *   · 老板要的是"看得到飞机"，形体是主体，贴图是锦上添花；
+   *   · 材质用 Lambert（顶点光照）而不是 Standard —— 150 万三角 + PBR 在集显上掉帧。
+   * 失败（file:// 拦截 / 解析异常）保持原三棱锥，绝不白屏。
+   * ============================================================ */
+  var _shipGlb = { tried: false, state: 'idle', verts: 0, tris: 0, err: null, len: 0 };
+  M.shipGlbState = function () { return { state: _shipGlb.state, verts: _shipGlb.verts, tris: _shipGlb.tris, len: _shipGlb.len, err: _shipGlb.err }; };
+  function _loadShipGlb() {
+    if (_shipGlb.tried) return;
+    _shipGlb.tried = true;
+    if (typeof fetch !== 'function' || typeof DataView === 'undefined') { _shipGlb.state = 'no-fetch'; return; }
+    _shipGlb.state = 'loading';
+    var url = 'assets/' + encodeURIComponent('飞行器') + '.glb';
+    fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.arrayBuffer();
+    }).then(function (ab) {
+      var dv = new DataView(ab);
+      if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('不是 GLB');
+      var jlen = dv.getUint32(12, true);
+      var json = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(ab, 20, jlen)));
+      var binOff = 20 + jlen;
+      var binStart = binOff + 8;              /* 跳过 BIN chunk 的 8 字节头 */
+      var prim = json.meshes && json.meshes[0] && json.meshes[0].primitives && json.meshes[0].primitives[0];
+      if (!prim) throw new Error('没有 primitive');
+      function accOf(ai) {
+        var a = json.accessors[ai];
+        var bv = json.bufferViews[a.bufferView];
+        var off = binStart + (bv.byteOffset || 0) + (a.byteOffset || 0);
+        var comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type] || 1;
+        var n = a.count * comps;
+        var Ctor = a.componentType === 5126 ? Float32Array
+          : a.componentType === 5125 ? Uint32Array
+            : a.componentType === 5123 ? Uint16Array
+              : Uint8Array;
+        if (off % Ctor.BYTES_PER_ELEMENT) throw new Error('访问器未对齐');
+        return { arr: new Ctor(ab, off, n), count: a.count, comps: comps };
+      }
+      var P = accOf(prim.attributes.POSITION);
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(P.arr, 3));
+      if (prim.attributes.NORMAL != null) {
+        var N = accOf(prim.attributes.NORMAL);
+        geo.setAttribute('normal', new THREE.BufferAttribute(N.arr, 3));
+      }
+      var idx = null;
+      if (prim.indices != null) {
+        idx = accOf(prim.indices);
+        geo.setIndex(new THREE.BufferAttribute(idx.arr, 1));
+      }
+      /* 居中 → 机头转到 +Z（paintShip 用 makeBasis(z=机头)）→ 缩放到 8m 长 */
+      geo.computeBoundingBox();
+      var bb = geo.boundingBox;
+      var c = bb.getCenter(new THREE.Vector3());
+      geo.translate(-c.x, -c.y, -c.z);
+      /* ⛔ 轴向必须**看图**定，不能猜：
+         模型本身 X=机身长(1.19)、Y=翼展(0.53)、Z=高度(0.34) —— 它是 Z-up。
+         上一版只做了 rotateY（把 X 转到机头），结果**翼展竖起来**，机体像一支
+         立在画面里的羽毛（实机 glb-2 抓到）。正确顺序：
+           ① rotateX(−90°)：Z(高) → Y(上)，Y(翼展) → −Z
+           ② rotateY(−90°)：X(机身) → +Z(机头)
+         两步做完才是 three 的"Y 上、+Z 机头"约定。 */
+      var size = bb.getSize(new THREE.Vector3());
+      var longSide = Math.max(size.x, size.y, size.z) || 1;
+      geo.rotateX(-Math.PI / 2);
+      geo.rotateY(-Math.PI / 2);
+      var scl = 10 / longSide;
+      geo.scale(scl, scl, scl);
+      geo.computeBoundingSphere();
+      /* 换到机体上（如果还没建，先建） */
+      _ensureShip();
+      if (M._shipMesh) {
+        try { if (M._shipMesh.geometry) M._shipMesh.geometry.dispose(); } catch (eD1) { }
+        M._shipMesh.geometry = geo;
+        try { if (M._shipMesh.material) M._shipMesh.material.dispose(); } catch (eD2) { }
+        M._shipMesh.material = new THREE.MeshLambertMaterial({
+          color: 0xb8c8d6, emissive: 0x1a2c38
+        });
+        M._shipEngine.position.set(0, 0, 0);
+      }
+      _shipGlb.state = 'ready';
+      _shipGlb.verts = P.count;
+      _shipGlb.tris = idx ? (idx.count / 3) : (P.count / 3);
+      _shipGlb.len = +(longSide * scl).toFixed(2);
+    }).catch(function (e) {
+      _shipGlb.state = 'failed';
+      _shipGlb.err = String((e && e.message) || e).slice(0, 120);
+    });
+  }
+  M.loadShipGlb = _loadShipGlb;
   /* ============================================================
    * v158.89（老板「飞行器作为独立存在」）
    * ------------------------------------------------------------
@@ -11881,10 +11983,12 @@ import './gltf.js';
          *   只显示相机人物或者飞行器的距离，即可」）
          * 东-北-天三轴是给调试看的，玩家只需要"镜头离我多远"。
          * ============================================================ */
-        var _tgtName = (_co.frame === 'ship') ? '飞行器' : '人物';
+        /* v158.90（老板「左下角这个相机。『距飞行器』这几个字根本没有必要。
+           相机也不要说相机，相机叫做观察点。也不要那个臭图标」）：
+           只留「观察点」和数字 —— 图标没有指示意义，只是显得做工粗糙。 */
         var _dist = Math.sqrt(_co.east * _co.east + _co.north * _co.north + _co.up * _co.up);
-        var _ct = '📷 相机';
-        var _cv2 = '距' + _tgtName + ' ' + _dist.toFixed(1) + ' m';
+        var _ct = '观察点';
+        var _cv2 = _dist.toFixed(1) + ' m';
         ctx.font = '12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         var _w2 = Math.max(ctx.measureText(_ct).width, ctx.measureText(_cv2).width);
         ctx.fillStyle = 'rgba(10,14,20,.72)';

@@ -52012,7 +52012,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            「W/S 抬头低头」，而 W/S 早在 v158.86 就改油门了 —— 说明文字骗人）。
            新：W/↑ 前进 · S/↓ 后退 · A/D 转向 · 右键 转视角 · Z 相机回正。
            反向守卫：旧文案不许回来。 */
-        && /W\/↑ 前进 · S\/↓ 后退 · A\/D 转向 · 右键 转视角 · Z 相机回正/.test(_um608)
+        /* v158.90：键位按老板原话复位 —— Q/E 加减速 · W/S 上下 · A/D 左右。 */
+        && /Q\/E 加速减速 · W\/S 上下 · A\/D 左右/.test(_um608)
+        && !/W\/↑ 前进 · S\/↓ 后退/.test(_um608)
         && !/Q\/E 加速减速 · W\/S 抬头低头/.test(_um608)
         /* 反向断言：空格不再有飞行语义 */
         && !/e\.code === 'Space'/.test(_mn608)
@@ -53171,11 +53173,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
          ±0.90 rad → **±π**（翻过顶由 map3d 每圈折回 2π）。 */
       && /F\.PITCH_MAX = Math\.PI;/.test(fc)
       && /F\.PITCH_TAU = 1\.6;/.test(fc)
-      /* v158.86 规则变更（老板「前不是前后不是后」）：W/S 从**俯仰**改回**油门**，
-         俯仰只剩鼠标（右键上下拖）。键盘不再产生 pitch 轴。
-         反向守卫：不许把 `pu/pd`（W/S 抬头低头）写回键盘通道。 */
-      && /return \{ thr: thr, yaw: yaw, pitch: 0 \};/.test(fc)
-      && !/var pit = \(pu && pd\)/.test(fc)
+      /* v158.90 规则变更（老板「Ws是上下，ad是左右。Qe是加减速。是谁让你改了的？」）：
+         v158.86 我把 W/S 改成油门、俯仰挪去鼠标 —— 那是擅自改的，现在**复位**：
+           W/S = 上下（pitch）· A/D = 左右（yaw）· Q/E = 加减速（thr）
+         反向守卫：不许再把 W/S 当油门（`fw/bk` 喂 thr）、也不许把 pitch 写成 0。 */
+      && /var pit = \(pu && pd\) \? 0 : \(pu \? 1 : \(pd \? -1 : 0\)\);/.test(fc)
+      && /return \{ thr: thr, yaw: yaw, pitch: pit \};/.test(fc)
+      && !/return \{ thr: thr, yaw: yaw, pitch: 0 \};/.test(fc)
+      && !/var fw = !!\(keys\.w \|\| keys\.up\)/.test(fc)
       && /var _pitchIn = _in70\.pitch \|\| 0;/.test(m)
       /* v158.75：夹紧改成"累积 + 每圈折回"（取消 ±0.9 界限） */
       && /fly\.pitchMan = \(fly\.pitchMan \|\| 0\) \+ _pitchIn \* _pr72 \* dt;/.test(m)
@@ -53374,10 +53379,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return m.indexOf('var _force74 = !!(opt && opt.force);') >= 0
       && m.indexOf("M.pickAt(e.target, e.clientX, e.clientY, { force: true });") >= 0
       && m.indexOf('M.cameraOffset = function ()') >= 0
-      /* v158.86 规则变更（老板「取消这种复杂的坐标系显示，只显示距离即可」）：
-         E/N/U 三轴 → 一行"距飞行器 xx m"。反向守卫：三轴文案不许回来。 */
-      && m.indexOf('📷 相机') >= 0
-      && m.indexOf('距\' + _tgtName') >= 0
+      /* v158.90 规则变更（老板「左下角这个相机。『距飞行器』这几个字根本没有必要。
+         相机也不要说相机，相机叫做观察点。也不要那个臭图标」）：
+         三轴 → 一行距离 → 现在只剩「观察点」+ 数字。三个反向守卫都在。 */
+      && m.indexOf("var _ct = '观察点';") >= 0
+      && m.indexOf("var _cv2 = _dist.toFixed(1) + ' m';") >= 0
+      && m.indexOf('📷') < 0
+      && m.indexOf('距\' + _tgtName') < 0
       && m.indexOf('相机坐标 · 以') < 0
       && m.indexOf('M.focusOnFigure = function ()') >= 0
       && us.indexOf('data-action="map-figure"') >= 0
