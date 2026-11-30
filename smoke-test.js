@@ -53934,18 +53934,25 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* ① 该段里不许出现 `_rad`（球面径向）—— 这是"剥离"的硬证据 */
     var noRadial = !/_\brad\b/.test(free) && free.indexOf('_rad.') < 0
       && free.indexOf('(_rad') < 0 && free.indexOf('_rad,') < 0;
-    /* ② 位置必须由朝向反推（+Z × 退距），不是 tail×水平 + up×垂直 */
-    var posFromQ = /addScaledVector\(_backF, _distF\)/.test(free);
-    var noTailPos = !/_tail3/.test(free) && !/_camUp/.test(free);
+    /* ② v158.89 规则变更：位置**不再由朝向反推**（那是"绕机体的轨道相机"，
+       一转视角相机就绕机体跑、机体永远挡在星球前面）。现在位置 = 锚点 + offset，
+       offset 是独立的世界位移 —— 转头不改位置，这才是"自由向量"。
+       反向守卫：`addScaledVector(_backF, _distF)`（由 q 反推位置）不许回来。 */
+    var posFromQ = /_spF\.clone\(\)\.add\(_CR87\.offset\)/.test(free);
+    var noTailPos = !/_tail3/.test(free) && !/_camUp/.test(free)
+      && free.indexOf('addScaledVector(_backF, _distF)') < 0;
     /* ③ 拖动必须走唯一出口，且三个旧写法不许回来 */
     var dragOk = /if \(M\.camTakeOver\) M\.camTakeOver\(M\._cam\);/.test(m)
       && /if \(M\.camSpin\) M\.camSpin\(_dx, _dy, _K\);/.test(m)
       && !/_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(m)
       && !/_fly68\.pitchMan = Math\.max\(-Math\.PI/.test(m);
-    /* ④ 接管配套：捕获真实距离 + 0.45s 过渡（少一个就会瞬移） */
-    var takeOk = /R\.dist = cam\.position\.distanceTo\(_a\)/.test(m)
-      && /R\.blendFrom = cam\.position\.toArray\(\)/.test(m)
-      && /_dtB \/ 0\.45/.test(m)
+    /* ④ 接管配套（v158.89 规则变更）：捕获的是**位移向量 offset**，
+       位置 = 锚点 + offset 与当前机位逐位相同 —— 所以 0.45s 过渡整段退役
+       （那是在补"两套位置公式"的差；现在只有一套）。
+       反向守卫：① 不许再按"距离标量"捕获（会丢掉方向）；② 防棘轮必须在。 */
+    var takeOk = /R\.offset = cam\.position\.clone\(\)\.sub\(_a\)/.test(m)
+      && /R\.dist = R\.offset\.length\(\);/.test(m)
+      && !/R\.blendFrom = cam\.position\.toArray\(\)/.test(m)
       && /if \(!R\.free\) try \{/.test(m);      /* 防棘轮 */
     /* ⑤ 回正入口：Z 键 + 收敛用真实夹角 */
     var mj = _r608('js/main.js');
@@ -53962,6 +53969,66 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return hasRig && noRadial && posFromQ && noTailPos && dragOk && takeOk
       && keyZ && slerp && guardSep && probe;
   })(), 'camRig 三出口 · FREE87 段无 _rad · 位置由 q 反推 · 接管配套 · Z 回正 · 守卫分离 · p_v15887');
+
+  /* ============================================================
+   * §650 v158.88 星系星体：表面贴图 + 名称/距离备注框
+   * ------------------------------------------------------------
+   * 老板：「其他星球目前还是一个纯白色。可以显示星球表面的这个粗略形态和景观色」
+   *       「当面对正对星体的时候，显示星体距离星体名称，可以一个备注框的形式」
+   * 守：① 布局必须带 surface（否则渲染层只能画纯色）；
+   *     ② 渲染必须用程序化贴图（确定性、按 surface 调色板），不许退回纯色；
+   *     ③ 标签只在视野内生成，且在 setView 里随地图页一起收掉。
+   * ============================================================ */
+  check('§650 星系星体：表面贴图（按 surface 调色板）+ 视野内名称/距离备注框', (function () {
+    var sy = _r608('js/system.js');
+    var surf = /surface: _surf,/.test(sy)
+      && /var _surf = \(p\.params && p\.params\.surface\) \|\| p\.surface \|\| 'terran';/.test(sy)
+      && /\+ ':' \+ p\.surface;/.test(sy);          /* 签名含 surface，改类型会重建 */
+    var m = _m3d608;
+    var tex = /var SYS_PAL = \{/.test(m) && /function _sysPlanetTex\(p\)/.test(m)
+      && /new THREE\.MeshBasicMaterial\(\{ map: _ptex \}\)/.test(m)
+      && /M\.sysPlanetTex = _sysPlanetTex;/.test(m);
+    var label = /function _sysLabelsTick\(\)/.test(m)
+      && /Math\.abs\(v\.x\) > 0\.96 \|\| Math\.abs\(v\.y\) > 0\.96/.test(m)   /* 只画视野内 */
+      && /items\.push\(\{/.test(m) && /km = camDist \/ 1000/.test(m);
+    var um = _r608('js/ui-mapui.js');
+    var uiOk = /ui\.renderSysLabels = function \(data\)/.test(um)
+      && /id = 'sys-labels'/.test(um);
+    var uv = _r608('js/ui-view.js');
+    var viewHide = /'sys-labels'/.test(uv);
+    return surf && tex && label && uiOk && viewHide;
+  })(), 'layout.surface · SYS_PAL/_sysPlanetTex · 视野内标签 · renderSysLabels · setView 收掉');
+
+  /* ============================================================
+   * §651 v158.89 飞行器独立存在 + 相机位置/朝向分离
+   * ------------------------------------------------------------
+   * 老板：「飞行器作为独立存在」。
+   * 守：① 位置是世界坐标、下机后不被回收；② 距离从飞行器自己的位置算；
+   *     ③ 相机位置由 offset 决定，**不读 q**（转头不改位置 = 自由向量）。
+   * ============================================================ */
+  check('§651 飞行器独立（shipState/shipDistanceTo）+ 相机位置与朝向分离', (function () {
+    var m = _m3d608;
+    var ship = /M\.shipState = function \(\)/.test(m)
+      && /M\.shipDistanceTo = function \(\)/.test(m)
+      && /arc: arc, line: sp\.distanceTo\(p3\)/.test(m);
+    var i0 = m.indexOf('FREE87-BEGIN'), i1 = m.indexOf('FREE87-END');
+    if (i0 < 0 || i1 <= i0) return false;
+    var free = m.slice(i0, i1);
+    /* 位置必须读 offset，且整段不许出现 applyQuaternion(q) 去反推位置 */
+    var offsetPos = /_spF\.clone\(\)\.add\(_CR87\.offset\)/.test(free);
+    var noQPos = free.indexOf('addScaledVector(_backF, _distF)') < 0;
+    /* 转头不改位置：free 段里没有对 q 求导出的位移 */
+    var headFree = /new THREE\.Vector3\(0, 0, -1\)\.applyQuaternion\(_CR87\.q\)/.test(free);
+    /* 地表提示条（人在外面时说明"它还在/多远/能不能登机"） */
+    var um = _r608('js/ui-mapui.js');
+    var chip = /ui\.renderShipChip = function \(info\)/.test(um)
+      && /id = 'ship-chip'/.test(um);
+    var uv = _r608('js/ui-view.js');
+    var hide = /'ship-chip'/.test(uv);
+    var pr = _r608('.workbuddy/tools/probe/p_v15888.js');
+    var probe = pr.indexOf('E1') >= 0 && pr.indexOf('E3') >= 0;
+    return ship && offsetPos && noQPos && headFree && chip && hide && probe;
+  })(), 'shipState/shipDistanceTo · 位置读 offset · 不读 q 反推 · ship-chip · p_v15888');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

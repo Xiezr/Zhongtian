@@ -7601,10 +7601,25 @@ import './gltf.js';
    * ⚠️ 不允许出现第三条路径去写 cam.quaternion —— 唯一出口是 `_applyCamRig()`。
    * ============================================================ */
   M.camRig = {
-    q: null,          /* THREE.Quaternion：相机世界朝向（真值） */
+    q: null,          /* THREE.Quaternion：相机世界朝向（真值，与位置无关） */
     free: false,      /* 玩家是否已接管 */
     returning: false, /* 回正过渡中（slerp 回尾随姿态） */
-    dist: 0,          /* 沿视线反方向的退距（本帧） */
+    /* ============================================================
+     * v158.89：**位置与朝向彻底分开**。
+     * ------------------------------------------------------------
+     * v158.87 把相机朝向做成了四元数，但位置写成 `锚点 + (q 的 +Z) × 退距`
+     *   —— 那是"绕机体的轨道相机"：一转视角，相机就绕着机体跑，机体永远在
+     *   画面正中，星球被自己的飞船挡住（实机 sys-1/sys-3 就是这样）。
+     *   老板要的是"三维空间里一个自由转动到任何方向的向量"：**转方向不改位置**。
+     * 现在：
+     *   offset = 相机相对锚点的位移（世界向量），**只由位置决定，不读 q**；
+     *   位置   = 锚点 + offset；
+     *   朝向   = q；
+     *   转头   → 相机原地转（offset 不动）→ 机体/星球从画面里移开，看哪是哪。
+     *   切档 C → 只缩放 offset 的长度（保持方向）。
+     * ============================================================ */
+    offset: null,     /* THREE.Vector3：相对锚点的位移（独立于朝向） */
+    dist: 0,          /* 本帧 offset 的长度（读数/切档用） */
     anchor: null      /* 本帧锚点（机体/人物）—— 只用于位置，不参与朝向 */
   };
   /* ============================================================
@@ -7654,12 +7669,11 @@ import './gltf.js';
         }
       }
       if (_a && cam && cam.position) {
-        R.dist = cam.position.distanceTo(_a);
-        /* 位置过渡起点：跟随态的位置公式（tail×水平 + up×垂直）与自由态
-           （沿视线反方向退距）不是同一个式子，差一个 θ 抬角（75m 时约 9m）。
-           直接切会"横着滑一下"，所以记下起点，用 0.45s smoothstep 滑过去。 */
-        R.blendFrom = cam.position.toArray();
-        R.blendT = 0;
+        /* v158.89：直接捕获**位移向量**。位置 = 锚点 + offset，与当前机位逐位相同
+           → 接管零跳变（v158.87 那套 0.45s 过渡可以不要了：过渡是在补"位置公式
+           不同"的差，现在根本没有第二个公式）。 */
+        R.offset = cam.position.clone().sub(_a);
+        R.dist = R.offset.length();
       }
     } catch (eD87) { }
     R.free = true;
@@ -7709,8 +7723,11 @@ import './gltf.js';
     if (f) { f.camStep = i | 0; f.camBack = (M.FLY_CAM_BACK || 26) * m.k; }
     /* v158.87：自由态的退距真值是 `camRig.dist`，切档必须同步 ——
        否则玩家按 C 明明看到 HUD 变了，画面却一动不动（"按了没反应"）。 */
-    if (M.camRig && M.camRig.free && M.camRig.dist > 0) {
-      M.camRig.dist = (M.FLY_CAM_BACK || 26) * m.k;
+    if (M.camRig && M.camRig.free) {
+      var _R88 = M.camRig;
+      var _L88 = (M.FLY_CAM_BACK || 26) * m.k;
+      if (_R88.offset && _R88.offset.lengthSq() > 1e-6) _R88.offset.setLength(_L88);
+      _R88.dist = _L88;
     }
     /* 地表态：同一倍率套到 SURF_CAM_DIST 上（滚轮之后仍可微调） */
     try {
@@ -8255,6 +8272,49 @@ import './gltf.js';
     } catch (eP) { if (!M._shipPaintErr) M._shipPaintErr = String(eP && eP.message); }
   }
   M.paintShip = _paintShip;
+  /* ============================================================
+   * v158.89（老板「飞行器作为独立存在」）
+   * ------------------------------------------------------------
+   * 飞行器不是"玩家的一部分"，也不是"球面基的函数"：
+   *   · 位置是**世界坐标** `_fly.pos`，下机后原地不动、照常渲染（v158.62 已做渲染，
+   *     这里把"独立"变成可读、可测的唯一口径）；
+   *   · 玩家可以走开几百米再回来 —— 距离从**飞行器自己的位置**算，不读玩家；
+   *   · 登机时从 `_fly.pos` 接管（v158.68 的 6m 判定），不是从玩家位置重生。
+   * 这两个出口是**唯一**的读法：HUD/探针/交互都读这里，不许各自读 `_fly.pos`。
+   * ============================================================ */
+  M.shipState = function () {
+    var f = M._fly;
+    if (!f || !f.pos || !f.head) {
+      return { id: 'ship-main', exists: false, pos: null, head: null, up: null,
+        phase: null, active: false, visible: false };
+    }
+    return {
+      id: 'ship-main', exists: true,
+      pos: [f.pos[0], f.pos[1], f.pos[2]],
+      head: [f.head[0], f.head[1], f.head[2]],
+      up: f.up ? [f.up[0], f.up[1], f.up[2]] : null,
+      phase: f.phase || null,
+      active: !!f.active,
+      visible: !!(M._shipMesh && M._shipMesh.visible)
+    };
+  };
+  /* 玩家 ↔ 飞行器距离：**两个口径分开给**，别混
+     · arc  = 球面切向弧长（登机判定用它，和 atmo.BOARD_RANGE 同一把尺）
+     · line = 三维直线（HUD 显示用它，玩家脑子里就是"多远"） */
+  M.shipDistanceTo = function () {
+    var f = M._fly;
+    var pp = (M.playerPose ? M.playerPose() : null);
+    if (!f || !f.pos || !pp || !pp.dir) return null;
+    var sp = _flyVec(f.pos);
+    var d3 = new THREE.Vector3(pp.dir[0], pp.dir[1], pp.dir[2]).normalize();
+    var p3 = d3.clone().multiplyScalar(M.R + (pp.h || 0));
+    var arc = 0;
+    try {
+      var a = sp.clone().normalize(), b = d3.clone();
+      arc = Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * M.R;
+    } catch (eD89) { arc = 0; }
+    return { arc: arc, line: sp.distanceTo(p3) };
+  };
 
   /* ============================================================
    * v158.56：飞行状态的**唯一提交出口**。
@@ -10641,7 +10701,10 @@ import './gltf.js';
         if (_wantP.distanceTo(_prevP) > _snapR) {
           cam.position.copy(_wantP);
         } else {
-          var _kp = 1 - Math.exp(-(M.FLY_CAM_SMOOTH || 14) * _dtCP);
+          /* 回正过渡走更慢的时间常数（4/s ≈ 250ms）：朝向是 slerp、位置也该同量级，
+             否则"位置先到、朝向还在转"，看着像相机在画圈。 */
+          var _kSm = (M.camRig && M.camRig.returning) ? 4 : (M.FLY_CAM_SMOOTH || 14);
+          var _kp = 1 - Math.exp(-_kSm * _dtCP);
           cam.position.copy(_prevP.lerp(_wantP, _kp));
         }
       } else {
@@ -10670,29 +10733,28 @@ import './gltf.js';
         _CR87.dist = _distF;
         _CR87.anchor = [_spF.x, _spF.y, _spF.z];
         /* 相机站位 = 锚点 + 朝向后方的退距（q 的局部 +Z 就是相机背后） */
-        var _backF = new THREE.Vector3(0, 0, 1).applyQuaternion(_CR87.q);
-        var _wantF = _spF.clone().addScaledVector(_backF, _distF);
+        /* 位置 = 锚点 + offset；**这里不读 q** —— 转头不移动相机，这是"自由向量"的定义。
+           若 offset 缺失（外部直接置 free），退回到"当前机位"兜底，绝不瞬移到原点。 */
+        if (!_CR87.offset) {
+          _CR87.offset = cam.position.clone().sub(_spF);
+          if (_CR87.offset.lengthSq() < 1e-6) {
+            _CR87.offset = new THREE.Vector3(0, 0, 1).multiplyScalar(_distF);
+          }
+        }
+        var _wantF = _spF.clone().add(_CR87.offset);
         /* 防钻地：只改半径、不改方位 → 画面不横跳 */
         var _floorF = (M._fly && M._fly.floorR) || 0;
         if (_floorF > 0 && _wantF.length() < _floorF + 1.2) _wantF.setLength(_floorF + 1.2);
-        /* 接管过渡（0.45s）：从"跟随态的机位"平滑滑到"自由态的机位"，
-           起点是接管那一帧的真实位置 —— 所以第一下拖动**看不到任何位移跳变**。 */
-        if (_CR87.blendFrom && _CR87.blendT != null && _CR87.blendT < 1) {
-          var _dtB = Math.min(0.12, ((M._camT87 ? (Date.now() - M._camT87) : 16) / 1000));
-          _CR87.blendT = Math.min(1, _CR87.blendT + _dtB / 0.45);
-          var _eB = _CR87.blendT * _CR87.blendT * (3 - 2 * _CR87.blendT);  /* smoothstep */
-          var _fromB = new THREE.Vector3(_CR87.blendFrom[0], _CR87.blendFrom[1], _CR87.blendFrom[2]);
-          cam.position.copy(_fromB.lerp(_wantF, _eB));
-          if (_CR87.blendT >= 1) { _CR87.blendFrom = null; }
-        } else {
-          cam.position.copy(_wantF);
-        }
+        cam.position.copy(_wantF);
+        _CR87.dist = _CR87.offset.length();
         _smoothCamPos87();
         cam.quaternion.copy(_CR87.q);
         cam.up.set(0, 1, 0).applyQuaternion(_CR87.q);
+        /* 视线 = q 的 -Z（相机自己看的方向），与位置无关 */
+        var _lookFv = new THREE.Vector3(0, 0, -1).applyQuaternion(_CR87.q);
+        var _lookF = [_lookFv.x, _lookFv.y, _lookFv.z];
         /* 自由相机的连续性守卫：与**上一帧的自己**比，>30°/帧 记一条。
            这是"任何情况下不许闪变"的运行时凭据 —— 玩家不用投诉，这里有账。 */
-        var _lookF = [-_backF.x, -_backF.y, -_backF.z];
         if (M._rigPrevDir) {
           var _jdF = _lookF[0] * M._rigPrevDir[0] + _lookF[1] * M._rigPrevDir[1] + _lookF[2] * M._rigPrevDir[2];
           var _jaF = Math.acos(Math.max(-1, Math.min(1, _jdF))) * 180 / Math.PI;
@@ -10707,7 +10769,7 @@ import './gltf.js';
         M._rigPrevDir = _lookF;
         M._flyCam = { pos: cam.position.toArray(), up: cam.up.toArray(),
                       tail: null, tail3: null,
-                      look: [-_backF.x, -_backF.y, -_backF.z],
+                      look: _lookF,
                       screenY: M.FLY_SCREEN_Y, theta: 0, free: true };
         /* 时间戳必须两条路都更新 —— 只在跟随分支写，自由分支的 dt 会一直拿
            "上一次跟随"的时间，被 min(0.12) 截断成假值（过渡快慢就不受控）。 */
@@ -10953,6 +11015,11 @@ import './gltf.js';
           }
         } else {
           _CR87b.q.copy(cam.quaternion);
+          /* 位置偏移也同步：下次接管时"位置 = 锚点 + offset"与当前机位逐位相同 */
+          try {
+            _CR87b.offset = cam.position.clone().sub(_flyVec(M._fly.pos));
+            _CR87b.dist = _CR87b.offset.length();
+          } catch (eOff87) { }
           _CR87b._settle = 0;
         }
       }
@@ -11111,6 +11178,10 @@ import './gltf.js';
 
     /* v158.44：人物屏占比固定缩放 —— 在 placeCamera 之后用本帧机位算距离 */
     try { _figScaleTick(); } catch (eFS1) { if (!M._fsErr1) { M._fsErr1 = String(eFS1 && eFS1.message); } }
+    /* v158.88：星系星体的名称/距离备注框（内部 110ms 节流）。
+       放在 placeCamera 之后（要用本帧最终相机做投影），且放在 _figScaleTick **之后**
+       —— 它不参与相机/缩放链条，插在中间会把 §624② 的间距判据撑破。 */
+    try { _sysLabelsTick(); } catch (eLB) { if (!M._lbErr) M._lbErr = String(eLB && eLB.message); }
     /* ============================================================
      * v158.62：**地面罗盘标尺**（老板「顶面设置一行标尺，做一个游标……
      *   游标显示飞行器现在位置」）
@@ -15805,6 +15876,99 @@ import './gltf.js';
     g2.fillStyle = rg; g2.fillRect(0, 0, 128, 128);
     return new THREE.CanvasTexture(cv);
   }
+  /* ============================================================
+   * v158.88（老板「同一个星系当中，其他的星球目前还是一个纯白色。
+   *   可以显示星球表面的这个粗略形态和景观色」）
+   * ------------------------------------------------------------
+   * 之前邻居星球是 `MeshBasicMaterial({color})` 一个灰蓝纯色球 ——
+   *   在太空背景里就是一颗白汤圆，玩家分不出哪颗是哪颗，也看不出是什么星球。
+   * 现在按 `surface` 调色板 + 星球自己的 seed 画一张**等距柱状投影**的低分辨率贴图：
+   *   · 海/陆/极冠/碎斑，4 个层次；
+   *   · 同一颗星（id+seed+surface）每次生成的图案完全相同（读档、重进都不变）；
+   *   · 256×128，生成一次约 1~2ms，随 `_sysRoot` 重建，不做缓存
+   *     （disposeTree 会连贴图一起释放，缓存会变成"已释放贴图 → 一片黑"）。
+   * 这是**观感**，不参与任何逻辑：距离/可达性/昼夜全在别处算。
+   * ============================================================ */
+  var SYS_PAL = {
+    terran: { sea: '#2c6a99', deep: '#1b4568', land: ['#4f8a4a', '#6fa35c', '#8d9a58'], ice: '#e9f3f7' },
+    /* v158.88b：水世界原色太深（实机 v88-ocean 远看接近黑球），提亮一档 ——
+       "景观色"是给玩家辨认的，不是物理准确的深海。 */
+    ocean:  { sea: '#2a6f9e', deep: '#1d4a6e', land: ['#4f8f78', '#6aa88a'], ice: '#e2f1f5' },
+    barren: { sea: '#8a6a45', deep: '#6b4f33', land: ['#b08a5a', '#c9a266', '#9a7448'], ice: '#d9c8a8' },
+    star:   { sea: '#7f2a13', deep: '#51150a', land: ['#d4711f', '#e8a03a', '#b8481a'], ice: '#ffe1a8' },
+    float:  { sea: '#27596f', deep: '#183e4e', land: ['#4f8f6a', '#6aa87f', '#8fbf8a'], ice: '#e4f2ee' }
+  };
+  function _sysPlanetTex(p) {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    var cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 128;
+    var g = cv.getContext('2d');
+    if (!g) return null;
+    var pal = SYS_PAL[p && p.surface] || SYS_PAL.terran;
+    /* 确定性随机：只由 id/seed/surface 决定 */
+    var str = 'tex' + (p && p.id) + ':' + (p && p.seed == null ? '' : p.seed) + ':' + (p && p.surface);
+    var hh = 2166136261;
+    for (var i = 0; i < str.length; i++) { hh ^= str.charCodeAt(i); hh = (hh * 16777619) >>> 0; }
+    var st = hh || 1;
+    function rnd() { st = (st * 1664525 + 1013904223) >>> 0; return st / 4294967296; }
+    function blob(cx, cy, rx, ry, fill, alpha) {
+      g.globalAlpha = alpha == null ? 1 : alpha;
+      g.fillStyle = fill;
+      /* 每个"大陆"由 3 个错开的椭圆叠成，边界才不是标准椭圆 */
+      for (var k = 0; k < 3; k++) {
+        var ox = (rnd() - 0.5) * rx * 0.9, oy = (rnd() - 0.5) * ry * 0.9;
+        var r2 = rx * (0.72 + rnd() * 0.5), r3 = ry * (0.72 + rnd() * 0.5);
+        g.beginPath();
+        g.ellipse(cx + ox, cy + oy, r2, r3, rnd() * 3.14, 0, 6.2832);
+        g.fill();
+        /* 跨经度边界：在对侧补一份，接缝处不断裂 */
+        if (cx < rx) { g.beginPath(); g.ellipse(cx + 256 + ox, cy + oy, r2, r3, 0, 0, 6.2832); g.fill(); }
+        if (cx > 256 - rx) { g.beginPath(); g.ellipse(cx - 256 + ox, cy + oy, r2, r3, 0, 0, 6.2832); g.fill(); }
+      }
+      g.globalAlpha = 1;
+    }
+    /* ① 底：海洋/熔岩/砂地 */
+    g.fillStyle = pal.sea; g.fillRect(0, 0, 256, 128);
+    /* ② 深浅不一的底纹（大尺度，避免死板一块色） */
+    for (var d = 0; d < 10; d++) {
+      blob(rnd() * 256, 20 + rnd() * 88, 22 + rnd() * 46, 12 + rnd() * 26, pal.deep, 0.35);
+    }
+    /* ③ 大陆：数量随表面类型（水世界少、荒漠多） */
+    var nLand = p && p.surface === 'ocean' ? 7
+      : (p && p.surface === 'barren') ? 16
+      : (p && p.surface === 'star') ? 18 : 12;
+    for (var j = 0; j < nLand; j++) {
+      var cx = rnd() * 256, cy = 14 + rnd() * 100;
+      var rx = 10 + rnd() * 34, ry = 8 + rnd() * 26;
+      blob(cx, cy, rx, ry, pal.land[(st + j) % pal.land.length], 0.55 + rnd() * 0.4);
+    }
+    /* ④ 碎斑（小岛/陨坑/云絮），让中距离也有细节 */
+    for (var k2 = 0; k2 < 70; k2++) {
+      var kx = rnd() * 256, ky = rnd() * 128, kr = 0.7 + rnd() * 3.2;
+      g.globalAlpha = 0.18 + rnd() * 0.3;
+      g.fillStyle = rnd() > 0.5 ? pal.land[(st + k2) % pal.land.length] : pal.deep;
+      g.beginPath(); g.arc(kx, ky, kr, 0, 6.2832); g.fill();
+    }
+    g.globalAlpha = 1;
+    /* ⑤ 极冠（红巨星/荒漠也有一点，弱一些） */
+    var iceK = (p && p.surface === 'star') ? 0.55 : (p && p.surface === 'barren') ? 0.45 : 1;
+    if (iceK > 0) {
+      var grd1 = g.createLinearGradient(0, 0, 0, 26);
+      grd1.addColorStop(0, pal.ice); grd1.addColorStop(1, 'rgba(255,255,255,0)');
+      g.globalAlpha = 0.85 * iceK; g.fillStyle = grd1; g.fillRect(0, 0, 256, 26);
+      var grd2 = g.createLinearGradient(0, 128, 0, 102);
+      grd2.addColorStop(0, pal.ice); grd2.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd2; g.fillRect(0, 102, 256, 26);
+      g.globalAlpha = 1;
+    }
+    var tex = new THREE.CanvasTexture(cv);
+    if (tex.colorSpace !== undefined && THREE.SRGBColorSpace !== undefined) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    return tex;
+  }
+  M.sysPlanetTex = _sysPlanetTex;    /* 探针可直接调用它验证"图案确实不同" */
+
   function buildSystemBodies() {
     var S = GAME.system;
     if (!S || !S.layout || !scene) return 0;
@@ -15833,8 +15997,17 @@ import './gltf.js';
     for (var i = 0; i < L.planets.length; i++) {
       var p = L.planets[i];
       var c = new THREE.Color(p.color[0], p.color[1], p.color[2]);
-      var body = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14),
-        new THREE.MeshBasicMaterial({ color: c }));
+      /* v158.88：有贴图就用贴图（粗略地貌 + 景观色），失败才退回纯色 */
+      var _ptex = null;
+      try { _ptex = _sysPlanetTex(p); } catch (ePT) { _ptex = null; }
+      /* 用 Basic 而不是 Lambert：Lambert 的背光面只剩 0.34 环境光，
+         红巨星/荒漠那种深色贴图在暗面等于一颗黑球（实机 sys 组图右侧那颗）。
+         老板要的是"认出这是什么星球"，所以**景观色必须始终可见** —— 不受光。 */
+      var _bmat = _ptex
+        ? new THREE.MeshBasicMaterial({ map: _ptex })
+        : new THREE.MeshBasicMaterial({ color: c });
+      var body = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), _bmat);
+      body.userData.sysSurf = p.surface || null;
       body.position.set(p.dir[0] * p.dist, p.dir[1] * p.dist, p.dir[2] * p.dist);
       body.scale.setScalar(p.radius);
       body.name = 'sysPlanet_' + p.id;
@@ -15855,6 +16028,81 @@ import './gltf.js';
     return L.planets.length;
   }
   M.buildSystemBodies = function () { _sysSig = ''; return buildSystemBodies(); };
+  /* ============================================================
+   * v158.88（老板「当面对正对星体的时候，显示星体距离星体名称，可以一个备注框
+   *   的形式」）
+   * ------------------------------------------------------------
+   * 做法：把系统里每颗星体的世界位置投到屏幕；**只有落在视野内**（NDC 在 ±0.96 内、
+   *   且在相机前方）才生成一个备注框，内容 = 名称 + 当前距离。
+   * 节流 110ms：投影是 10 来次矩阵乘，但每帧写 DOM 没必要，110ms 对眼睛是连续的。
+   * 地表态/非地图页一律清空 —— 否则切页后标签会浮在别的界面上（v158.86 的老毛病）。
+   * ============================================================ */
+  var _sysLabT = 0;
+  function _sysLabelsTick() {
+    var now = Date.now();
+    if (now - _sysLabT < 110) return;
+    _sysLabT = now;
+    var ui = GAME.ui;
+    if (!ui || !ui.renderSysLabels) return;
+    if (M._surf || (ui.view && ui.view !== 'map')) { try { ui.renderSysLabels(null); } catch (eL0) { } return; }
+    var cam = M._cam, S = GAME.system;
+    if (!cam || !S || !S.layout || !R3) { try { ui.renderSysLabels(null); } catch (eL1) { } return; }
+    var L = null;
+    try { L = S.layout(); } catch (eL2) { return; }
+    if (!L) { try { ui.renderSysLabels(null); } catch (eL3) { } return; }
+    var el = R3.domElement || null;
+    /* ⛔ 必须用 `getBoundingClientRect()` 的**屏幕尺寸**，不能用 clientWidth/Height：
+       画布被 CSS transform 缩放过（实测 clientWidth=1408 而屏幕只有 1063.9，
+       比例 0.755），拿布局尺寸算像素会把标签推到右下角 170px 外（实机抓到）。
+       rect.width/height 是"屏幕上真实多大"，与 rect.left/top 同一坐标系。 */
+    var rect = (el && el.getBoundingClientRect) ? el.getBoundingClientRect() : null;
+    var W = (rect && rect.width) || 1280, H = (rect && rect.height) || 800;
+    var ox = rect ? rect.left : 0, oy = rect ? rect.top : 0;
+    var fovR = (cam.fov || 55) * Math.PI / 180;
+    var halfH = Math.max(1, H * 0.5);
+    try { cam.updateMatrixWorld(); } catch (eMW2) { }
+    var items = [];
+    function push(o, isSun) {
+      if (!o || !o.dir) return;
+      var wp = new THREE.Vector3(o.dir[0] * o.dist, o.dir[1] * o.dist, o.dir[2] * o.dist);
+      var vc = wp.clone().applyMatrix4(cam.matrixWorldInverse);
+      if (!isFinite(vc.z) || vc.z > -0.5) return;      /* 在相机背后 */
+      var v = wp.clone().project(cam);
+      if (!isFinite(v.x) || !isFinite(v.y) || v.z < -1 || v.z > 1) return;
+      if (Math.abs(v.x) > 0.96 || Math.abs(v.y) > 0.96) return;   /* 屏幕外 */
+      var sx = ox + (v.x * 0.5 + 0.5) * W;
+      var sy = oy + (-v.y * 0.5 + 0.5) * H;
+      var camDist = wp.distanceTo(cam.position);
+      /* 星球在屏幕上的半径（像素）：用于把标签顶到球面上方 */
+      var radPx = (o.radius / Math.max(1, camDist)) * halfH / Math.tan(fovR * 0.5);
+      var ty = Math.max(oy + 14, sy - Math.max(6, radPx) - 10);
+      var km = camDist / 1000;
+      items.push({
+        x: Math.round(sx), y: Math.round(ty),
+        name: o.name || '未知星体',
+        dist: (km >= 10 ? km.toFixed(0) : km.toFixed(1)) + ' km',
+        sun: !!isSun
+      });
+    }
+    try {
+      push({ dir: L.sun.dir, dist: L.sun.dist, radius: L.sun.radius, name: L.sun.name }, true);
+      for (var i = 0; i < L.planets.length; i++) push(L.planets[i], false);
+    } catch (eLP) { }
+    try { ui.renderSysLabels({ items: items, W: W, H: H, ox: ox, oy: oy }); } catch (eLR) { }
+    /* v158.89：人在地面时，飞行器那张"它还在/多远/能不能登机"的条 —— 同一个节流里出 */
+    try {
+      if (ui.renderShipChip) {
+        var _ssL = M.shipState ? M.shipState() : null;
+        var _sdL = M.shipDistanceTo ? M.shipDistanceTo() : null;
+        if (_ssL && _ssL.exists && _sdL) {
+          ui.renderShipChip({ exists: true, active: _ssL.active, line: _sdL.line, arc: _sdL.arc });
+        } else {
+          ui.renderShipChip(null);
+        }
+      }
+    } catch (eSC89) { }
+  }
+  M.sysLabelsTick = _sysLabelsTick;
 
   /* ============================================================
    * v158.76：**悬浮群岛**（surface kind = float）

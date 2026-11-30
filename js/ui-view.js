@@ -48,7 +48,7 @@ import './ui.js';
      *   （记到元素上，不猜 block/flex —— 飞行面板本来该隐藏时也不会被强行点亮）。
      * ============================================================ */
     try {
-      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud'];
+      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud', 'sys-labels', 'ship-chip'];
       for (var _mi = 0; _mi < _mapOnlyIds.length; _mi++) {
         var _mel = document.getElementById(_mapOnlyIds[_mi]);
         if (!_mel) continue;

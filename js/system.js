@@ -39,8 +39,12 @@
      都在太空远裁剪面（42000）之内，也都在 EXTENT 之外（飞不到）。 */
   SYS.PLANET_D0 = 2400;
   SYS.PLANET_STEP = 760;
-  SYS.PLANET_R_MIN = 90;
-  SYS.PLANET_R_MAX = 210;
+  /* v158.88（老板「其他星球……要显示表面形态和景观色」）：半径 90~210 → 150~300。
+     距离不变（仍全部在 EXTENT 之外，构造上不可抵达），只是把"盘面"放大到
+     屏幕上约 60~100px —— 90 半径在 2400 外只有 30px，看不出是荒漠还是水世界。
+     上限 300 与间隔 760 相加仍不重叠（300+300 < 760）。 */
+  SYS.PLANET_R_MIN = 150;
+  SYS.PLANET_R_MAX = 300;
 
   function _hash(s) {
     s = String(s == null ? '' : s);
@@ -91,9 +95,14 @@
       /* 距离：按**序号**排开（保证互不重叠），再叠一点哈希扰动 */
       var dist = SYS.PLANET_D0 + (out.length * SYS.PLANET_STEP) + (h % 420);
       var rad = SYS.PLANET_R_MIN + (h % (SYS.PLANET_R_MAX - SYS.PLANET_R_MIN));
+      var _surf = (p.params && p.params.surface) || p.surface || 'terran';
       out.push({
         id: id, name: p.name || ('星球 ' + id), seed: p.seed,
         dir: dir, dist: dist, radius: rad,
+        /* v158.88（老板「其他星球目前还是一个纯白色。可以显示星球表面的
+           这个粗略形态和景观色」）：表面类型必须随布局一起给出 ——
+           渲染层要靠它挑调色板。以前只给一个灰蓝基色，画出来就是白球。 */
+        surface: _surf,
         color: [0.44 + ((h >> 3) % 30) / 100, 0.52 + ((h >> 7) % 26) / 100, 0.62 + ((h >> 11) % 22) / 100]
       });
     }
@@ -109,7 +118,7 @@
   /* 布局签名：planet 列表/名字变了才重建 3D 体（每帧比字符串，开销可忽略） */
   SYS.sig = function () {
     var L = SYS.layout();
-    return L.planets.map(function (p) { return p.id + ':' + p.name + ':' + p.dist; }).join(',');
+    return L.planets.map(function (p) { return p.id + ':' + p.name + ':' + p.dist + ':' + p.surface; }).join(',');
   };
 
   SYS.planetOf = function (id) {

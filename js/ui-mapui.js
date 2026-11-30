@@ -1401,6 +1401,89 @@ import './ui.js';
     return el;
   };
 
+  /* ============================================================
+   * v158.88 星系星体备注框（老板「当面对正对星体的时候，显示星体距离星体名称，
+   *   可以一个备注框的形式」）
+   * ------------------------------------------------------------
+   * 一个 `position:fixed` 的透明宿主 + 复用 div 池：
+   *   · 不用 innerHTML 整体重建（10 个标签 → 10 个 div，重建会闪）；
+   *   · 坐标是**视口坐标**（map3d 已经加了画布的 getBoundingClientRect 偏移）；
+   *   · pointer-events:none —— 只是标注，不许挡住点击。
+   * ============================================================ */
+  /* ============================================================
+   * v158.89（老板「飞行器作为独立存在」）
+   * ------------------------------------------------------------
+   * 人下机后，飞行器是**场景里一个独立物体**（位置不跟人走、照常渲染）。
+   * 但满屏找不到它的读数，玩家会以为"下单之后就没了"。
+   * 这条 chip 只说三件事：它还在、多远、能不能登机。
+   * 数据只读 `M.shipDistanceTo()`（球面弧长管登机、直线管读数）。
+   * 只在"人在外面 + 飞行器存在"时出现；飞行时由右侧仪表接管。
+   * ============================================================ */
+  ui.renderShipChip = function (info) {
+    var el = document.getElementById('ship-chip');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'ship-chip';
+      el.style.cssText = 'position:absolute;left:50%;bottom:96px;transform:translateX(-50%);'
+        + 'z-index:1898;pointer-events:none;display:none;white-space:nowrap;'
+        + 'background:rgba(10,16,24,.78);color:#cfe6f5;'
+        + 'border:1px solid rgba(140,200,255,.3);border-radius:14px;'
+        + 'padding:4px 14px;font-size:13px;';
+      var root = (ui.layerRoot && ui.layerRoot()) || document.body;
+      try { root.appendChild(el); } catch (e0) { return null; }
+    }
+    if (ui.view !== 'map' || !info || !info.exists || info.active) {
+      el.style.display = 'none';
+      return el;
+    }
+    var br = (GAME.atmo && GAME.atmo.BOARD_RANGE) || 6;
+    var inRange = (info.arc <= br);
+    var txt = info.line >= 1000
+      ? (info.line / 1000).toFixed(1) + ' km' : Math.round(info.line) + ' m';
+    el.style.display = 'block';
+    el.style.borderColor = inRange ? 'rgba(120,255,170,.5)' : 'rgba(140,200,255,.3)';
+    el.innerHTML = '🚀 飞行器 · <span style="color:' + (inRange ? '#8dffb0' : '#9fe8ff') + ';">'
+      + txt + '</span>' + (inRange ? ' · 按 F 登机' : ' · 走近 ' + br + 'm 可登机');
+    return el;
+  };
+
+  ui.renderSysLabels = function (data) {
+    var host = document.getElementById('sys-labels');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'sys-labels';
+      host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;'
+        + 'pointer-events:none;z-index:1750;';
+      try { document.body.appendChild(host); } catch (e0) { return; }
+    }
+    if (!data || !data.items || !data.items.length) {
+      host.style.display = 'none';
+      return;
+    }
+    host.style.display = 'block';
+    var pool = host._pool || (host._pool = []);
+    var n = data.items.length;
+    for (var i = 0; i < n; i++) {
+      var it = data.items[i];
+      var d = pool[i];
+      if (!d) {
+        d = document.createElement('div');
+        d.style.cssText = 'position:fixed;transform:translate(-50%,-100%);'
+          + 'background:rgba(8,14,22,.74);border:1px solid rgba(140,200,255,.38);'
+          + 'border-radius:6px;padding:3px 9px;color:#dff0ff;font-size:12px;'
+          + 'line-height:1.5;white-space:nowrap;pointer-events:none;'
+          + 'text-shadow:0 1px 2px rgba(0,0,0,.8);';
+        host.appendChild(d); pool.push(d);
+      }
+      d.style.display = 'block';
+      d.style.left = it.x + 'px';
+      d.style.top = it.y + 'px';
+      d.innerHTML = (it.sun ? '☀️ ' : '🪐 ') + it.name
+        + '<span style="opacity:.72;margin-left:7px;">' + it.dist + '</span>';
+    }
+    for (var j = n; j < pool.length; j++) pool[j].style.display = 'none';
+  };
+
   ui.renderAltRuler = function (agl) {
     /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
        没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
