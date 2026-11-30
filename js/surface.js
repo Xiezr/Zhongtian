@@ -216,6 +216,21 @@
     var o = sp || GAME.mapSphere || GAME.sphere || null;
     var P = (o && o.PLANET) || {};
     if (P.flyFloor != null && isFinite(P.flyFloor)) return +P.flyFloor;
+    /* ============================================================
+     * v158.83（自检补漏 · 死法「同一个量有两套来源」）
+     * ------------------------------------------------------------
+     * 全仓有**两个"星球"对象**：
+     *   · `GAME.mapSphere.PLANET` —— 内核当前参数（sphere.setPlanet 灌进去的副本）
+     *   · `GAME.state.planets[i]` —— 存档里的星球记录（UI/存档读这个）
+     * 上一版只认前者。后果：玩家或关卡想给某颗星单独设禁飞区，改的自然是
+     *   `planets[i].flyFloor` —— **改了不生效，还不报错**（比报错更坏）。
+     * 现在两个都认，优先级写死：内核 PLANET > 存档星球记录 > 表面默认。
+     * 谁要加第三个覆盖源，必须回到这里排队 —— 不许在别处再读一份。
+     * ============================================================ */
+    try {
+      var pl = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+      if (pl && pl.flyFloor != null && isFinite(pl.flyFloor)) return +pl.flyFloor;
+    } catch (eFP) { }
     var k = S.ofPlanet(P);
     return (k && isFinite(k.floor)) ? +k.floor : 0;
   };

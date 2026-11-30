@@ -984,8 +984,11 @@ import './core.js';
       hp: 120, dmg: 14, speed: 3, color: 0x8a6a3a, size: 1.1,
       note: '贴着地面爬，皮厚但慢' },
     tide: { id: 'tide', name: '潮行蟹', icon: '🦀', domain: 'sea',
-      hp: 90, dmg: 10, speed: 2, color: 0x2f7f8f, size: 1.0,
-      note: '浮在海面，靠近才会看出来' },
+      hp: 90, dmg: 10, speed: 2, color: 0xff8a3d, size: 1.0,
+      /* v158.83 自检：原色 0x2f7f8f 是青蓝 —— 在深蓝海面（尤其夜面）等于隐形，
+         实机截图里一只都找不到。改暖橙，任何海色/昼夜都能跳出来。
+         "最小实现"不等于"看不见"，配色也是功能的一部分。 */
+      note: '浮在海面，暖橙色在深蓝水里一眼能认' },
     sky: { id: 'sky', name: '浮空鳐', icon: '🛸', domain: 'air',
       hp: 70, dmg: 12, speed: 8, color: 0x9a7fd8, size: 0.9,
       note: '在低空盘旋，打它会飘走（本轮只做"能打"）' },

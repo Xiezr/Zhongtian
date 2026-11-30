@@ -53721,6 +53721,79 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), '贴图 · sunElev · uSunDirW · p_v15880 三条 · 规范 §九');
 
   /* ============================================================
+   * §644 v158.83 自检：跃迁的两个 tick 必须在**每帧渲染入口**里
+   * ------------------------------------------------------------
+   * 事故：`_warpTick` / `_mobTick` 曾挂在 `M.preloadSteps` 的 finish 步骤上
+   *   —— 那是"加载完成执行一次"，不是循环。
+   *   实机后果：跃迁遮罩亮一下就停、野怪全停在球心(0,0,0)；
+   *   而探针全绿，因为探针自己手动调 tick（绕过了真实入口）→ 假绿。
+   * 这里用**源码位置**守死：两个 tick 的调用点必须在 `M.render` 定义之后。
+   * ============================================================ */
+  check('§644 跃迁/野怪 tick 挂在每帧渲染入口（不许退回 preloadSteps 一次性）', (function () {
+    var m3 = _r608('js/map3d.js');
+    var iRender = m3.indexOf('M.render = function');
+    var iWarp = m3.indexOf('_warpTick(_wdt83)');
+    var iMob = m3.indexOf('_mobTick(_epDt)');
+    /* 三个位置都得找到，且都在 render 之后 */
+    if (iRender < 0 || iWarp < 0 || iMob < 0) return false;
+    if (!(iWarp > iRender && iMob > iRender)) return false;
+    /* 反证：preloadSteps 段里不许再出现这两个调用 */
+    var iPre = m3.indexOf('M.preloadSteps = function');
+    var iPreEnd = iRender;
+    var seg = m3.slice(iPre, iPreEnd);
+    if (seg.indexOf('_warpTick(') >= 0 || seg.indexOf('_mobTick(') >= 0) return false;
+    /* `_warpLand` 必须真被调用（曾经定义了却没人调，是死代码） */
+    var landCalls = (m3.match(/_warpLand\(\)/g) || []).length;
+    return landCalls >= 1;
+  })(), 'render 内 tick · preload 无残留 · _warpLand 有调用');
+
+  /* ============================================================
+   * §645 v158.83 自检：野怪种子的键必须含**星球维度**
+   * ------------------------------------------------------------
+   * 事故：种子取 `state.map.seed`（"我的星球"的地图种子），`setMapPlanet`
+   *   切星球时根本不动它 —— 每颗星球的野怪布局完全一样。
+   * 守：① 只有一个取值出口 `_mobSeed()`；② 它读 `mapPlanetOf().seed`；
+   *     ③ 不许再有地方直接拿 `state.map.seed` 去 reset。
+   * ============================================================ */
+  check('§645 野怪种子含星球维度（唯一出口 _mobSeed，读 mapPlanetOf().seed）', (function () {
+    var m3 = _r608('js/map3d.js');
+    var hasFn = m3.indexOf('function _mobSeed()') >= 0;
+    var readsPlanet = m3.indexOf('pl && pl.seed') >= 0;
+    var exportsIt = m3.indexOf('M.mobSeed = _mobSeed') >= 0;
+    /* 直接拿 state.map.seed 喂 reset 的老写法不许回来 */
+    var oldForm = /mobs\.reset\(\s*(_ms|seed)\s*\+\s*31\s*\)/.test(m3);
+    var resetCount = (m3.match(/GAME\.mobs\.reset\(/g) || []).length;
+    var useFn = (m3.match(/GAME\.mobs\.reset\(_mobSeed\(\)/g) || []).length;
+    return hasFn && readsPlanet && exportsIt && !oldForm
+      && resetCount === useFn && resetCount >= 1;
+  })(), '_mobSeed 唯一出口 · 读星球 seed · 两处 reset 都走它');
+
+  /* ============================================================
+   * §646 v158.83 自检：禁飞区的"读数一致性"与"覆盖通道"
+   * ------------------------------------------------------------
+   * 事故一：抬升后 HUD 写着「目标 34m」，实际飞 40m；而且定高行还是 34 ——
+   *   三处读数互相矛盾（踩 红-E4「读数不骗人」）。
+   *   守：同步目标是 **floor 本身**（不是抬升途中的高度），否则会"永远差一截"。
+   * 事故二：`PLANET.flyFloor` 只认 `mapSphere.PLANET`，
+   *   改 `state.planets[i].flyFloor` 不生效（两套星球对象）。
+   * ============================================================ */
+  check('§646 禁飞区：读数同步到 floor 本身 · 覆盖通道认存档星球记录', (function () {
+    var m3 = _r608('js/map3d.js');
+    var syncFloor = m3.indexOf('if (_wantAgl != null && _wantAgl < _floorA) _wantAgl = _floorA;') >= 0
+      && m3.indexOf('if (fly.lockAgl != null && fly.lockAgl < _floorA) fly.lockAgl = _floorA;') >= 0;
+    var holdFlag = m3.indexOf('fly.floorHold = 1;') >= 0
+      && m3.indexOf('(_floorA > 0 && (fly.floorOn || fly.floorHold))') >= 0;
+    var sf = _r608('js/surface.js');
+    var planetRec = sf.indexOf('GAME.mapPlanetOf') >= 0
+      && sf.indexOf('pl.flyFloor != null') >= 0;
+    var hud = _r608('js/ui-mapui.js');
+    var hudMax = hud.indexOf('_lkShow') >= 0;
+    var pr = _r608('.workbuddy/tools/probe/p_v15883.js');
+    var probe = pr.indexOf('A1 跃迁真的落地') >= 0 && pr.indexOf('A5 野怪种子含星球维度') >= 0;
+    return syncFloor && holdFlag && planetRec && hudMax && probe;
+  })(), 'want/lockAgl 抬到 floor · floorHold · planets[i].flyFloor · HUD 兜底 · p_v15883');
+
+  /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）
    * ------------------------------------------------------------
    *   ① 左键点地不再选方向，位移唯一来源 = WASD；

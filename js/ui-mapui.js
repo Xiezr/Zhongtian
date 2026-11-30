@@ -2028,20 +2028,28 @@ import './ui.js';
             + Math.round((GAME.map3d && GAME.map3d.FLY_MAX) || 80)
             + ' m/s · 不会再快（引力范围边界）</div>' : '';
         /* v158.72：定高定速巡航要明说 —— 否则玩家看不出"为什么加速高度不涨了" */
+        /* v158.83：定高行同样不能低于禁飞区下限（与"目标高度"同一个口径） */
+        var _lkShow = (f.lockAgl || 0);
+        if ((f.floor || 0) > 0 && (f.floorOn || f.floorHold) && _lkShow < (f.floor || 0)) _lkShow = f.floor;
         var _lock = f.cruiseLock
           ? '<div style="margin-top:2px;color:#9fe8ff;">🔒 定高定速巡航 · 高度 '
-            + Math.round(f.lockAgl || 0) + ' m（W/S 抬头低头才改高度）</div>' : '';
+            + Math.round(_lkShow) + ' m（W/S 抬头低头才改高度）</div>' : '';
         if (z === 'space') {
           return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
             + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
             + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
             + '</div>' + _cap + _lock;
         }
-        var wa = (f.wantAgl || 0);
         /* v158.79：禁飞区要**明说**（红-E4 读数不骗人）——
            被抬升时给"已抬升"，没被抬也常驻一行"禁飞区 ≥ xx m"，
            否则玩家不知道自己为什么压不下去。 */
         var _fl = (f.floor || 0);
+        var wa = (f.wantAgl || 0);
+        /* v158.83：禁飞区生效时 HUD 的"目标高度"不能小于下限 ——
+           否则实机出现「目标高度 34 m」和「禁飞区 最低离地 40 m」并排的矛盾读数
+           （玩家会以为系统坏了）。玩家压杆压下来时 floorOn/floorHold 都是 0，
+           这时如实显示他自己要的高度，不替他做假。 */
+        if (_fl > 0 && (f.floorOn || f.floorHold) && wa < _fl) wa = _fl;
         var _flLine = _fl > 0
           ? '<div style="margin-top:2px;color:' + (f.floorOn ? '#ffd479' : '#9fb0c0') + ';">'
             + '🛡 禁飞区 · 最低离地 ' + Math.round(_fl) + ' m'

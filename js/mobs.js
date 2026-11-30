@@ -145,11 +145,8 @@
     return null;
   };
   /* 一类的存活数（HUD / 探针） */
-  MO.countOf = function (kind) {
-    var c = 0;
-    for (var i = 0; i < MO._list.length; i++) if (MO._list[i].alive && MO._list[i].kind === kind) c++;
-    return c;
-  };
+  /* v158.83：删掉 `MO.countOf` —— 与下面 `MO.stats().byKind` 功能重复，且无人调用
+     （审计判「死函数」）。要按类计数用 stats().byKind[kind]，别再长第二个出口。 */
   MO.stats = function () {
     var s = { total: 0, alive: 0, byKind: {} };
     var ord = order();

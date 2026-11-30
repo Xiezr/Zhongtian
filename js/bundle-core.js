@@ -1134,8 +1134,11 @@ window.GAME = window.GAME || {};
       hp: 120, dmg: 14, speed: 3, color: 0x8a6a3a, size: 1.1,
       note: '贴着地面爬，皮厚但慢' },
     tide: { id: 'tide', name: '潮行蟹', icon: '🦀', domain: 'sea',
-      hp: 90, dmg: 10, speed: 2, color: 0x2f7f8f, size: 1.0,
-      note: '浮在海面，靠近才会看出来' },
+      hp: 90, dmg: 10, speed: 2, color: 0xff8a3d, size: 1.0,
+      /* v158.83 自检：原色 0x2f7f8f 是青蓝 —— 在深蓝海面（尤其夜面）等于隐形，
+         实机截图里一只都找不到。改暖橙，任何海色/昼夜都能跳出来。
+         "最小实现"不等于"看不见"，配色也是功能的一部分。 */
+      note: '浮在海面，暖橙色在深蓝水里一眼能认' },
     sky: { id: 'sky', name: '浮空鳐', icon: '🛸', domain: 'air',
       hp: 70, dmg: 12, speed: 8, color: 0x9a7fd8, size: 0.9,
       note: '在低空盘旋，打它会飘走（本轮只做"能打"）' },
@@ -29964,6 +29967,21 @@ window.GAME = window.GAME || {};
     var o = sp || GAME.mapSphere || GAME.sphere || null;
     var P = (o && o.PLANET) || {};
     if (P.flyFloor != null && isFinite(P.flyFloor)) return +P.flyFloor;
+    /* ============================================================
+     * v158.83（自检补漏 · 死法「同一个量有两套来源」）
+     * ------------------------------------------------------------
+     * 全仓有**两个"星球"对象**：
+     *   · `GAME.mapSphere.PLANET` —— 内核当前参数（sphere.setPlanet 灌进去的副本）
+     *   · `GAME.state.planets[i]` —— 存档里的星球记录（UI/存档读这个）
+     * 上一版只认前者。后果：玩家或关卡想给某颗星单独设禁飞区，改的自然是
+     *   `planets[i].flyFloor` —— **改了不生效，还不报错**（比报错更坏）。
+     * 现在两个都认，优先级写死：内核 PLANET > 存档星球记录 > 表面默认。
+     * 谁要加第三个覆盖源，必须回到这里排队 —— 不许在别处再读一份。
+     * ============================================================ */
+    try {
+      var pl = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+      if (pl && pl.flyFloor != null && isFinite(pl.flyFloor)) return +pl.flyFloor;
+    } catch (eFP) { }
     var k = S.ofPlanet(P);
     return (k && isFinite(k.floor)) ? +k.floor : 0;
   };
@@ -41161,11 +41179,8 @@ if (GAME.reg) {
     return null;
   };
   /* 一类的存活数（HUD / 探针） */
-  MO.countOf = function (kind) {
-    var c = 0;
-    for (var i = 0; i < MO._list.length; i++) if (MO._list[i].alive && MO._list[i].kind === kind) c++;
-    return c;
-  };
+  /* v158.83：删掉 `MO.countOf` —— 与下面 `MO.stats().byKind` 功能重复，且无人调用
+     （审计判「死函数」）。要按类计数用 stats().byKind[kind]，别再长第二个出口。 */
   MO.stats = function () {
     var s = { total: 0, alive: 0, byKind: {} };
     var ord = order();

@@ -3991,12 +3991,14 @@
       { label: 'finish', run: function () {
         M._pver = M._pverOf(); M._mkVer = M._mkVerOf(); M._flVer = M._flVerOf(); M._arVer = M._arVerOf();
         try {
-          /* v158.81：跃迁状态机（必须在 placeCamera 之前 —— hold 段要赶在本帧渲染前换完球） */
-    try { _warpTick(_epDt); } catch (eW81) { if (!M._w81Err) M._w81Err = String(eW81 && eW81.message); }
-    /* 跃迁中锁输入由 _warpTick 自己做（见那里） */
-    if (_warp) { GAME._flyKeys = {}; }
-    /* v158.82：野怪游荡（遮罩期间也走，回来时它们已经挪过位置） */
-    try { _mobTick(_epDt); } catch (eMB) { if (!M._mbErr) M._mbErr = String(eMB && eMB.message); }
+          /* ============================================================
+           * ⛔ v158.83 事故复盘：这里曾经挂着 `_warpTick` / `_mobTick`，
+           *   但 **preloadSteps 是"加载完成执行一次"**，不是每帧循环。
+           *   实机后果：跃迁遮罩亮一下就停住、野怪全部停在球心(0,0,0) ——
+           *   功能代码全对、探针全绿（探针自己手动调 tick，绕过了入口），
+           *   玩家却一只怪都看不见。正是"验证必须从玩家入口进去"的反例。
+           *   两个 tick 已移到 `M.render`（每帧真入口）。这里只留首帧摆相机。
+           * ============================================================ */
     placeCamera();
           if (wcv && typeof window !== 'undefined') {
             wcv.width = window.innerWidth || 1680; wcv.height = window.innerHeight || 900;
@@ -9185,8 +9187,13 @@
          *   ② 只升不降：高度取"上一帧绝对半径"作地板 —— 贴地飞时 AGL 恒定，
          *      绝对高度就会跟着山坡起伏；只升不降之后上坡被 ① 兜住、下坡不跟着掉，
          *      航线才是平的（老板「尽量避免山坡上上下下」）。
-         * 豁免：玩家自己压杆（_manualP）、进场收速（fly.approach）——
-         *   老板「以玩家操作为主」，且降落必须能贴到 0。
+         * 豁免（v158.83 把表述改准 —— 老板原话是「在地面起飞或者进入地面时
+         *   最低不能低于这个高度，但**不影响降落**的下限」，即"只有降落豁免"）：
+         *   · 降落：phase='landing' 或 fly.approach —— 必须能贴到 0，否则永远落不下去；
+         *   · 玩家压杆（_manualP）：老板「以玩家操作为主」，想低飞看一眼是玩家的选择；
+         *   · 起飞 phase='takeoff'：程序段不兜底（得先能离地），
+         *     但**起飞结束切回 cruise 的那一帧就开始兜** → 实测从 8m 平滑抬到 floor 以上，
+         *     所以"起飞最低不能低于下限"这条老板要求仍然满足（断言 §646 守这一条）。
          * ⚠️ ② 不能写成"目标高度只增不减"：_newAgl 是**离地**量，地形一变它就失真。
          *   必须换算成绝对半径 _holdR 再取 max（第一版就在这里翻过车）。
          * ============================================================ */
@@ -9197,6 +9204,7 @@
             var _liftA = Math.min(_floorA, _curAgl
               + Math.max(0, _floorA - _curAgl) * Math.min(1, (M.FLY_FLOOR_LIFT_K || 1.7) * dt));
             if (_liftA > _newAgl) _newAgl = _liftA;
+            fly.floorHold = 0;
             if (!fly.floorOn) {
               fly.floorOn = 1; fly.floorAt = Date.now();
               try {
@@ -9207,14 +9215,38 @@
             }
           } else {
             fly.floorOn = 0;
+            /* v158.83：只升不降是**第二种**抬升来源 —— 上一版只把 floorOn 当"被抬过"
+               的判据，于是它生效时 HUD 读数不同步（实测 real 41.7 / want 40.0）。
+               两个标志分开：floorOn=被下限顶上去，floorHold=绝对半径被保持。 */
+            fly.floorHold = 1;
             /* 只升不降：上一帧的**绝对半径**当地板（地形变了也不往下掉） */
             var _rKeep = Math.max(_holdR, _terr + _newAgl);
             _newAgl = _rKeep - _terr;
           }
         } else {
-          fly.floorOn = 0;
+          fly.floorOn = 0; fly.floorHold = 0;
         }
         _holdR = _terr + _newAgl;
+        /* ============================================================
+         * v158.83（自检补漏 · 踩的是验收清单 红-E4「读数不骗人」）
+         * ------------------------------------------------------------
+         * 禁飞区把高度抬到 40m 后，`_wantAgl` / `lockAgl` / `lockR` 都还是
+         *   **没被抬之前**的值 → HUD 写着「目标高度 20 m」「定高 20 m」，
+         *   而飞机实际在 40m。玩家只会认为"高度坏了"。
+         * 三个量必须跟着抬升同步：
+         *   · wantAgl  —— HUD「目标高度」那一行读它；
+         *   · lockAgl  —— HUD「定高定速巡航」那一行读它；
+         *   · lockR    —— 定高巡航下帧拿它反算 AGL，不同步会让禁飞区每帧
+         *                 重抬一次（数值虽然稳定，但 altRate 抖、读数跳）。
+         * ============================================================ */
+        if (_floorA > 0 && (fly.floorOn || fly.floorHold)) {
+          /* 目标不是"当前高度(_newAgl)"，而是**下限本身** —— 抬升途中 _newAgl 只有
+             22m，若拿它当目标，HUD 会出现「目标 40 / 定高 34 / 实际 22」三个数。
+             统一抬到 floor：三处读数一致，且下一帧定高巡航也稳在 floor（不掉回旧值）。 */
+          if (_wantAgl != null && _wantAgl < _floorA) _wantAgl = _floorA;
+          if (fly.lockAgl != null && fly.lockAgl < _floorA) fly.lockAgl = _floorA;
+          if (fly.cruiseLock) fly.lockR = Math.max(fly.lockR == null ? 0 : fly.lockR, _terr + _floorA);
+        }
         fly.altRate = (_curAgl - _newAgl) / Math.max(1e-6, dt);
         _sink = fly.altRate;
         fly.lowOn = 1;
@@ -9349,6 +9381,9 @@
         fly.altRate = (_curAglS - _newAglS) / Math.max(1e-6, dt);
         _sink = fly.altRate;
         fly.lowOn = 0;
+        /* v158.83：太空带不套禁飞区（AGL 已远高于 floor），但**必须把 floor 清掉**
+           —— 否则 HUD/探针在太空带仍读到上一次近地的 floor 值（脏读）。 */
+        fly.floor = 0; fly.floorOn = 0; fly.floorHold = 0;
         fly.wantAgl = _newAglS;
         _assist = true;
         /* 姿态：目标 = 手动俯仰（0 表示平飞）；速率吃手动档速率 */
@@ -10894,6 +10929,15 @@
 
   M.render = function (target2d) {
     try { ensure(); } catch (e) { M.enabled = false; return false; }
+    /* ============================================================
+     * v158.83：跃迁状态机 —— **必须在每帧真入口里**（见 preloadSteps 处的复盘）。
+     * 放在最前面：hold 段 `M.rebuild()` 置 built=false 后，本帧下面就会重建，
+     * 不会出现"换完球还渲染一帧旧球"的黑闪。
+     * ============================================================ */
+    var _wdt83 = Math.min(0.1, (Date.now() - (M._rdAt83 || Date.now() - 16)) / 1000) || 0.016;
+    M._rdAt83 = Date.now();
+    try { _warpTick(_wdt83); } catch (eW83) { if (!M._w81Err) M._w81Err = String(eW83 && eW83.message); }
+    if (_warp) { GAME._flyKeys = {}; }
     var cw = target2d.width, ch = target2d.height;
     if (wcv.width !== cw || wcv.height !== ch) { wcv.width = cw; wcv.height = ch; R3.setSize(cw, ch, false); cam.aspect = cw / ch; cam.updateProjectionMatrix(); }
     /* v90.78（老板「换星球后地图没变」）：**星球身份**变（种子/规格/细分）→ 强制重建几何。
@@ -10951,6 +10995,8 @@
     try { _tickEdgePan(_epDt); } catch (eEP1) { if (!M._epErr1) { M._epErr1 = String(eEP1 && eEP1.message); } }
     /* v158.43：高空 WASD 飞行（纯相机惯性飞行）—— 也在 placeCamera 之前跑，当帧生效 */
     try { _tickFlight(_epDt); } catch (eFL1) { if (!M._flErr1) { M._flErr1 = String(eFL1 && eFL1.message); } }
+    /* v158.83：野怪游荡 + 摆位（每帧真入口；上一版错插到 preloadSteps，实机全在球心） */
+    try { _mobTick(_epDt); } catch (eMB) { if (!M._mbErr) M._mbErr = String(eMB && eMB.message); }
     /* v158.53：飞行 HUD 已移到 placeCamera **之后**（纯 UI 呈现，不需要在
        相机前跑；也保住 §616②「edgePan → placeCamera 当帧距离 <2000」的结构判据，
        不放宽断言）。_flyNav 由上方 _tickFlight 写，位置无关。 */
@@ -15875,6 +15921,27 @@
   }
   M.mobHeightOf = _mobHeightOf;
 
+  /* ============================================================
+   * v158.83（自检补漏 · 既往失败点 F31「缓存键缺维度」的形状）
+   * ------------------------------------------------------------
+   * 病根：野怪种子取的是 `GAME.state.map.seed` —— 那是**"我的星球"的地图种子**，
+   *   `setMapPlanet` 切星球时**根本不动它**。于是每颗星球的野怪位置、数量、
+   *   域分布完全一样（玩家看到"换了个球，怪还在老地方"）。
+   * 正解：种子必须来自**当前地图星球自己的 seed**（`mapPlanetOf().seed`），
+   *   回退才用 state.map.seed。
+   * 同时把"哪来的种子"收到唯一出口 `_mobSeed()` —— 上一版有两处各读一份。
+   * ============================================================ */
+  function _mobSeed() {
+    var pl = null;
+    try { pl = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null; } catch (eP) { pl = null; }
+    var sd = (pl && pl.seed) || 0;
+    if (!sd) {
+      try { sd = (GAME.state && GAME.state.map && GAME.state.map.seed) || 0; } catch (eS) { sd = 0; }
+    }
+    return (sd | 0) || 1;
+  }
+  M.mobSeed = _mobSeed;          /* 对外只读口径（探针/HUD 都读它，不各读一份） */
+
   function buildMobs() {
     if (!scene || !GAME.mobs) return 0;
     if (_mobRoot) {
@@ -15883,11 +15950,7 @@
       _mobRoot = null;
     }
     _mobMeshes = {};
-    if (!GAME.mobs.list().length) {
-      var seed = 1;
-      try { seed = (GAME.state && GAME.state.map && GAME.state.map.seed) || 1; } catch (eS) { }
-      GAME.mobs.reset(seed + 31);
-    }
+    if (!GAME.mobs.list().length) GAME.mobs.reset(_mobSeed() + 31);
     var D = (GAME.DATA && GAME.DATA.MOBS) || {};
     _mobRoot = new THREE.Group();
     _mobRoot.name = 'mobs';
@@ -16501,8 +16564,7 @@
     _mobMeshes = {};
     try {
       if (GAME.mobs) {
-        var _ms = (GAME.state && GAME.state.map && GAME.state.map.seed) || 1;
-        GAME.mobs.reset(_ms + 31);
+        GAME.mobs.reset(_mobSeed() + 31);
         /* 立刻重建模型（不等下一帧 tick）—— 换球后玩家可能第一时间就在跃迁遮罩外看，
            拖一帧会出现"野怪空窗"（探针也按"rebuild 完就有 10 只"验）。 */
         buildMobs();
@@ -16603,7 +16665,15 @@
     _warp = {
       t: 0, stage: 'in', to: id, from: (cur ? cur.id : null),
       name: target.name || ('星球 ' + id),
-      dur: (opt && opt.dur) || M.WARP_T, swapped: 0, geoFrom: null
+      dur: (opt && opt.dur) || M.WARP_T, swapped: 0, geoFrom: null,
+      /* v158.83：keepPose=true = 只换球面、**不重置玩家位姿**。
+         用途：检索栏"地图视角切星球"（城市不变、人不该被搬走）。
+         ⚠️ 语义必须由**调用方**显式声明，不许靠"哪个入口调的"去猜 ——
+         否则同一件事有两个来源（既往失败点 F11 的形状）。 */
+      keepPose: !!(opt && opt.keepPose),
+      /* 完成后回调（可选）：调用方在换球之后还要刷新自己的面板时用
+         —— 不能靠在调用点"之后接着写"，因为换球是异步的（0.5s 后才发生）。 */
+      onDone: (opt && typeof opt.onDone === 'function') ? opt.onDone : null
     };
     try { _warp.geoFrom = globe ? globe.geometry : null; } catch (eGF) { }
     _warpVeil(true);
@@ -16630,6 +16700,15 @@
         if (_warpVeilEl) _warpVeilEl.style.opacity = '1';
         /* ===== 全黑这一瞬：换星球 + 回收 + 重建 ===== */
         try {
+          /* v158.83：keepPose 要保留"旧星的离地高度"，就必须在换球**之前**
+             记下旧星地形高 —— 换完再问 `_groundAtUnit` 拿到的是新星的值，
+             直接拿旧绝对半径去减，会变成"旧地形 + 新地形 加两遍"（实测多出 11.85m）。 */
+          if (W.keepPose) {
+            try {
+              var _pp0 = M.playerPose();
+              W.oldGh = (_pp0 && _pp0.dir) ? (M._groundAtUnit(_pp0.dir) || 0) : 0;
+            } catch (eOG) { W.oldGh = 0; }
+          }
           W.swapped = 1;
           GAME.setMapPlanet(W.to);
           if (GAME.refreshAll) GAME.refreshAll();
@@ -16640,6 +16719,39 @@
             var ov = document.getElementById('boot-loading');
             if (ov && ov.classList) ov.classList.remove('on');
           } catch (eOv) { }
+          /* ============================================================
+           * v158.83（自检补漏）：`_warpLand()` 上一版**定义了却从未被调用** ——
+           *   整条跃迁只"换球 + 重建"，玩家位姿留在旧星（同方向同半径）。
+           *   后果：到新星时离地高度是旧星的值，若新星 floor 更高，玩家
+           *   一睁眼就在禁飞区以下；探针第⑥条也因此只验了"函数能算"，
+           *   没验"跃迁真的会调它"（假绿）。
+           * 现在：非 keepPose 一律在 hold 段（全黑时）落地，玩家看到的就是
+           *   "穿过星带 → 已经在新星近地"。
+           * ============================================================ */
+          if (!W.keepPose) {
+            try { _warpLand(); } catch (eWL) { W.landErr = String(eWL && eWL.message); }
+          } else {
+            /* 保持位姿：至少把"上一帧绝对半径"对齐到新球地形，
+               否则禁飞区/定高巡航会拿旧星地形算高度（差一个地形高）。 */
+            try {
+              var _fK = M._fly, _uK = M.playerPose();
+              if (_fK && _uK && _uK.dir && M._groundAtUnit) {
+                var _ghK = M._groundAtUnit(_uK.dir) || 0;
+                /* 保留"旧星离地高度"、把地形基面换成新星：
+                   照搬旧绝对半径的话，换到新星一座山上就可能是负 AGL。 */
+                var _oldRad = _fK.pos ? Math.hypot(_fK.pos[0], _fK.pos[1], _fK.pos[2])
+                  : (_fK.holdR != null ? _fK.holdR : M.R);
+                var _aglKeep = Math.max((M.FLY_MIN_AGL || 4),
+                  _oldRad - (M.R + Math.max(0, W.oldGh || 0)));
+                var _keepR = M.R + _ghK + _aglKeep;
+                _fK.holdR = _keepR;
+                if (_fK.pos) {
+                  var _L = Math.hypot(_fK.pos[0], _fK.pos[1], _fK.pos[2]) || 1;
+                  _fK.pos = [_fK.pos[0] / _L * _keepR, _fK.pos[1] / _L * _keepR, _fK.pos[2] / _L * _keepR];
+                }
+              }
+            } catch (eKP) { }
+          }
         } catch (eSw) { W.swapErr = String(eSw && eSw.message); }
       }
     } else if (W.stage === 'hold') {
@@ -16649,7 +16761,9 @@
       if (_warpVeilEl) _warpVeilEl.style.opacity = String(1 - k2 * k2 * (3 - 2 * k2));
       if (W.t >= T.out) {
         _warpVeil(false);
-        _warp = null;
+        var _cb = W.onDone;
+        _warp = null;                 /* 先清状态：回调里再调 warpTo 不会被"正在跃迁"拦住 */
+        if (_cb) { try { _cb(W.to); } catch (eCB) { if (!M._wcbErr) M._wcbErr = String(eCB && eCB.message); } }
       }
     }
   }
@@ -36436,6 +36550,27 @@
         ui._adm = { prov: -1, market: -1, district: -1 };
         /* v90.97（双球面）：**只切地图球面**（mapPlanet）—— 不碰当前城/activePlanet，
            城市界面保持；地图重绘为新星球。 */
+        /* ============================================================
+         * v158.83（自检补漏 · 死法「只改了看得见的一半」）
+         * ------------------------------------------------------------
+         * v158.81 只把「检索 → 资产跳转」接到了跃迁，**这一处漏了**：
+         *   玩家从检索栏切星球，看到的还是硬切 + 1~3 秒冻屏。
+         * 现在统一过跃迁遮罩，用 keepPose=true 表达"只是看地图、不搬人"。
+         * ⚠️ 换球是异步的（0.5s 后），所以面板刷新必须走 onDone，
+         *    不能写在 warpTo 后面（那时球还没换）。
+         * ============================================================ */
+        var _m3 = GAME.map3d;
+        var _wr = (_m3 && _m3.warpTo) ? _m3.warpTo(pid, {
+          keepPose: true,
+          onDone: function () {
+            try {
+              GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
+              var pl2 = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+              ui.toast('🪐 地图视角：' + (pl2 ? pl2.name : '星球') + '（城市不变）');
+            } catch (eD) { }
+          }
+        }) : null;
+        if (_wr && _wr.ok) return;          /* 落点与刷新由跃迁自己收尾 */
         GAME.setMapPlanet(pid);
         GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
         var pl = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
@@ -39545,20 +39680,28 @@ ui.openDuel = function (fid, moveId) {
             + Math.round((GAME.map3d && GAME.map3d.FLY_MAX) || 80)
             + ' m/s · 不会再快（引力范围边界）</div>' : '';
         /* v158.72：定高定速巡航要明说 —— 否则玩家看不出"为什么加速高度不涨了" */
+        /* v158.83：定高行同样不能低于禁飞区下限（与"目标高度"同一个口径） */
+        var _lkShow = (f.lockAgl || 0);
+        if ((f.floor || 0) > 0 && (f.floorOn || f.floorHold) && _lkShow < (f.floor || 0)) _lkShow = f.floor;
         var _lock = f.cruiseLock
           ? '<div style="margin-top:2px;color:#9fe8ff;">🔒 定高定速巡航 · 高度 '
-            + Math.round(f.lockAgl || 0) + ' m（W/S 抬头低头才改高度）</div>' : '';
+            + Math.round(_lkShow) + ' m（W/S 抬头低头才改高度）</div>' : '';
         if (z === 'space') {
           return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
             + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
             + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
             + '</div>' + _cap + _lock;
         }
-        var wa = (f.wantAgl || 0);
         /* v158.79：禁飞区要**明说**（红-E4 读数不骗人）——
            被抬升时给"已抬升"，没被抬也常驻一行"禁飞区 ≥ xx m"，
            否则玩家不知道自己为什么压不下去。 */
         var _fl = (f.floor || 0);
+        var wa = (f.wantAgl || 0);
+        /* v158.83：禁飞区生效时 HUD 的"目标高度"不能小于下限 ——
+           否则实机出现「目标高度 34 m」和「禁飞区 最低离地 40 m」并排的矛盾读数
+           （玩家会以为系统坏了）。玩家压杆压下来时 floorOn/floorHold 都是 0，
+           这时如实显示他自己要的高度，不替他做假。 */
+        if (_fl > 0 && (f.floorOn || f.floorHold) && wa < _fl) wa = _fl;
         var _flLine = _fl > 0
           ? '<div style="margin-top:2px;color:' + (f.floorOn ? '#ffd479' : '#9fb0c0') + ';">'
             + '🛡 禁飞区 · 最低离地 ' + Math.round(_fl) + ' m'

@@ -1072,6 +1072,27 @@ import './ui.js';
         ui._adm = { prov: -1, market: -1, district: -1 };
         /* v90.97（双球面）：**只切地图球面**（mapPlanet）—— 不碰当前城/activePlanet，
            城市界面保持；地图重绘为新星球。 */
+        /* ============================================================
+         * v158.83（自检补漏 · 死法「只改了看得见的一半」）
+         * ------------------------------------------------------------
+         * v158.81 只把「检索 → 资产跳转」接到了跃迁，**这一处漏了**：
+         *   玩家从检索栏切星球，看到的还是硬切 + 1~3 秒冻屏。
+         * 现在统一过跃迁遮罩，用 keepPose=true 表达"只是看地图、不搬人"。
+         * ⚠️ 换球是异步的（0.5s 后），所以面板刷新必须走 onDone，
+         *    不能写在 warpTo 后面（那时球还没换）。
+         * ============================================================ */
+        var _m3 = GAME.map3d;
+        var _wr = (_m3 && _m3.warpTo) ? _m3.warpTo(pid, {
+          keepPose: true,
+          onDone: function () {
+            try {
+              GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
+              var pl2 = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
+              ui.toast('🪐 地图视角：' + (pl2 ? pl2.name : '星球') + '（城市不变）');
+            } catch (eD) { }
+          }
+        }) : null;
+        if (_wr && _wr.ok) return;          /* 落点与刷新由跃迁自己收尾 */
         GAME.setMapPlanet(pid);
         GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
         var pl = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
