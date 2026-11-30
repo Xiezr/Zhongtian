@@ -51929,9 +51929,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && !/var _yawDir = a \? 1 : -1;/.test(src)
         && !/M\.FLY_AIM_RATE\s*=/.test(src)
         && !/head\.applyAxisAngle\(radial, _rollDir/.test(src)
-        /* v158.68 规则变更（老板「右键可以调整相机观察方向，但不影响飞行控制」）：
-           右键从"改目标航向"改成"只累加相机环绕偏移" —— 反向禁止再写航向。 */
-        && /_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(src)
+        /* v158.68 规则变更：右键从"改目标航向"改成"只动相机" —— 反向禁止再写航向。 */
+        /* v158.87 规则变更（老板「把相机基从球面基里剥离出来」）：
+           右键从"累加 camOrbit 环绕偏移"改成**直接旋转相机自己的四元数**
+           （camTakeOver 接管 → camSpin 轨迹球）。camOrbit 绕的是球面径向，
+           那正是"相机是球面基的函数"本身。反向守卫：三个旧写法一律不许回来。 */
+        && /if \(M\.camTakeOver\) M\.camTakeOver\(M\._cam\);/.test(src)
+        && /if \(M\.camSpin\) M\.camSpin\(_dx, _dy, _K\);/.test(src)
+        && !/_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(src)
         /* v158.72 规则变更（老板「飞行中的右键拖动角度，可以使相机低于地面」）：
            下限 −0.9（机位可下沉 23m、钻到地下）→ −0.35（≈9m），改走具名常量。 */
         /* v158.85 规则变更（老板「高空中无法自由调整相机，特别是上下方向，
@@ -51939,13 +51944,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            下限从**固定 −0.35** 改成**按离地高度动态**——低空仍守住防钻地（≥0.35），
            高空放到 −1.45 可以仰视；上限同时 0.9 → 1.45（≈83°，能绕到机体正上方）。
            ⚠️ 反向守卫保留：不许回到"固定 −0.35 硬闸"（那正是"转不动"的因）。 */
-        /* v158.86 规则变更（老板「前不是前后不是后」）：右键上下拖从"改相机偏移
-           camPitchOff（含动态下限 _loDyn）"改成"改机头俯仰 pitchMan"——
-           玩家要的是"我抬头"，不是"画面歪一下再弹回去"。
-           反向守卫：不许再往 camPitchOff 写拖动量。 */
-        && /_fly68\.pitchMan = Math\.max\(-Math\.PI, Math\.min\(Math\.PI,/.test(src)
-        && /_fly68\.levelAt = Date\.now\(\);/.test(src)
-        /* v158.86：`_aglD`（camPitchOff 的动态下限）随拖动段退役 —— 见上一行注释。 */
+        /* v158.86 规则变更：右键上下拖从"改相机偏移 camPitchOff"改成"改机头俯仰"。
+           v158.87 再改：**上下拖也是相机**（绕相机右轴），机头完全不动 ——
+           老板「人物和星球不能有任何的绑定……我在空间中想往哪看往哪看」。
+           反向守卫：不许再往 pitchMan / camPitchOff 写拖动量。 */
+        && !/_fly68\.pitchMan = Math\.max\(-Math\.PI, Math\.min\(Math\.PI,/.test(src)
         && !/M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO/.test(src)
         && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
@@ -52005,7 +52008,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.68：文案按新模型重写（速度定高度 / 右键只转相机 / G 导航） */
         /* v158.70：油门键从 W/S 改 Q/E */
         /* v158.72 规则变更：W/S 从"不参与"变成俯仰通道，文案同步。 */
-        && /Q\/E 加速减速 · W\/S 抬头低头 · A\/D 转向 · 右键 转相机 · G 回本城 · R 起降/.test(_um608)
+        /* v158.87 规则变更：键位文案必须与真实键位一致（上一版还写着
+           「W/S 抬头低头」，而 W/S 早在 v158.86 就改油门了 —— 说明文字骗人）。
+           新：W/↑ 前进 · S/↓ 后退 · A/D 转向 · 右键 转视角 · Z 相机回正。
+           反向守卫：旧文案不许回来。 */
+        && /W\/↑ 前进 · S\/↓ 后退 · A\/D 转向 · 右键 转视角 · Z 相机回正/.test(_um608)
+        && !/Q\/E 加速减速 · W\/S 抬头低头/.test(_um608)
         /* 反向断言：空格不再有飞行语义 */
         && !/e\.code === 'Space'/.test(_mn608)
         && /e\.code === 'KeyR'/.test(_mn608)
@@ -53141,10 +53149,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _m3d608;
     return /M\.FLY_CAM_OFF_LO = -0\.35;/.test(m)
       && /M\.FLY_CAM_OFF_HI = 1\.45;/.test(m)
-      /* v158.86：俯仰下限 `_loDyn` 随拖动段一起退役（camPitchOff 不再由拖动写），
-         改守"拖动写 pitchMan + 刷新 levelAt"。 */
-      && /_fly68\.pitchMan = Math\.max\(-Math\.PI, Math\.min\(Math\.PI,/.test(m)
-      && /_fly68\.levelAt = Date\.now\(\);/.test(m)
+      /* v158.87：拖动不再写 pitchMan / camPitchOff（相机有独立四元数），
+         改守"拖动走 camSpin 唯一出口"。 */
+      && /M\.camSpin = function \(dx, dy, k\)/.test(m)
+      && /if \(M\.camSpin\) M\.camSpin\(_dx, _dy, _K\);/.test(m)
+      && !/_fly68\.pitchMan = Math\.max\(-Math\.PI/.test(m)
       /* 球面机位：基准半径 + 仰角，两者缺一不可 */
       && /var _baseRad = Math\.sqrt\(_camBack \* _camBack \+ _upAuto \* _upAuto\);/.test(m)
       && /var _baseEl = Math\.atan2\(_upAuto, _camBack\);/.test(m)
@@ -53904,6 +53913,55 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && pr.indexOf('C4 近地 20m 拉到最低') >= 0;
     return modes && cyc && sphere && theta && keyC && hud && probe;
   })(), '三档 · cycleCamDist · 球面机位 · θ 渐隐 · C 键 · HUD · p_v15885');
+
+  /* ============================================================
+   * §649 v158.87 相机基从球面基剥离（老板「把相机基从球面基里剥离出来，
+   *   我难道不是一直这么要求的吗」）
+   * ------------------------------------------------------------
+   * 核心判据不是"某条公式怎么写"，而是**自由相机那一段源码里不许出现球面径向**。
+   * 因为"相机是球面基的函数"这件事，唯一的表现就是 `_rad` 出现在相机位置/朝向里。
+   * 冻结区间：`FREE87-BEGIN` … `FREE87-END`。
+   * ============================================================ */
+  check('§649 相机基独立：自由相机段无球面径向 · 拖动走 camSpin · 位置由朝向推出', (function () {
+    var m = _m3d608;
+    var hasRig = /M\.camRig = \{/.test(m)
+      && /M\.camTakeOver = function \(cam\)/.test(m)
+      && /M\.camRecenter = function \(\)/.test(m)
+      && /M\.camSpin = function \(dx, dy, k\)/.test(m);
+    var i0 = m.indexOf('FREE87-BEGIN'), i1 = m.indexOf('FREE87-END');
+    if (i0 < 0 || i1 < 0 || i1 <= i0) return false;
+    var free = m.slice(i0, i1);
+    /* ① 该段里不许出现 `_rad`（球面径向）—— 这是"剥离"的硬证据 */
+    var noRadial = !/_\brad\b/.test(free) && free.indexOf('_rad.') < 0
+      && free.indexOf('(_rad') < 0 && free.indexOf('_rad,') < 0;
+    /* ② 位置必须由朝向反推（+Z × 退距），不是 tail×水平 + up×垂直 */
+    var posFromQ = /addScaledVector\(_backF, _distF\)/.test(free);
+    var noTailPos = !/_tail3/.test(free) && !/_camUp/.test(free);
+    /* ③ 拖动必须走唯一出口，且三个旧写法不许回来 */
+    var dragOk = /if \(M\.camTakeOver\) M\.camTakeOver\(M\._cam\);/.test(m)
+      && /if \(M\.camSpin\) M\.camSpin\(_dx, _dy, _K\);/.test(m)
+      && !/_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(m)
+      && !/_fly68\.pitchMan = Math\.max\(-Math\.PI/.test(m);
+    /* ④ 接管配套：捕获真实距离 + 0.45s 过渡（少一个就会瞬移） */
+    var takeOk = /R\.dist = cam\.position\.distanceTo\(_a\)/.test(m)
+      && /R\.blendFrom = cam\.position\.toArray\(\)/.test(m)
+      && /_dtB \/ 0\.45/.test(m)
+      && /if \(!R\.free\) try \{/.test(m);      /* 防棘轮 */
+    /* ⑤ 回正入口：Z 键 + 收敛用真实夹角 */
+    var mj = _r608('js/main.js');
+    var keyZ = /_avCode === 'KeyZ'/.test(mj) && /GAME\.map3d\.camRecenter\(\)/.test(mj);
+    var slerp = /_CR87b\.q\.slerp\(_goal87, _kq\)/.test(m)
+      && /_CR87b\.q\.angleTo\(_goal87\) < 0\.0087/.test(m);
+    /* ⑥ 飞行态不污染轨道守卫 */
+    var guardSep = /if \(M\._camPrevDir && !_onShipNow\(\)\)/.test(m)
+      && /if \(!_onShipNow\(\)\) M\._camPrevDir = \[_dir0\[0\], _dir0\[1\], _dir0\[2\]\];/.test(m);
+    /* ⑦ 探针在册 */
+    var pr = _r608('.workbuddy/tools/probe/p_v15887.js');
+    var probe = pr.indexOf('D1 拖动只转相机') >= 0 && pr.indexOf('D2 相机与球面基解耦') >= 0
+      && pr.indexOf('D4 接管无瞬移') >= 0 && pr.indexOf('D6 闪变凭据') >= 0;
+    return hasRig && noRadial && posFromQ && noTailPos && dragOk && takeOk
+      && keyZ && slerp && guardSep && probe;
+  })(), 'camRig 三出口 · FREE87 段无 _rad · 位置由 q 反推 · 接管配套 · Z 回正 · 守卫分离 · p_v15887');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

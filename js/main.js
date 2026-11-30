@@ -4503,6 +4503,22 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
        * 飞行态与地表态共用一套档位（飞行改 camBack，地表改 _surfCamDist）。
        * 只在地图页生效 —— 别的页签里 C 保持它原有的用途。
        * ============================================================ */
+      /* ============================================================
+       * v158.87（老板「把相机基从球面基里剥离出来」）：Z = 相机回正。
+       * 相机有了独立姿态之后，玩家需要一个**明确的**回到机尾的入口 ——
+       * 双击右键太隐蔽，而且右键单击在地图上是"开地块菜单"，容易冲突。
+       * 回正是 slerp 转回去（`camRecenter`），不是瞬切。
+       * ============================================================ */
+      if (_avCode === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey
+          && GAME.map3d && GAME.map3d.camRecenter
+          && GAME.ui && GAME.ui.view === 'map') {
+        var _rc = GAME.map3d.camRecenter();
+        try {
+          if (_rc && GAME.ui && GAME.ui.toast) GAME.ui.toast('📷 相机回正（跟随机尾）');
+        } catch (eZ87) { }
+        e.preventDefault();
+        return;
+      }
       if (_avCode === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey
           && GAME.map3d && GAME.map3d.cycleCamDist
           && GAME.ui && GAME.ui.view === 'map') {

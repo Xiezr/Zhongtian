@@ -18051,8 +18051,15 @@ import './ui.js';
         var _camStep = (f.camStep == null) ? 1 : (f.camStep | 0);
         var _camMode = (GAME.map3d && GAME.map3d.CAM_DIST_MODES && GAME.map3d.CAM_DIST_MODES[_camStep])
           || { name: '中距离' };
+        /* v158.87：相机现在有**独立姿态**（camRig），HUD 必须说清自己是哪一态 ——
+           否则玩家拖过之后不知道"为什么机头转了画面不跟"，会当成坏了。 */
+        var _rig87 = (GAME.map3d && GAME.map3d.camRig) || null;
+        var _camFree87 = !!(_rig87 && _rig87.free);
         var _camLine = '<div style="margin-top:2px;color:#9fb0c0;">📷 相机 · '
-          + _camMode.name + '（C 切换）</div>';
+          + _camMode.name + ' · '
+          + (_camFree87 ? '<span style="color:#8dffb0;">自由</span>'
+                        : '<span style="color:#9fe8ff;">跟随</span>')
+          + '（C 距离 · 右拖转视角 · Z 回正）</div>';
         if (z === 'space') {
           return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
             + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
@@ -18080,7 +18087,9 @@ import './ui.js';
           + '</div>' + _flLine + _camLine + _cap + _lock;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + 'Q/E 加速减速 · W/S 抬头低头 · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
+      /* v158.87：键位说明按**当前真实键位**写（上一版还留着 v158.72 的
+         「W/S 抬头低头」，而 W/S 已改油门 —— 说明文字骗人比不写更坏）。 */
+      + 'W/↑ 前进 · S/↓ 后退 · A/D 转向 · 右键 转视角 · Z 相机回正 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };

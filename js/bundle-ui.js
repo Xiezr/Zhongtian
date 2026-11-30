@@ -7871,6 +7871,37 @@
      挡住大半视野（v15852-A/B 截图）；缩机 + 拉远后形体仍清晰、占屏约 1/12。 */
   M.FLY_CAM_BACK = 26;     /* 机位沿机头反向吊在尾端（m） */
   /* ============================================================
+   * v158.87（老板「把相机基从球面基里剥离出来，我难道不是一直这么要求的吗」）
+   * ------------------------------------------------------------
+   * ⛔ 在此之前，相机**没有自己的姿态**。它每帧都由下面这些东西现算：
+   *     位置 = 机体 + 尾向(_tail3) × BACK + 球面径向(_rad) × 抬升
+   *     朝向 = lookAt(机体)
+   *   于是相机只是"球面基的一个函数"：机体一转它就跟着转、球一高它就跟着抬，
+   *   玩家拖到底也只能沿那条由 径向×尾向 张成的面走 —— 这才是"转不动"的真正根源，
+   *   不是钳制值太小，是**相机根本没有自由度可言**。
+   *
+   * 现在相机有自己的**世界四元数** `q`（唯一真值）：
+   *   · q 与球面径向、机体尾向、地形、星球**没有任何依赖**；
+   *   · 拖动 = 在 q 上左乘一个绕**相机自身轴**的旋转（轨迹球），
+   *     无欧拉角 → 没有极点、没有 ±90° 到头、没有 yaw 折回；
+   *   · 位置由朝向反推：pos = 锚点 + (q 的 +Z) × dist
+   *     —— 相机站在"它看的方向"的反侧，这就是三维空间里一个自由向量；
+   *   · 只有一条硬约束：不许钻进地形（沿半径推到地表以上，不改方位）。
+   *
+   * 两种状态：
+   *   free=true  —— 玩家拖过，相机姿态只由 q 决定（机体怎么翻都不影响）；
+   *   free=false —— 自动跟随：q 每帧朝"尾随姿态"缓动（slerp），玩家不动手时观感
+   *                 与旧版一致，但**真值仍是 q**，所以一切换到自由态不会跳。
+   * ⚠️ 不允许出现第三条路径去写 cam.quaternion —— 唯一出口是 `_applyCamRig()`。
+   * ============================================================ */
+  M.camRig = {
+    q: null,          /* THREE.Quaternion：相机世界朝向（真值） */
+    free: false,      /* 玩家是否已接管 */
+    returning: false, /* 回正过渡中（slerp 回尾随姿态） */
+    dist: 0,          /* 沿视线反方向的退距（本帧） */
+    anchor: null      /* 本帧锚点（机体/人物）—— 只用于位置，不参与朝向 */
+  };
+  /* ============================================================
    * v158.85（老板「为相机位置设置多套模式，目前是相机跟眼睛重合，
    *   要求有近距离、中距离（之前就有）」）
    * ------------------------------------------------------------
@@ -7888,6 +7919,73 @@
     { id: 'far', name: '远距离', k: 1.65 }
   ];
   M.CAM_DIST_DEFAULT = 1;               /* 默认 = 中距离（保持老板熟悉的 26m） */
+  /* ============================================================
+   * v158.87 相机基的三个唯一出口
+   * ------------------------------------------------------------
+   * 所有"改相机"的行为都必须经过这里，别处一律只读 `M.camRig`。
+   * ============================================================ */
+  /* ① 从当前相机姿态接管（拖动开始时调一次）—— 保证跟随→自由零跳变 */
+  M.camTakeOver = function (cam) {
+    var R = M.camRig;
+    if (!R) return false;
+    if (!R.q) R.q = new THREE.Quaternion();
+    if (cam && cam.quaternion) R.q.copy(cam.quaternion);
+    /* ⛔ 必须捕获"当前机位到锚点的真实距离"：
+       跟随态机位含自动抬升（实测 75m），而 camBack 只有 26m —— 直接拿 camBack
+       接管，第一次拖动相机会**瞬移 50m**（老板：任何情况下不许闪变）。
+       捕获之后位置 = 锚点 + 背向×dist，与当前机位逐位对齐（差 θ 抬角的几米，
+       由 `_smoothCamPos87` 吃掉）。 */
+    /* ⛔ 只在**从跟随态接管**时捕获一次。自由态里每次拖动都重设 dist 会形成棘轮：
+       位置被平滑/防穿地拉近一点 → 下次捕获把它当新基准 → 越拖越近（实测 75→33m）。 */
+    if (!R.free) try {
+      var _a = null;
+      if (M._fly && M._fly.pos) _a = _flyVec(M._fly.pos);
+      else if (M._surf) {
+        var _pp = M.playerPose();
+        if (_pp && _pp.dir) {
+          var _h = _pp.h || 0;
+          _a = new THREE.Vector3(_pp.dir[0], _pp.dir[1], _pp.dir[2]).multiplyScalar(M.R + _h);
+        }
+      }
+      if (_a && cam && cam.position) {
+        R.dist = cam.position.distanceTo(_a);
+        /* 位置过渡起点：跟随态的位置公式（tail×水平 + up×垂直）与自由态
+           （沿视线反方向退距）不是同一个式子，差一个 θ 抬角（75m 时约 9m）。
+           直接切会"横着滑一下"，所以记下起点，用 0.45s smoothstep 滑过去。 */
+        R.blendFrom = cam.position.toArray();
+        R.blendT = 0;
+      }
+    } catch (eD87) { }
+    R.free = true;
+    R.returning = false;
+    return true;
+  };
+  /* ② 回正：交还给自动跟随（slerp 回去，不瞬切） */
+  M.camRecenter = function () {
+    var R = M.camRig;
+    if (!R) return false;
+    R.free = false;
+    R.returning = true;
+    return true;
+  };
+  /* ③ 绕相机自身轴转（轨迹球）—— 拖动唯一的写入口。
+     yaw 绕相机 up、pitch 绕相机 right，两者都是**当前姿态的局部轴**，
+     所以任意方向连续、没有极点、没有"到头"。 */
+  M.camSpin = function (dx, dy, k) {
+    var R = M.camRig;
+    if (!R) return false;
+    if (!R.q) R.q = new THREE.Quaternion();
+    var _yawAx = new THREE.Vector3(0, 1, 0).applyQuaternion(R.q);
+    var _pitAx = new THREE.Vector3(1, 0, 0).applyQuaternion(R.q);
+    var _qy = new THREE.Quaternion().setFromAxisAngle(_yawAx, -(dx || 0) * (k || 0.0042));
+    var _qx = new THREE.Quaternion().setFromAxisAngle(_pitAx, -(dy || 0) * (k || 0.0042));
+    /* 世界轴左乘：顺序 yaw→pitch 与直觉一致（先左右、再上下） */
+    R.q.premultiply(_qy).premultiply(_qx).normalize();
+    R.free = true;
+    R.returning = false;
+    return true;
+  };
+
   /* 唯一出口：切档 + 把两个模式的距离一起设好；返回新档位信息 */
   M.cycleCamDist = function (dir) {
     var f = M._fly;
@@ -7903,6 +8001,11 @@
     var m = modes[Math.max(0, Math.min(modes.length - 1, i | 0))] || { k: 1, name: '中距离' };
     var f = M._fly;
     if (f) { f.camStep = i | 0; f.camBack = (M.FLY_CAM_BACK || 26) * m.k; }
+    /* v158.87：自由态的退距真值是 `camRig.dist`，切档必须同步 ——
+       否则玩家按 C 明明看到 HUD 变了，画面却一动不动（"按了没反应"）。 */
+    if (M.camRig && M.camRig.free && M.camRig.dist > 0) {
+      M.camRig.dist = (M.FLY_CAM_BACK || 26) * m.k;
+    }
     /* 地表态：同一倍率套到 SURF_CAM_DIST 上（滚轮之后仍可微调） */
     try {
       var _sd = (M.SURF_CAM_DIST || 16) * m.k;
@@ -10715,7 +10818,11 @@
      * 意义：以后谁再往这条链路里塞"每帧反算 / 夹取 / 归一化"，
      *       不用等玩家投诉，`M._camJumps` 里直接就有证据。
      * ============================================================ */
-    if (M._camPrevDir) {
+    /* v158.87：**飞行态不走这条守卫** —— 飞行相机的朝向由 camRig.q 决定，
+       与轨道态的 `_dir0`（球面基）不是同一个量。上一版混用导致每帧都判"跳了 100°"
+       （实测接管 500ms 内 `M._camJumps` 塞满 49 条），真跳变反而被淹没。
+       飞行态有自己的连续性检查（`M._rigJumps`，见自由相机分支）。 */
+    if (M._camPrevDir && !_onShipNow()) {
       var _jd0 = _dir0[0] * M._camPrevDir[0] + _dir0[1] * M._camPrevDir[1] + _dir0[2] * M._camPrevDir[2];
       var _ja0 = Math.acos(Math.max(-1, Math.min(1, _jd0))) * 180 / Math.PI;
       if (_ja0 > (M.CAM_JUMP_MAX || 30)) {
@@ -10729,7 +10836,7 @@
         }
       }
     }
-    M._camPrevDir = [_dir0[0], _dir0[1], _dir0[2]];
+    if (!_onShipNow()) M._camPrevDir = [_dir0[0], _dir0[1], _dir0[2]];
     /* 回到轨道相机：清掉地表状态的航向/俯仰 —— 下次进入必须重新从真实相机取，
        否则会拿"上次离开时"的旧航向，又是一次跳变。 */
     /* 地表视线是**自由向量**（可以绕好几圈），切回轨道相机前必须换算成它的欧拉角，
@@ -10812,7 +10919,95 @@
        ⚠️ 退役的是「按高度渐变」这一条；进退地表那一刻的方向交接仍保留（见上方
           `_surfDir` / `_prevF` 分支），那是**模式切换**、不是滚轮转向。 */
     var _lpEff = camO.lookPitch;
+    /* ============================================================
+     * v158.87：机位平滑的**唯一出口**（自由/跟随两条路共用）。
+     * 两套滞后 = 两套"当前机位"，切模式必闪 —— 所以抽出来，谁走都调这一个。
+     * ============================================================ */
+    var _smoothCamPos87 = function () {
+      if (M._camPosPrev) {
+        var _nowCP = Date.now();
+        var _dtCP = M._camPosT ? Math.min(0.12, (_nowCP - M._camPosT) / 1000) : 0.016;
+        M._camPosT = _nowCP;
+        var _wantP = cam.position.clone();
+        var _prevP = new THREE.Vector3(M._camPosPrev[0], M._camPosPrev[1], M._camPosPrev[2]);
+        /* 回正过渡期间不许"直接落位"（那一下就是闪变）—— 走插值 */
+        var _snapR = (M.camRig && M.camRig.returning) ? 1e9 : (M.FLY_CAM_SNAP || 45);
+        if (_wantP.distanceTo(_prevP) > _snapR) {
+          cam.position.copy(_wantP);
+        } else {
+          var _kp = 1 - Math.exp(-(M.FLY_CAM_SMOOTH || 14) * _dtCP);
+          cam.position.copy(_prevP.lerp(_wantP, _kp));
+        }
+      } else {
+        M._camPosT = Date.now();
+      }
+      M._camPosPrev = cam.position.toArray();
+    };
     if (_onShipNow() && !M._surf && M._fly && M._fly.pos && M._fly.head && cam.lookAt) {
+      /* ============================================================
+       * v158.87 自由相机接管（老板「相机是三维空间中的一个自由向量」）
+       * ------------------------------------------------------------
+       * 这一段相机**只读 camRig.q**：
+       *   · 位置 = 锚点 + (q 的 +Z) × 退距 → 站在它看的方向的反侧；
+       *   · 朝向 = q 本身（不 lookAt、不掺机体 up、不读径向）。
+       * 机体翻滚、地形起伏、离地高度都改变不了"我在看哪"。
+       * 唯一保留的硬约束：别钻进地形（沿半径推出去，不改方位）。
+       * ⚠️ 这就是"相机基从球面基剥离"的落点 —— 本段里没有 `_rad`。
+       * ============================================================ */
+      var _CR87 = M.camRig;
+      /* ==== FREE87-BEGIN ==== 下面是"相机基"：整段不许出现球面径向 */
+      if (_CR87 && _CR87.free && _CR87.q) {
+        var _spF = _flyVec(M._fly.pos);
+        /* 退距：优先用接管时捕获的真实距离（不跳），C 键切档会同步改它 */
+        var _distF = (_CR87.dist > 0) ? _CR87.dist
+          : ((M._fly && M._fly.camBack) || (M.FLY_CAM_BACK || 26));
+        _CR87.dist = _distF;
+        _CR87.anchor = [_spF.x, _spF.y, _spF.z];
+        /* 相机站位 = 锚点 + 朝向后方的退距（q 的局部 +Z 就是相机背后） */
+        var _backF = new THREE.Vector3(0, 0, 1).applyQuaternion(_CR87.q);
+        var _wantF = _spF.clone().addScaledVector(_backF, _distF);
+        /* 防钻地：只改半径、不改方位 → 画面不横跳 */
+        var _floorF = (M._fly && M._fly.floorR) || 0;
+        if (_floorF > 0 && _wantF.length() < _floorF + 1.2) _wantF.setLength(_floorF + 1.2);
+        /* 接管过渡（0.45s）：从"跟随态的机位"平滑滑到"自由态的机位"，
+           起点是接管那一帧的真实位置 —— 所以第一下拖动**看不到任何位移跳变**。 */
+        if (_CR87.blendFrom && _CR87.blendT != null && _CR87.blendT < 1) {
+          var _dtB = Math.min(0.12, ((M._camT87 ? (Date.now() - M._camT87) : 16) / 1000));
+          _CR87.blendT = Math.min(1, _CR87.blendT + _dtB / 0.45);
+          var _eB = _CR87.blendT * _CR87.blendT * (3 - 2 * _CR87.blendT);  /* smoothstep */
+          var _fromB = new THREE.Vector3(_CR87.blendFrom[0], _CR87.blendFrom[1], _CR87.blendFrom[2]);
+          cam.position.copy(_fromB.lerp(_wantF, _eB));
+          if (_CR87.blendT >= 1) { _CR87.blendFrom = null; }
+        } else {
+          cam.position.copy(_wantF);
+        }
+        _smoothCamPos87();
+        cam.quaternion.copy(_CR87.q);
+        cam.up.set(0, 1, 0).applyQuaternion(_CR87.q);
+        /* 自由相机的连续性守卫：与**上一帧的自己**比，>30°/帧 记一条。
+           这是"任何情况下不许闪变"的运行时凭据 —— 玩家不用投诉，这里有账。 */
+        var _lookF = [-_backF.x, -_backF.y, -_backF.z];
+        if (M._rigPrevDir) {
+          var _jdF = _lookF[0] * M._rigPrevDir[0] + _lookF[1] * M._rigPrevDir[1] + _lookF[2] * M._rigPrevDir[2];
+          var _jaF = Math.acos(Math.max(-1, Math.min(1, _jdF))) * 180 / Math.PI;
+          if (_jaF > (M.CAM_JUMP_MAX || 30)) {
+            M._rigJumps = M._rigJumps || [];
+            if (M._rigJumps.length < 60) {
+              M._rigJumps.push({ deg: Math.round(_jaF * 10) / 10,
+                why: 'free', agl: Math.round((M._fly && M._fly.agl) || 0) });
+            }
+          }
+        }
+        M._rigPrevDir = _lookF;
+        M._flyCam = { pos: cam.position.toArray(), up: cam.up.toArray(),
+                      tail: null, tail3: null,
+                      look: [-_backF.x, -_backF.y, -_backF.z],
+                      screenY: M.FLY_SCREEN_Y, theta: 0, free: true };
+        /* 时间戳必须两条路都更新 —— 只在跟随分支写，自由分支的 dt 会一直拿
+           "上一次跟随"的时间，被 min(0.12) 截断成假值（过渡快慢就不受控）。 */
+        M._camT87 = Date.now();
+      /* ==== FREE87-END ==== */
+      } else {
       /* ============================================================
        * v158.56（老板「飞行器和相机分离。相机总是在飞行器的尾端或者人物的
        *   背部。飞行器应该在屏幕的下 2/5 我要在正中间」）
@@ -10993,22 +11188,8 @@
        * 位移 > FLY_CAM_SNAP(45m) 视为模式切换（地表↔飞行 / 瞬移重置），
        *   直接落位，不拖一条飞过去的残影。
        * ============================================================ */
-      if (M._camPosPrev) {
-        var _nowCP = Date.now();
-        var _dtCP = M._camPosT ? Math.min(0.12, (_nowCP - M._camPosT) / 1000) : 0.016;
-        M._camPosT = _nowCP;
-        var _wantP = cam.position.clone();
-        var _prevP = new THREE.Vector3(M._camPosPrev[0], M._camPosPrev[1], M._camPosPrev[2]);
-        if (_wantP.distanceTo(_prevP) > (M.FLY_CAM_SNAP || 45)) {
-          cam.position.copy(_wantP);
-        } else {
-          var _kp = 1 - Math.exp(-(M.FLY_CAM_SMOOTH || 14) * _dtCP);
-          cam.position.copy(_prevP.lerp(_wantP, _kp));
-        }
-      } else {
-        M._camPosT = Date.now();
-      }
-      M._camPosPrev = cam.position.toArray();
+      /* v158.87：平滑已抽到 `_smoothCamPos87()`（自由/跟随共用一套滞后） */
+      _smoothCamPos87();
       /* 从相机指向战舰的方向 Δ，再绕 right 抬 θ → 战舰落到 FLY_SCREEN_Y */
       var _delta = _sp.clone().sub(cam.position);
       var _dlen = _delta.length();
@@ -11042,10 +11223,39 @@
       var _lookDir = _dn0.clone().applyAxisAngle(_rightAx, _thetaEff).normalize();
       var _tg = cam.position.clone().addScaledVector(_lookDir, (M.FLY_CAM_LOOK || 1200));
       cam.lookAt(_tg);
+      /* ============================================================
+       * v158.87：跟随态算完之后，把**相机真实姿态**写进 camRig.q。
+       * 这是"拖动第一下不跳"的唯一保证 —— 自由态的起点就是当前画面。
+       * 回正（returning）时反过来：q 朝目标姿态 slerp，相机跟 q 走，
+       * 所以回正是"转回去"，不是"瞬切"（老板：任何情况下不许闪变）。
+       * ============================================================ */
+      var _CR87b = M.camRig;
+      if (_CR87b) {
+        if (!_CR87b.q) _CR87b.q = new THREE.Quaternion();
+        if (_CR87b.returning) {
+          /* 目标 = 本帧跟随算法算出的姿态；q 朝它 slerp，相机跟 q。
+             收敛判据用**真实夹角**（不是帧计数）—— 差 <0.5° 才算到位，
+             否则高空快速转向时会提前结束过渡，留下一次小跳。 */
+          var _goal87 = cam.quaternion.clone();
+          var _dtq = Math.min(0.12, ((M._camT87 ? (Date.now() - M._camT87) : 16) / 1000));
+          var _kq = 1 - Math.exp(-7.5 * _dtq);
+          _CR87b.q.slerp(_goal87, _kq).normalize();
+          cam.quaternion.copy(_CR87b.q);
+          if (_CR87b.q.angleTo(_goal87) < 0.0087) {   /* 0.5° */
+            _CR87b.q.copy(_goal87);
+            _CR87b.returning = false;
+          }
+        } else {
+          _CR87b.q.copy(cam.quaternion);
+          _CR87b._settle = 0;
+        }
+      }
+      M._camT87 = Date.now();
       M._flyCam = { pos: cam.position.toArray(), up: _camUp.toArray(),
                     tail: _tailV.toArray(), tail3: _tail3.toArray(),
                     look: _lookDir.toArray(),
                     screenY: _sy, theta: _theta };
+      }
     } else {
       cam.quaternion.copy(camO.quat);
       if (camO.lookYaw || _lpEff) {
@@ -12662,45 +12872,26 @@
            * 视线仍由 `_sp - cam.position` 推出，所以"绕着它看"自动成立。
            * 双击右键回正（camOrbit/camPitchOff 归零，见 dblclick 分支）。
            * ============================================================ */
+          /* ============================================================
+           * v158.87（老板「把相机基从球面基里剥离出来」）
+           * ------------------------------------------------------------
+           * ⛔ 上一版这里写的是：
+           *      fly.camOrbit     += −dx·K   （机位绕**当地径向**转）
+           *      fly.pitchMan     += −dy·K   （**机头俯仰**）
+           *   两个都不是相机：一个绕球面基转，一个改机体姿态。
+           *   相机本身没有姿态，只能被这些量推着走 —— 所以"转不动"永远修不完。
+           *
+           * 现在：拖动 = 直接转**相机的世界四元数**（camSpin），
+           *   · 绕相机自身的 up / right 轴（轨迹球）→ 任意方向、无极点、无到头；
+           *   · 机头、航向、速度、高度一概不动（老板「想往哪看往哪看」）；
+           *   · 第一次拖动时从当前相机姿态接管（camTakeOver），所以不会跳。
+           * ============================================================ */
           var _K = (M.FLY_LOOK_K || 0.0042);
           var _fly68 = M._fly;
-          _fly68.camOrbit = (_fly68.camOrbit || 0) - _dx * _K;
-          var _TWO68 = Math.PI * 2;
-          _fly68.camOrbit = ((_fly68.camOrbit + Math.PI) % _TWO68 + _TWO68) % _TWO68 - Math.PI;
-          /* v158.72（老板「飞行中的右键拖动角度，可以使相机低于地面，这需要调整」）：
-             旧下限 −0.9 ⇒ 机位可下沉 0.9×26 = **23m**，直接把相机塞到地面以下
-             （画面只剩土/黑）。下限收到 −0.35（≈9m），并且 placeCamera 里
-             还给机位抬升夹了一道 `≥ FLY_CAM_UP_MIN` —— 两道闸，拖动再猛也不穿地。 */
-          /* ============================================================
-           * v158.85（老板「高空中还是无法自由调整相机的，特别是上下的方向。
-           *   就是调到可能面对球心正中间，就转不动了。我说了100遍」）
-           * ------------------------------------------------------------
-           * 病根不是"钳得太紧"，是**机位是直角坐标**：
-           *   机位 = 机体 + 尾向×BACK(26) + 上方×抬升，而抬升的源头 `_upAuto`
-           *   被 FLY_CAM_UP_MAX(34m) 顶住 —— 水平距离恒 26m 时仰角上限
-           *   atan2(34+0.9×26, 26) ≈ 62°，**永远到不了机体正上方**（90°）。
-           *   所以无论怎么加大 camPitchOff，都停在那条 62° 的斜线上，玩家感到"到顶了"。
-           * v158.85 把机位改成**球面参数化**（见 placeCamera 机位段），
-           *   camPitchOff 从"加高量"变成"绕机体的仰角增量"，这里同步放开范围：
-           *     · 上限 1.45 rad(83°)：能绕到机体正上方俯视，看到脚下/球心；
-           *     · 下限**随离地高度动态**：低空仍守住"不许钻地"（≈0.35），
-           *       高空放到底（−1.45），能钻到机体正下方仰视。
-           *   两道闸保留：这里管角度，placeCamera 里的 `_cpFloor` 管"别穿地"。
-           * ============================================================ */
-          /* ============================================================
-           * v158.86（老板「前不是前后不是后」「相机仍然没有实现」）
-           * ------------------------------------------------------------
-           * 上一版右键上下拖改的是 **camPitchOff**（相机的构图偏移）。
-           * 对玩家来说那是"画面歪了"，不是"我抬头"—— 飞机姿态一动没动，
-           * 松手还会弹回去，所以感受是"卡住/不听使唤"。
-           * 现在上下拖 = **机头俯仰**（真抬头/低头），左右拖 = 相机绕机体看侧面。
-           * 而且拖动时不断刷新 levelAt：v158.72 的"5 秒无操作才回平"从这一刻重新计时，
-           * 拖完不会立刻被拉回水平（老板要的"我说了算"）。
-           * ============================================================ */
-          _fly68.pitchMan = Math.max(-Math.PI, Math.min(Math.PI,
-            (_fly68.pitchMan || 0) - _dy * _K));
+          if (M.camTakeOver) M.camTakeOver(M._cam);
+          if (M.camSpin) M.camSpin(_dx, _dy, _K);
+          /* 拖动期间不许"鼠标位置抢航向"（那是机头控制，不是相机） */
           _fly68.levelAt = Date.now();
-          _fly68.pitchAbs = _fly68.pitchMan;
           if (Math.abs(_dx) + Math.abs(_dy) > 3) moved = true;
           touch(); redraw(); return;
         }
@@ -13141,7 +13332,11 @@
             /* v158.63：双击右键 = 退出检视、回人物机位（只清角度不清锚点会
                卡在"看着机体但角度归零"的中间态） */
             if (M._surf) { M._surfOrbitYaw = 0; M.SURF_CAM_EL = 1.0; M._surfInspect = false; }
-            /* v158.68：飞行态双击右键 = 相机回机尾正后方（清环绕偏移） */
+            /* v158.87：飞行态双击右键 = 相机**交还自动跟随**。
+               `camRecenter` 让 camRig.q 朝尾随姿态 slerp 转回去（不是瞬切）——
+               老板「任何情况下不能有任何内容的闪变」。camOrbit/camPitchOff
+               已随"相机基独立"退役，归零只作兼容兜底。 */
+            if (M.camRecenter) M.camRecenter();
             if (M._fly) { M._fly.camOrbit = 0; M._fly.camPitchOff = 0; }
             else if (M.resetView) M.resetView();
             else { camO.lookYaw = 0; camO.lookPitch = 0; }
@@ -39931,8 +40126,15 @@ ui.openDuel = function (fid, moveId) {
         var _camStep = (f.camStep == null) ? 1 : (f.camStep | 0);
         var _camMode = (GAME.map3d && GAME.map3d.CAM_DIST_MODES && GAME.map3d.CAM_DIST_MODES[_camStep])
           || { name: '中距离' };
+        /* v158.87：相机现在有**独立姿态**（camRig），HUD 必须说清自己是哪一态 ——
+           否则玩家拖过之后不知道"为什么机头转了画面不跟"，会当成坏了。 */
+        var _rig87 = (GAME.map3d && GAME.map3d.camRig) || null;
+        var _camFree87 = !!(_rig87 && _rig87.free);
         var _camLine = '<div style="margin-top:2px;color:#9fb0c0;">📷 相机 · '
-          + _camMode.name + '（C 切换）</div>';
+          + _camMode.name + ' · '
+          + (_camFree87 ? '<span style="color:#8dffb0;">自由</span>'
+                        : '<span style="color:#9fe8ff;">跟随</span>')
+          + '（C 距离 · 右拖转视角 · Z 回正）</div>';
         if (z === 'space') {
           return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
             + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
@@ -39960,7 +40162,9 @@ ui.openDuel = function (fid, moveId) {
           + '</div>' + _flLine + _camLine + _cap + _lock;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
-      + 'Q/E 加速减速 · W/S 抬头低头 · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
+      /* v158.87：键位说明按**当前真实键位**写（上一版还留着 v158.72 的
+         「W/S 抬头低头」，而 W/S 已改油门 —— 说明文字骗人比不写更坏）。 */
+      + 'W/↑ 前进 · S/↓ 后退 · A/D 转向 · 右键 转视角 · Z 相机回正 · G 回本城 · R 起降 · F 上下机</div>';
     el.style.display = 'block';
     return el;
   };
@@ -50910,6 +51114,22 @@ ui.openDuel = function (fid, moveId) {
        * 飞行态与地表态共用一套档位（飞行改 camBack，地表改 _surfCamDist）。
        * 只在地图页生效 —— 别的页签里 C 保持它原有的用途。
        * ============================================================ */
+      /* ============================================================
+       * v158.87（老板「把相机基从球面基里剥离出来」）：Z = 相机回正。
+       * 相机有了独立姿态之后，玩家需要一个**明确的**回到机尾的入口 ——
+       * 双击右键太隐蔽，而且右键单击在地图上是"开地块菜单"，容易冲突。
+       * 回正是 slerp 转回去（`camRecenter`），不是瞬切。
+       * ============================================================ */
+      if (_avCode === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey
+          && GAME.map3d && GAME.map3d.camRecenter
+          && GAME.ui && GAME.ui.view === 'map') {
+        var _rc = GAME.map3d.camRecenter();
+        try {
+          if (_rc && GAME.ui && GAME.ui.toast) GAME.ui.toast('📷 相机回正（跟随机尾）');
+        } catch (eZ87) { }
+        e.preventDefault();
+        return;
+      }
       if (_avCode === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey
           && GAME.map3d && GAME.map3d.cycleCamDist
           && GAME.ui && GAME.ui.view === 'map') {
