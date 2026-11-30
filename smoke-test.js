@@ -53794,6 +53794,35 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), 'want/lockAgl 抬到 floor · floorHold · planets[i].flyFloor · HUD 兜底 · p_v15883');
 
   /* ============================================================
+   * §647 v158.84 实机测评：多星系统"看起来一样"的三个根因
+   * ------------------------------------------------------------
+   * ① 极轴：近地飞时 `M._axisRoot` 是一根贯穿天空的光柱 → 必须按高度隐藏
+   * ② 配色缓存：`_cellColorSoft` 只判空不判版本 → 换星球后图集还是上一颗的颜色
+   *    （实测首像素三次都是 [55,117,70]，而 `cellColorOf` 因为自己走版本检查是对的
+   *      —— 两条读路径拿两套颜色，死法①）
+   * ③ `surface` 只当配色标签、不驱动地形生成 → 五颗星海陆比完全一样
+   * ============================================================ */
+  check('§647 多星系统：极轴按高度隐藏 · 配色缓存走版本 · surface 驱动生成', (function () {
+    var m3 = _r608('js/map3d.js');
+    var axis = m3.indexOf('M.AXIS_MIN_AGL = 400') >= 0
+      && m3.indexOf('M._axisRoot.visible = _agAxis > (M.AXIS_MIN_AGL || 400)') >= 0;
+    /* 反证：不许退回"只判空"的旧写法 */
+    var oldSoft = m3.indexOf('if (!_cellCol) { buildCellColors(); if (!_cellCol) return null; }') >= 0;
+    var newSoft = m3.indexOf('buildCellColors();\n    if (!_cellCol) return null;') >= 0
+      || m3.indexOf('buildCellColors();' + String.fromCharCode(10) + '    if (!_cellCol) return null;') >= 0;
+    /* 颜色源必须是地图球面（SP），不是逻辑球面（GAME.sphere） */
+    var colorSrc = m3.indexOf('var SPn = SP || GAME.mapSphere;') >= 0;
+    var sp = _r608('js/sphere.js');
+    var gen = sp.indexOf('SP.SURF_GEN') >= 0
+      && sp.indexOf('SP.SURF_GEN[planet.surface]') >= 0
+      && sp.indexOf('for (var sk in sg)') >= 0;
+    var pr = _r608('.workbuddy/tools/probe/p_v15884.js');
+    var probe = pr.indexOf('B1 极轴') >= 0 && pr.indexOf('B2 颜色图集按星球重烘') >= 0
+      && pr.indexOf('B3 surface 驱动地形生成') >= 0 && pr.indexOf('B4 悬浮群岛') >= 0;
+    return axis && !oldSoft && newSoft && colorSrc && gen && probe;
+  })(), 'AXIS_MIN_AGL · _cellColorSoft 走版本 · SP 取色 · SURF_GEN · p_v15884 四条');
+
+  /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）
    * ------------------------------------------------------------
    *   ① 左键点地不再选方向，位移唯一来源 = WASD；

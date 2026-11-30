@@ -96,9 +96,32 @@ import './core.js';
   SP.PLANET_DEFAULT = JSON.parse(JSON.stringify(SP.PLANET));
   /* v90.73（老板 9）：星球生成器 —— 用指定 seed + 参数重建内核（换一颗星球）。
      v90.81：参数**合并**到默认（缺省项沿用默认可选值；可只传部分）。*/
+  /* ============================================================
+   * v158.84 实机测评：`surface` 必须**驱动地形生成**，不能只当配色标签
+   * ------------------------------------------------------------
+   * 现象（五张表面图一模一样）：切到荒漠 / 红巨星 / 悬浮群岛后，
+   *   海陆比例、山脉、植被全都还是类地的 —— 因为 `surface` 只进 `PLANET.surface`
+   *   供配色 tint 使用，**生成函数（seaFrac / contCount / ridge / mountain / temp）
+   *   一个都不读它**。玩家看到的就是"换了颗一模一样的球"。
+   * 口径：`surface` 给出一组**生成基线**，随后显式参数可以覆盖它。
+   *   优先级：PLANET_DEFAULT < surface 预设 < 调用方显式参数。
+   * ============================================================ */
+  SP.SURF_GEN = {
+    terran: { seaFrac: 0.48, contCount: 3, ridge: 1.00, mountain: 1.00, temp: 0.55 },
+    ocean:  { seaFrac: 0.86, contCount: 2, ridge: 0.80, mountain: 0.70, temp: 0.60 },
+    barren: { seaFrac: 0.02, contCount: 4, ridge: 1.25, mountain: 1.55, temp: 0.88 },
+    star:   { seaFrac: 0.00, contCount: 5, ridge: 1.60, mountain: 1.90, temp: 1.00 },
+    float:  { seaFrac: 0.62, contCount: 2, ridge: 1.10, mountain: 1.20, temp: 0.50 }
+  };
   SP.setPlanet = function (seed, planet) {
     if (seed == null) SP._seedOverride = null; else SP._seedOverride = (seed | 0) || 1;
     var base = JSON.parse(JSON.stringify(SP.PLANET_DEFAULT));
+    /* ① 先铺表面基线 */
+    if (planet && planet.surface && SP.SURF_GEN && SP.SURF_GEN[planet.surface]) {
+      var sg = SP.SURF_GEN[planet.surface];
+      for (var sk in sg) if (sg[sk] != null) base[sk] = sg[sk];
+    }
+    /* ② 再让显式参数覆盖（含 surface 本身，供配色使用） */
     if (planet) for (var k in planet) { if (planet[k] != null) base[k] = planet[k]; }
     SP.PLANET = base;
     _seaCache = null;                                   /* 海平面随 seed/seaFrac 重算 */

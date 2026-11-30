@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "c712148cf0748d2c",
+ "sourceHash": "8c7277eea723252e",
  "layout": {
   "order": [
    "core",
@@ -984,7 +984,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 16480,
+   "lines": 16520,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -1298,7 +1298,7 @@
   {
    "name": "sphere",
    "file": "js/sphere.js",
-   "lines": 1029,
+   "lines": 1052,
    "bundle": "core",
    "duty": "sphere.js — **球面世界内核**（纯 JS · 无 THREE · 逻辑与渲染共用 SSOT）",
    "deps": [

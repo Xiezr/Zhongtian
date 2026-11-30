@@ -848,7 +848,17 @@ import './gltf.js';
      buildGlobe 循环读取后存成 `M._globeVtxCell`，供已探索提亮使用。 */
   var _lastSoft = { ci0: -1, ci1: -1, t: 0 };
   function buildCellColors() {
-    var SPn = GAME.sphere;
+    /* ============================================================
+     * ⛔ v158.84 实机测评抓到（死法①「同一个量两套来源」）
+     * ------------------------------------------------------------
+     * 上一版读的是 `GAME.sphere`（**逻辑球面 = 玩家母星**），而 map3d 渲染的是
+     *   `SP`（= `GAME.mapSphere`，地图正在看的星球，见 381 行与 `surfDef`）。
+     * 后果（实机 5 张表面图一模一样）：切到荒漠/红巨星/悬浮群岛后，
+     *   底色仍是母星的类地地形（海还是海、绿岸还是绿岸），
+     *   只叠了一层 `_surfTint`（±20% 的乘子）—— 玩家根本看不出换了星球。
+     * 修：颜色源必须与**渲染的球**同源 → 一律用 `SP`。
+     * ============================================================ */
+    var SPn = SP || GAME.mapSphere;
     if (!SPn || !SPn.cells) return;
     /* v158.76：版本串带上**表面类型** —— 同一 seed 换成"水世界"要重算配色 */
     var ver = (SPn.seed3 ? SPn.seed3() : 0) + '|' + SPn.cells.length + '|' + (SPn._emax || 0)
@@ -928,7 +938,19 @@ import './gltf.js';
     /* ⚠️ 不要在这里调 `M.cellColorOf()` —— 它每次都走一遍 `buildCellColors()`
        的版本缓存校验（拼三段字符串再比），99846 顶点 × 2 次会把首屏构建拖慢到
        出现「正在构建星球…100%」卡住。直接读已经建好的 `_cellCol` 数组。 */
-    if (!_cellCol) { buildCellColors(); if (!_cellCol) return null; }
+    /* ============================================================
+     * ⛔ v158.84 实机测评抓到的真 bug（比"慢一拍"严重得多）
+     * ------------------------------------------------------------
+     * 上一版是 `if (!_cellCol) buildCellColors();` —— **只判空、不判版本**。
+     * 后果：换星球/换表面后 `_cellCol` 非空 → 直接拿**上一颗星球的配色**去烘图集，
+     *   于是"荒漠/红巨星/水世界"五张图长得一模一样（实测图集首像素三次都是
+     *   同一个 [55,117,70] 绿），而 `cellColorOf` 因为自己会走版本检查反而是对的
+     *   —— 两条读路径拿到两套颜色，正是死法①「同一个量两套来源」。
+     * 修：`buildCellColors()` 自带版本串比对（命中即 return，成本≈拼 4 段字符串），
+     *   在这里无条件调一次即可 —— 命中时零开销，未命中才重算。
+     * ============================================================ */
+    buildCellColors();
+    if (!_cellCol) return null;
     var c0 = [_cellCol[ci0 * 3], _cellCol[ci0 * 3 + 1], _cellCol[ci0 * 3 + 2]];
     var adj = SP.adj && SP.adj[ci0];
     if (!adj || !adj.length) return c0;
@@ -7495,6 +7517,16 @@ import './gltf.js';
     return 0;
   };
   M.FLY_FLOOR_LIFT_K = 1.7;  /* 被禁飞区抬升时的高度跟随速率（1/s，与 ALT_K 同量级） */
+  /* ============================================================
+   * v158.84 实机测评：极轴只在"看整球"时出现
+   * ------------------------------------------------------------
+   * 现象（8 角度环拍发现）：近地 80m 飞行时，画面正中有一条贯穿天空的
+   *   垂直白/青亮柱。逐层隐藏定位到 `M._axisRoot` —— 它是**南北极轴**
+   *   （半径 1.15、长 R×2.6 的半透明圆柱，v156.52 为"看整球是否摆正"加的）。
+   *   在轨道视角它是参照；在近地视角它就是一根挡住视线、还让人莫名奇妙的光柱。
+   * 口径：离地 > AXIS_MIN_AGL(400m) 才显示。低于它一律隐藏（近地/地表都不显示）。
+   * ============================================================ */
+  M.AXIS_MIN_AGL = 400;
   M.FLY_GEAR_RATE = 1.4;   /* 姿态贴合地形的角速度（rad/s）：坡变时慢慢跟 */
   M.FLY_GEAR_SMOOTH = 2.0; /* 坡度采样的一阶低通（1/s）：τ≈0.5s，地形噪声不抖机体 */
   M.FLY_LEVEL_RATE = 1.1;  /* 回平行的角速度（rad/s）：2 秒内走完 12° */
@@ -10701,8 +10733,6 @@ import './gltf.js';
     try { _tickEdgePan(_epDt); } catch (eEP1) { if (!M._epErr1) { M._epErr1 = String(eEP1 && eEP1.message); } }
     /* v158.43：高空 WASD 飞行（纯相机惯性飞行）—— 也在 placeCamera 之前跑，当帧生效 */
     try { _tickFlight(_epDt); } catch (eFL1) { if (!M._flErr1) { M._flErr1 = String(eFL1 && eFL1.message); } }
-    /* v158.83：野怪游荡 + 摆位（每帧真入口；上一版错插到 preloadSteps，实机全在球心） */
-    try { _mobTick(_epDt); } catch (eMB) { if (!M._mbErr) M._mbErr = String(eMB && eMB.message); }
     /* v158.53：飞行 HUD 已移到 placeCamera **之后**（纯 UI 呈现，不需要在
        相机前跑；也保住 §616②「edgePan → placeCamera 当帧距离 <2000」的结构判据，
        不放宽断言）。_flyNav 由上方 _tickFlight 写，位置无关。 */
@@ -10743,6 +10773,16 @@ import './gltf.js';
     try { _camTweenTick(_epDt); } catch (eCT69) { if (!M._camTwErr) M._camTwErr = String(eCT69 && eCT69.message); }
     /* v158.80：天空穹跟着相机走（必须在 placeCamera + 机位过渡之后，用本帧最终机位） */
     try { _skyTexTick(); } catch (eSD1) { if (!M._sdErr) M._sdErr = String(eSD1 && eSD1.message); }
+    /* v158.83：野怪游荡 + 摆位（每帧真入口；上一版错插到 preloadSteps，实机全在球心） */
+    try { _mobTick(_epDt); } catch (eMB) { if (!M._mbErr) M._mbErr = String(eMB && eMB.message); }
+    /* v158.84：极轴只在看整球时显示（近地会变成一根挡住天际线的光柱） */
+    try {
+      if (M._axisRoot) {
+        var _agAxis = (M._fly && M._fly.agl != null) ? M._fly.agl : 9999;
+        M._axisRoot.visible = _agAxis > (M.AXIS_MIN_AGL || 400);
+      }
+    } catch (eAx) { if (!M._axErr) M._axErr = String(eAx && eAx.message); }
+
     /* v158.44：人物屏占比固定缩放 —— 在 placeCamera 之后用本帧机位算距离 */
     try { _figScaleTick(); } catch (eFS1) { if (!M._fsErr1) { M._fsErr1 = String(eFS1 && eFS1.message); } }
     /* ============================================================
