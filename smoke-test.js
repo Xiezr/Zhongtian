@@ -53414,9 +53414,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§638① 顶部刻度尺贴画布上沿 + 左下小地图贴左/上边 + 高度读数在右下角', (function () {
     var um = _um608;
     return um.indexOf('ui.renderAltRuler = function (agl)') >= 0
-      /* v158.77：标尺改居中 1/2，不再依附小地图 */
-      && um.indexOf('var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));') >= 0
-      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') >= 0
+      /* v158.91 规则变更（老板「上方的这个标尺。我说了是以边界为基底，你现在是以
+         自行构建的那条线为基底，这样的话密集的内容就会往屏幕内部靠拢」）：
+         标尺两端改成**可用画面的左右边界**（小地图右沿 / 画布右沿），
+         刻度按这段宽度等距排 —— 不再是"宽 1/2、水平居中"的一条自建线。
+         反向守卫：`（r.w - _rw) / 2` 的居中算法不许回来（那正是内容挤中间的因）。 */
+      && um.indexOf('var _leftBound = r.x + (mmW > 0 ? mmW + 10 : 24);') >= 0
+      && um.indexOf('var _rightBound = r.x + r.w;') >= 0
+      && um.indexOf('var _rw = Math.max(160, Math.round(_rightBound - _leftBound));') >= 0
+      && um.indexOf('var _rx = Math.round(_leftBound);') >= 0
+      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') < 0
       && um.indexOf('ui._mapRect = function ()') >= 0
       /* 贴边坐标必须走 layerRoot 本地坐标（整应用有 #app-scale 缩放） */
       && um.indexOf('(r.left - rr.left) / s') >= 0
@@ -53625,14 +53632,23 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && m.indexOf('q.c = sphBiome(q.e, dd[1], dd, true)') >= 0;
   })(), 'terrain/plate 都走 soft=true');
 
-  check('§640④ 顶部标尺 = 画布宽的 1/2 且水平居中（不再通栏）', (function () {
+  /* v158.91 规则变更（老板「你是否理解什么是边界为基底作尺？」）：
+     v158.77 的「宽 1/2、水平居中」是在解决"通栏压迫感"，但那让刻度全挤在中间、
+     两侧空着 —— 正是老板这次说的"密集内容往屏幕内部靠拢"。
+     新口径：**两端落在可用画面边界上**（左=小地图右沿，右=画布右沿），
+     压迫感靠"把背景压到几乎没有"解决（1px 基线 + 极淡渐变），不靠缩短尺子。 */
+  check('§640④ 顶部标尺以**边界**为基底（左=小地图右沿 · 右=画布右沿）', (function () {
     var um = _um608;
-    return um.indexOf('var M_RULER_FRAC = 0.5;') >= 0
-      && um.indexOf('var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));') >= 0
-      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') >= 0
-      /* 反向：旧的"从小地图右沿铺到右边界"不许复活 */
-      && um.indexOf("left:' + (r.x + mmW) + 'px") < 0;
-  })(), 'RULER_FRAC 0.5 · 居中 · 反向');
+    return um.indexOf('var _leftBound = r.x + (mmW > 0 ? mmW + 10 : 24);') >= 0
+      && um.indexOf('var _rightBound = r.x + r.w;') >= 0
+      && um.indexOf('var _rw = Math.max(160, Math.round(_rightBound - _leftBound));') >= 0
+      /* 端点数字必须贴边对齐（否则会被边界裁掉半截，"边界即基底"在视觉上不成立） */
+      && um.indexOf("(i === 0) ? 'transform:none;'") >= 0
+      && um.indexOf("(i === 10) ? 'transform:translateX(-100%);'") >= 0
+      /* 反向：宽 1/2 + 居中的旧算法不许复活 */
+      && um.indexOf('var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));') < 0
+      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') < 0;
+  })(), 'leftBound/rightBound · 端点贴边 · 反向禁居中');
 
   check('§640⑤ 回本城 = 设定航线自动飞（飞行态不再瞬移人物/相机）', (function () {
     var us = _r608('js/ui-space.js');

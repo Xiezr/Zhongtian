@@ -17514,22 +17514,40 @@ import './ui.js';
      * 小地图仍然贴左上角，两者不重叠：小地图右沿最远 181px，居中段起点 ≥
      * (W − W/2)/2 = W/4 —— W ≥ 724 时必然在它右边（1280 宽下 320 > 181）。
      * ============================================================ */
-    var mmW = 0;
-    var _rw = Math.max(160, Math.round(r.w * (M_RULER_FRAC || 0.5)));
-    var _rx = r.x + Math.round((r.w - _rw) / 2);
+    /* ============================================================
+     * v158.91（老板「上方的这个标尺。我说了是以边界为基底，你现在是以自行构建的
+     *   那条线为基底，这样的话密集的内容就会往屏幕内部靠拢。你是否理解什么是
+     *   边界为基底作尺？」）
+     * ------------------------------------------------------------
+     * ⛔ 旧版：`width = 画布宽 × 0.5`、**水平居中** —— 那是一条"自己造出来的线"，
+     *   刻度全挤在屏幕中间那一段，两侧大片空白，正是"内容往内部靠拢"。
+     * 现在：尺子的两个端点就是**可用画面的左右边界** ——
+     *   左端贴左上角小地图的右沿（小地图隐藏时贴画布左沿 + 24），
+     *   右端贴画布右沿。**边界 = 0 与满量程**，刻度按这段宽度等距排布。
+     * 压迫感靠"把背景压到几乎没有"来解决，而不是靠缩短尺子：
+     *   只留 1px 基线 + 极淡渐变，不再是一条通栏黑带。
+     * ============================================================ */
+    var _mmEl = document.getElementById('map-minimap');
+    var mmW = (_mmEl && _mmEl.offsetWidth) ? _mmEl.offsetWidth : 0;
+    var _leftBound = r.x + (mmW > 0 ? mmW + 10 : 24);
+    var _rightBound = r.x + r.w;
+    var _rw = Math.max(160, Math.round(_rightBound - _leftBound));
+    var _rx = Math.round(_leftBound);
     el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
       + 'left:' + _rx + 'px;top:' + r.y + 'px;'
       + 'width:' + _rw + 'px;height:26px;z-index:1900;'
-      + 'background:linear-gradient(to bottom,rgba(8,14,22,.78),rgba(8,14,22,.28) 62%,rgba(8,14,22,0));'
-      + 'border-top:1px solid rgba(150,205,245,.6);'
-      + 'box-shadow:0 1px 0 rgba(0,0,0,.35);';
+      + 'background:linear-gradient(to bottom,rgba(8,14,22,.52),rgba(8,14,22,.14) 70%,rgba(8,14,22,0));'
+      + 'border-top:1px solid rgba(150,205,245,.55);'
+      + 'box-shadow:0 1px 0 rgba(0,0,0,.25);';
     var w = _rw;
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
     var sig = Math.round(pct * 400) + ':' + mx + ':' + w;
     if (el._sig === sig) return el;
     el._sig = sig;
-    /* 刻度：11 条等距竖线（0/10/…/100%），每 25% 加一条长刻度 + 数值 */
+    /* 刻度：11 条等距竖线，两端（0% / 100%）就落在**左右边界**上。
+       端点的数字不再 `translateX(-50%)`（会被边界裁掉半截），
+       左端左对齐、右端右对齐，这样"边界即基底"在视觉上才成立。 */
     var ticks = '';
     for (var i = 0; i <= 10; i++) {
       var x = (i / 10) * 100;
@@ -17539,7 +17557,9 @@ import './ui.js';
         + 'height:' + (big ? 11 : (mid ? 7 : 5)) + 'px;background:rgba(170,215,250,'
         + (big ? '.95' : '.55') + ');"></i>';
       if (big) {
-        ticks += '<b style="position:absolute;left:' + x + '%;top:1px;transform:translateX(-50%);'
+        var _tx = (i === 0) ? 'transform:none;'
+          : ((i === 10) ? 'transform:translateX(-100%);' : 'transform:translateX(-50%);');
+        ticks += '<b style="position:absolute;left:' + x + '%;top:1px;' + _tx
           + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
           + Math.round(mx * i / 10) + '</b>';
