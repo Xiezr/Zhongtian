@@ -1395,6 +1395,16 @@ import './ui.js';
     var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
     var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
     if (_needSwitch) {
+      /* v158.81（老板「去往另外一个行星过程中，设置一段飞行带，景物固定，
+         偷偷加载另一个行星并回收当前行星」）：跨星球走**跃迁**，不再原地硬切。
+         跃迁层里是一条与加载无关的星尘带（CSS 合成器动画），
+         同步重建被塞进"全黑那一瞬"——玩家看到的是穿过星带、到了另一颗星。 */
+      var m3 = GAME.map3d;
+      var wr = (m3 && m3.warpTo) ? m3.warpTo(e.pid) : null;
+      if (wr && wr.ok) {
+        ui.toast('🚀 星际跃迁 · 目标 ' + e.name);
+        return true;                      /* 落点由跃迁自己处理，不再 beamTo */
+      }
       GAME.setMapPlanet(e.pid);
       GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
     }

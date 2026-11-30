@@ -3991,7 +3991,11 @@
       { label: 'finish', run: function () {
         M._pver = M._pverOf(); M._mkVer = M._mkVerOf(); M._flVer = M._flVerOf(); M._arVer = M._arVerOf();
         try {
-          placeCamera();
+          /* v158.81：跃迁状态机（必须在 placeCamera 之前 —— hold 段要赶在本帧渲染前换完球） */
+    try { _warpTick(_epDt); } catch (eW81) { if (!M._w81Err) M._w81Err = String(eW81 && eW81.message); }
+    /* 跃迁中锁输入由 _warpTick 自己做（见那里） */
+    if (_warp) { GAME._flyKeys = {}; }
+    placeCamera();
           if (wcv && typeof window !== 'undefined') {
             wcv.width = window.innerWidth || 1680; wcv.height = window.innerHeight || 900;
             R3.setSize(wcv.width, wcv.height, false); cam.aspect = wcv.width / wcv.height; cam.updateProjectionMatrix();
@@ -16375,6 +16379,153 @@
     _plantSig = ''; _plantLeveled = {};
     if (plantRoot) { scene.remove(plantRoot); disposeTree(plantRoot); plantRoot = null; }
   };
+  /* ============================================================
+   * v158.81 星际跃迁：多星系统的跨行星加载（老板「去往另外一个行星过程中，
+   *   设置一段飞行带，景物固定，偷偷加载另一个行星并回收当前行星」）
+   * ------------------------------------------------------------
+   * 为什么需要"一条带"而不是直接重建：
+   *   `buildGlobe` 是**同步**的（99846 顶点 + 颜色图集 + 法线烘焙），实测 1~3 秒，
+   *   直接切会冻住画面。老板要的"景物固定"正好是这个问题的解：
+   *   在跃迁层里放一条**与加载无关的星尘带**（CSS 合成器动画，主线程卡住它也在流），
+   *   把同步重建整个塞进"全黑那一瞬"，玩家感知到的是"穿过星带 → 到另一颗星"。
+   *
+   * 状态机（唯一入口 `M.warpTo(pid)`）：
+   *   in  0.50s  遮罩淡入（星带逐渐盖住画面）
+   *   hold       遮罩全黑 → 换星球 + rebuild + **强制渲染一帧**（同步开销全吃在这里）
+   *   out 0.85s  遮罩淡出 → 已经是新星球的地表
+   *
+   * 回收：`M.rebuild()` 本来就拆地表层/放置物/景物（v158.76 补的），
+   *   `buildGlobe` 开头会 `dispose` 旧 globe/water 的 geometry（v90.78）——
+   *   这条链不用重写，只要能确认"真的被调用过"（探针按几何引用变化验）。
+   * ============================================================ */
+  M.WARP_T = { in: 0.50, hold: 0.12, out: 0.85 };
+  var _warp = null;
+  var _warpVeilEl = null;
+
+  function _warpVeil(show) {
+    if (typeof document === 'undefined') return null;
+    if (!_warpVeilEl) {
+      var el = document.getElementById('warp-veil');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'warp-veil';
+        el.innerHTML = '<div class="wv-dust"></div><div class="wv-dust wv-d2"></div>'
+          + '<div class="wv-core"></div><div class="wv-txt">星际跃迁</div>';
+        document.body.appendChild(el);
+      }
+      _warpVeilEl = el;
+    }
+    if (show) {
+      _warpVeilEl.style.display = 'block';
+      _warpVeilEl.style.opacity = '0';
+    } else {
+      _warpVeilEl.style.opacity = '0';
+      /* 等淡出结束再 display:none（200ms 足够，动画本身 0.85s） */
+      setTimeout(function () {
+        if (_warpVeilEl && !_warp) { _warpVeilEl.style.display = 'none'; }
+      }, 220);
+    }
+    return _warpVeilEl;
+  }
+
+  /* 落点：新星球近地、禁飞区之上、机头沿切平面 —— 和"刚起飞"一样的合法态 */
+  function _warpLand() {
+    var f = M._fly;
+    var pp = M.playerPose() || {};
+    var d = (pp.dir && pp.dir.length === 3) ? pp.dir : [0, 1, 0];
+    var u = new THREE.Vector3(d[0], d[1], d[2]);
+    if (u.lengthSq() < 1e-8) u.set(0, 1, 0);
+    u.normalize();
+    var gh = 0;
+    try { gh = M._groundAtUnit([u.x, u.y, u.z]) || 0; } catch (eG) { gh = 0; }
+    var floorA = 0;
+    try { floorA = M.flyFloor ? M.flyFloor() : 0; } catch (eF) { floorA = 0; }
+    var agl = Math.max(90, floorA + 45);
+    var R = M.R + gh + agl;
+    M._surf = false;
+    try { M.surfaceMode(false); } catch (eS) { }
+    try { M.setPlayerPose({ dir: [u.x, u.y, u.z], h: gh, yaw: 0, v: [0, 0, 0], ci: null }); } catch (eP) { }
+    if (f) {
+      var tan = new THREE.Vector3(0, 1, 0).cross(u);
+      if (tan.lengthSq() < 1e-6) tan = new THREE.Vector3(1, 0, 0);
+      tan.normalize();
+      f.phase = 'cruise'; f.active = true; f.zone = 'ground';
+      f.pos = [u.x * R, u.y * R, u.z * R];
+      f.holdR = R; f.head = [tan.x, tan.y, tan.z]; f.up = [u.x, u.y, u.z];
+      f.v = 0; f.vt = 0; f.pitchMan = 0; f.pitchAbs = null; f.right = null;
+      f.cruiseLock = 1; f.lockR = R; f.approach = 0; f.goto = null; f.floorOn = 0;
+    }
+    GAME._flyKeys = {};
+  }
+
+  /* 唯一入口：跨星球 = 走这条；同星球 = 调用方自己处理（返回 false） */
+  M.warpTo = function (pid, opt) {
+    if (_warp) return { ok: false, msg: '正在跃迁中' };
+    var id = (pid == null) ? null : (pid | 0);
+    if (id == null) return { ok: false, msg: '没有目标星球' };
+    var cur = null;
+    try { cur = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null; } catch (eC) { }
+    if (cur && cur.id === id) return { ok: false, msg: '已经在这颗星球' };
+    var list = (GAME.state && GAME.state.planets) || [];
+    var target = null;
+    for (var i = 0; i < list.length; i++) { if (list[i] && list[i].id === id) { target = list[i]; break; } }
+    if (!target) return { ok: false, msg: '没有这颗星球' };
+    _warp = {
+      t: 0, stage: 'in', to: id, from: (cur ? cur.id : null),
+      name: target.name || ('星球 ' + id),
+      dur: (opt && opt.dur) || M.WARP_T, swapped: 0, geoFrom: null
+    };
+    try { _warp.geoFrom = globe ? globe.geometry : null; } catch (eGF) { }
+    _warpVeil(true);
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 星际跃迁 · 目标 ' + _warp.name); } catch (eT) { }
+    return { ok: true, to: id };
+  };
+  M.warpState = function () {
+    return _warp ? { on: 1, stage: _warp.stage, t: +_warp.t.toFixed(2), to: _warp.to,
+      from: _warp.from, swapped: _warp.swapped } : { on: 0 };
+  };
+
+  /* 每帧推进（在 render 里、placeCamera 之前调用 —— hold 段要赶在渲染前换完球） */
+  function _warpTick(dt) {
+    if (!_warp) return;
+    /* 锁输入放在 tick 内部（不依赖 render 被调用）—— 探针/自动化驱动 tick 时同样生效 */
+    try { GAME._flyKeys = {}; } catch (eK) { }
+    var W = _warp, T = W.dur;
+    W.t += (isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016);
+    if (W.stage === 'in') {
+      var k = Math.min(1, W.t / T.in);
+      if (_warpVeilEl) _warpVeilEl.style.opacity = String(k * k * (3 - 2 * k));
+      if (W.t >= T.in) {
+        W.stage = 'hold'; W.t = 0;
+        if (_warpVeilEl) _warpVeilEl.style.opacity = '1';
+        /* ===== 全黑这一瞬：换星球 + 回收 + 重建 ===== */
+        try {
+          W.swapped = 1;
+          GAME.setMapPlanet(W.to);
+          if (GAME.refreshAll) GAME.refreshAll();
+          M.rebuild();
+          /* 换球会拉起"正在构建星球…"面板 —— 跃迁的整段语义就是"偷偷加载"，
+             这一层必须藏掉（否则玩家看到进度条挂在星带底下）。 */
+          try {
+            var ov = document.getElementById('boot-loading');
+            if (ov && ov.classList) ov.classList.remove('on');
+          } catch (eOv) { }
+        } catch (eSw) { W.swapErr = String(eSw && eSw.message); }
+      }
+    } else if (W.stage === 'hold') {
+      if (W.t >= T.hold) { W.stage = 'out'; W.t = 0; }
+    } else if (W.stage === 'out') {
+      var k2 = Math.min(1, W.t / T.out);
+      if (_warpVeilEl) _warpVeilEl.style.opacity = String(1 - k2 * k2 * (3 - 2 * k2));
+      if (W.t >= T.out) {
+        _warpVeil(false);
+        _warp = null;
+      }
+    }
+  }
+  M._warpTick = _warpTick;
+
+
 })();
 
 /* ---- scene3d.js ---- */
@@ -36478,6 +36629,16 @@
     var mp = GAME.mapPlanetOf ? GAME.mapPlanetOf() : null;
     var _needSwitch = e.pid != null && (!mp || mp.id !== e.pid);
     if (_needSwitch) {
+      /* v158.81（老板「去往另外一个行星过程中，设置一段飞行带，景物固定，
+         偷偷加载另一个行星并回收当前行星」）：跨星球走**跃迁**，不再原地硬切。
+         跃迁层里是一条与加载无关的星尘带（CSS 合成器动画），
+         同步重建被塞进"全黑那一瞬"——玩家看到的是穿过星带、到了另一颗星。 */
+      var m3 = GAME.map3d;
+      var wr = (m3 && m3.warpTo) ? m3.warpTo(e.pid) : null;
+      if (wr && wr.ok) {
+        ui.toast('🚀 星际跃迁 · 目标 ' + e.name);
+        return true;                      /* 落点由跃迁自己处理，不再 beamTo */
+      }
       GAME.setMapPlanet(e.pid);
       GAME.refreshAll(); ui.fillAdmSearch(); ui.renderMapCanvas();
     }
