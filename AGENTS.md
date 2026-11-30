@@ -98,6 +98,16 @@
    规则在 `.workbuddy/tools/git/domains.json`：**改动全部落在同一区块**才降级，
    命中核心文件（state/domain/core/data/systems/cities/main/测试本体）或跨区块一律回全量。
    提交钩子按暂存文件自动选；`GATE_FULL=1 git commit` 强制全量。
+
+   **v158.94 起判档看「改动性质」，不只看文件名**（老板「改一条标尺跑全量门禁……
+   究竟如何规划任务层级和测试」）。两条**只减少等待、不放宽判据**：
+   - `index.html` 里只有 `?v=<hash>` 变（`build_bundle.py` 每次自动同步）→ **不算改动**。
+     否则任何 js 改动都会顺带命中 ui 区，白跑 5 分钟 e2e。
+   - core 里的测试文件（smoke/e2e 等）**纯新增断言**（diff 里一行 `-` 都没有）→
+     只跑该测试 + L0，不升级全量。新增断言不可能放宽既有判据；一旦有删除/改写 → 仍全量。
+   - 自带用例：`python .workbuddy/tools/git/gate.py --selftest`（6 个正反用例，秒级）。
+   - 层级口径：**L0 秒级结构**（改文档/工具）→ **L1 区块**（改单一 js 区）→
+     **L2 全量**（改核心出口 / 删改断言 / 版本收尾），不是"每个提交都 L2"。
    分片能跑通的前提是"跨段共享工具都在公共头"（`DC` / `withFreshState` / `withoutEncounter`
    / `withState` / `fsMod`，见 smoke 顶部注释）。**新写的辅助函数别散进某个段** ——
    散进去就把那段钉成了"所有用它的段的前置"，分片必崩。

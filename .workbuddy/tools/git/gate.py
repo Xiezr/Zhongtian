@@ -280,6 +280,75 @@ def needs_full(files):
     return False
 
 
+# ============================================================
+# v158.94（老板「改一条标尺跑全量门禁。我怎么不知道标尺这么重要呢？
+#          究竟如何规划任务层级和测试。还是觉得我时间多、token 多」）
+# ------------------------------------------------------------
+# 认账：这两条**不是放宽判据**，是把"文件名"换成"改动性质"——
+#   ① `index.html` 里的 `?v=<hash>` 是 build_bundle.py **每次自动同步**的，
+#      它一变就把改动算成"命中 ui 区"→ 白跑 5 分钟 e2e。
+#      任何 js 改动都会重建 bundle，所以这条几乎等于"每个提交都跑 e2e"。
+#      → 抹掉版本号后逐行相同 = 不算改动（真的改了模板内容仍会命中）。
+#   ② `smoke-test.js` 在 core 清单里（因为里面有锚定核心出口的断言），
+#      于是"**只新增**一条断言"也升级成 11 分钟全量。
+#      但新增断言不可能放宽任何既有判据 —— 它只会让门禁更严。
+#      → 纯新增（diff 里一行 `-` 都没有）→ 只跑这个测试本身，不升级全量；
+#        一旦有删除/改写，说明动了既有判据 → 仍然全量。
+# 两条都只影响"跑什么"，不影响"跑多严"。
+# ============================================================
+ASSERT_TEST = ('smoke-test.js', 'e2e-test.js', 'audit.js',
+               'chain-audit.js', 'invariants-test.js')
+
+
+def _diff_of(path, staged_only):
+    args = ['diff', '--unified=0']
+    args.append('--cached' if staged_only else 'HEAD')
+    args += ['--', path]
+    rc, out = _git(args)
+    return out if rc == 0 else None
+
+
+def _diff_is_version_only(out):
+    """纯函数（可测）：diff 文本抹掉 ?v= 后逐行相同 → True。"""
+    if not out:
+        return False
+    add = [l[1:] for l in out.splitlines() if l.startswith('+') and not l.startswith('+++')]
+    rem = [l[1:] for l in out.splitlines() if l.startswith('-') and not l.startswith('---')]
+    if not add or len(add) != len(rem):
+        return False
+    norm = lambda s: re.sub(r'(\?v=)[0-9a-fA-F]+', r'\1#', s)
+    return all(norm(a) == norm(b) for a, b in zip(add, rem))
+
+
+def _is_version_only(path, staged_only):
+    """index.html：只有 `?v=xxxxxxxx` 变化 → True（不算实质改动）。"""
+    if path.replace('\\', '/') != 'index.html':
+        return False
+    return _diff_is_version_only(_diff_of('index.html', staged_only))
+
+
+def _diff_is_assert_only_add(out):
+    """纯函数（可测）：diff 里一行 `-` 都没有、且有 `+` → 纯新增。"""
+    if not out or not out.strip():
+        return False
+    rem = [l for l in out.splitlines() if l.startswith('-') and not l.startswith('---')]
+    add = [l for l in out.splitlines() if l.startswith('+') and not l.startswith('+++')]
+    return (not rem) and bool(add)
+
+
+def _is_assert_only_add(path, staged_only):
+    """core 里的测试文件：本次 diff **没有删除/修改** → 纯新增断言，不升级全量。
+
+    反向守卫：只要出现一行 `-`（删断言 / 改断言 / 改测试框架本身），就返回 False，
+    该文件仍然按 core 处理 → 全量。所以"放宽判据式提交"跑不掉。
+    """
+    n = path.replace('\\', '/')
+    if n not in ASSERT_TEST:
+        return False
+    return _diff_is_assert_only_add(_diff_of(n, staged_only))
+
+
+
 def _dump_fail(script, out, err):
     """v89.192：失败时把**全量输出**落盘（原先只留尾部 400 字符 —— 一次 flaky 后
     红名无从查证，只能盲重跑）。路径：.workbuddy/tmp/gate_fail_<script>.log。"""
@@ -550,8 +619,44 @@ def do_update_baseline(node, node_path, from_out, script_name):
     return 0
 
 
+def _selftest():
+    """v158.94：判档规则自检（不依赖 git，纯文本用例）。
+
+    为什么要有：这两条规则一旦写反，后果是"该全量的时候只跑了轻档"——
+    比多跑几分钟严重得多。所以把判定抽成纯函数，用正反用例锁住。
+    """
+    D_VER = ("diff --git a/index.html b/index.html\n"
+             "--- a/index.html\n+++ b/index.html\n"
+             "@@ -12 +12 @@\n"
+             "-<script src=\"js/bundle-core.js?v=aaaa1111\"></script>\n"
+             "+<script src=\"js/bundle-core.js?v=bbbb2222\"></script>\n")
+    D_REAL = ("--- a/index.html\n+++ b/index.html\n"
+              "-<div id=\"alt-ruler\"></div>\n+<div id=\"alt-ruler2\"></div>\n")
+    D_ADD = ("--- a/smoke-test.js\n+++ b/smoke-test.js\n"
+             "@@ -1,0 +2,3 @@\n+  check('x', true);\n+  check('y', true);\n")
+    D_DEL = ("--- a/smoke-test.js\n+++ b/smoke-test.js\n"
+             "@@ -1 +1 @@\n-  check('old', true);\n+  check('new', true);\n")
+    cases = [
+        ('只有 ?v= 变化 → 不算改动', _diff_is_version_only(D_VER), True),
+        ('模板真的改了 → 算改动', _diff_is_version_only(D_REAL), False),
+        ('空 diff → 不算', _diff_is_version_only(''), False),
+        ('纯新增断言 → 不升级全量', _diff_is_assert_only_add(D_ADD), True),
+        ('删/改断言 → 升级全量', _diff_is_assert_only_add(D_DEL), False),
+        ('空 diff → 不算纯新增', _diff_is_assert_only_add(''), False),
+    ]
+    ok = 0
+    for name, got, want in cases:
+        flag = '✓' if got == want else '✗'
+        print('  %s %-28s got=%s want=%s' % (flag, name, got, want))
+        ok += (got == want)
+    print('  判档自检 %d/%d' % (ok, len(cases)))
+    return 0 if ok == len(cases) else 1
+
+
 def main():
     args = sys.argv[1:]
+    if '--selftest' in args:
+        return _selftest()
     full = '--full' in args
     staged = '--staged' in args
     quiet = '--quiet' in args
@@ -626,6 +731,17 @@ def main():
             print('  核心文件（改动即全量）：' + ' '.join(core.get('files') or []))
         return 0
 
+    # v158.94：先按**改动性质**归并（见 _is_version_only / _is_assert_only_add）
+    _ver_only = []
+    if files:
+        _k = [f for f in files if not _is_version_only(f, staged)]
+        _ver_only = [f for f in files if f not in _k]
+        files = _k
+    _add_only = []
+    if files:
+        _add_only = [f for f in files if _is_assert_only_add(f, staged)]
+        files = [f for f in files if f not in _add_only]
+
     _had_code_change = needs_full(files)
     if full:
         plan = list(TESTS) + [TABLES, DATASET, TROOPCHAIN, GOLDSINK]
@@ -645,6 +761,15 @@ def main():
             _m = [t for t in TESTS if t[0] == _x]
             plan.append(_m[0] if _m else (_x, '区块测试', False))
         why = '--domain=%s（%s）→ 只跑该区块' % (_domain, _d.get('label', ''))
+    elif _add_only and not _had_code_change:
+        # v158.94：**只新增断言** → 只跑那个测试 + 秒级结构检查（不升级全量）
+        plan = list(L0)
+        for _x in _add_only:
+            _m = [t for t in TESTS if t[0] == _x]
+            if _m and _m[0] not in plan:
+                plan.append(_m[0])
+        why = ('只在 %s 里新增断言（没有任何删除/改写）→ 只跑该测试 + 秒级检查'
+               % ' / '.join(_add_only))
     elif _had_code_change:
         _auto, _why0 = pick_domain(files, DOMS)
         if _auto:
@@ -655,6 +780,11 @@ def main():
             for _x in (_d.get('tests') or []):
                 _m = [t for t in TESTS if t[0] == _x]
                 plan.append(_m[0] if _m else (_x, '区块测试', False))
+            # v158.94：本次还**纯新增**了断言 → 把那个测试一并跑（区块探针抓不到新断言）
+            for _x in _add_only:
+                _m = [t for t in TESTS if t[0] == _x]
+                if _m and _m[0] not in plan:
+                    plan.append(_m[0])
             why = ('改动全落在「%s」区块 → 只跑该区块（全量：GATE_FULL=1）' % _d.get('label', _auto))
         else:
             plan = list(TESTS) + [TABLES, DATASET, TROOPCHAIN, GOLDSINK]
