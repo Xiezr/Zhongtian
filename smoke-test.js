@@ -51933,7 +51933,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(src)
         /* v158.72 规则变更（老板「飞行中的右键拖动角度，可以使相机低于地面」）：
            下限 −0.9（机位可下沉 23m、钻到地下）→ −0.35（≈9m），改走具名常量。 */
-        && /_fly68\.camPitchOff = Math\.max\(\(M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO\),/.test(src)
+        /* v158.85 规则变更（老板「高空中无法自由调整相机，特别是上下方向，
+           调到可能面对球心正中间就转不动了。我说了100遍」）：
+           下限从**固定 −0.35** 改成**按离地高度动态**——低空仍守住防钻地（≥0.35），
+           高空放到 −1.45 可以仰视；上限同时 0.9 → 1.45（≈83°，能绕到机体正上方）。
+           ⚠️ 反向守卫保留：不许回到"固定 −0.35 硬闸"（那正是"转不动"的因）。 */
+        && /var _loDyn = -Math\.min\(\(M\.FLY_CAM_OFF_HI == null \? 1\.45 : 1\.45\),/.test(src)
+        && /Math\.max\(0\.35, \(_aglD - 10\) \/ 26\)/.test(src)
+        && !/M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO/.test(src)
         && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         /* 速度瞬时对齐机头（唯一提交出口）+ 位置沿机头推进 */
@@ -51951,7 +51958,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /camO\.dir = \[_ndF\.x, _ndF\.y, _ndF\.z\]/.test(src);
     })());
 
-    check('§623③（v158.63 口径）高空滚轮禁高度；相机吊尾端且 up 与机体分离；鼠标指示入口 + 准星；R 起降', (function () {
+    check('§623③（v158.85 口径）高空滚轮禁高度；相机绕机体（球面）且 up 与机体分离；鼠标指示入口 + 准星；R 起降', (function () {
       var src = _m3d608;
       return /if \(M\._fly && M\._fly\.active && !M\._surf\) \{ return; \}/.test(src)
         /* 滚轮高度通道整条退役：tick 里不再消费 _zoomTarget */
@@ -51961,14 +51968,23 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            机位沿 _tail3 —— 偏航滞后取 _tailV，再叠加机头的径向分量，
            俯仰才带得动视线。旧判据钉 _tailV（切平面），正是"俯仰被抹掉"。 */
         && /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
-        && /var _camBack = \(M\.FLY_CAM_BACK \|\| 26\);/.test(src)
-        && /cam\.position\.copy\(_sp\)\.addScaledVector\(_tail3, _camBack\)/.test(src)
+        /* v158.85 规则变更：机位距离改成可切档（近/中/远），读 fly.camBack，
+       回退才是 FLY_CAM_BACK —— 反向守卫：不许只认常量（那样 C 键切档无效）。 */
+        && /var _camBack = \(M\._fly && M\._fly\.camBack\) \|\| \(M\.FLY_CAM_BACK \|\| 26\);/.test(src)
+        /* v158.85 规则变更：机位从直角(尾向×BACK + 上向×抬升)改成**球面**
+           （水平 = rad·cos el、垂直 = rad·sin el），才能绕到机体正上方看球心。 */
+        && /addScaledVector\(_tail3, _horizNow\)/.test(src)
+        && /addScaledVector\(_camUp, _vertNow\)/.test(src)
         && /_camUp = _rad\.clone\(\)\.addScaledVector\(_mechUp/.test(src)
         && /cam\.up\.copy\(_camUp\)/.test(src)
         && !/cam\.up\.copy\(_upR\)/.test(src)
         /* 屏幕落点闭式反解（不试参） */
         && /var _theta = Math\.atan\(_ny \* Math\.tan\(_fovR \* 0\.5\)\)/.test(src)
-        && /applyAxisAngle\(_rightAx, _theta\)/.test(src)
+        /* v158.85 规则变更：抬角改成 `_thetaEff = _theta × (1 − _mixTrim)` ——
+           俯仰拉满时把"机体压到屏幕下 2/5"的 7° 抬角渐隐，视线才能真正穿过球心。
+           反向守卫：不许退回无条件 `applyAxisAngle(_rightAx, _theta)`（那正是"差 7°"的因）。 */
+        && /applyAxisAngle\(_rightAx, _thetaEff\)/.test(src)
+        && !/applyAxisAngle\(_rightAx, _theta\)\.normalize\(\)/.test(src)
         && /screenY: _sy, theta: _theta/.test(src)
         /* 飞行/着陆期间禁用自动地表切换 */
         /* v158.63：判据收进唯一出口 _onShipNow()（active 只表示"在操纵"，
@@ -52166,7 +52182,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /_ct\.lerp\(_want, _kC\);/.test(src)
         /* 机位沿滞后尾向，不再直接沿 −head */
         /* v158.65：机位沿 _tail3（偏航滞后 + 俯仰），仍不是 −head 直连 */
-        && /addScaledVector\(_tail3, _camBack\)/.test(src)
+        /* v158.85：同 §623③ —— 机位已球面化，改为水平/垂直两个分量 */
+      && /addScaledVector\(_tail3, _horizNow\)/.test(src)
+      && /addScaledVector\(_camUp, _vertNow\)/.test(src)
         && !/addScaledVector\(_hd, -\(M\.FLY_CAM_BACK \|\| 26\)\)/.test(src)
         /* 尾向投影到切平面（否则相机钻地下） */
         && /_want\.addScaledVector\(radial, -_want\.dot\(radial\)\);/.test(src)
@@ -52719,12 +52737,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   ③ HUD「离地」吃地形高（旧版按基准球面算，山上停车读成 28m）。
    * 行为面由 p_nms_v15865 承担，这里锁结构与探针在册。
    * ============================================================ */
-  check('§629① 相机跟随俯仰：机位沿 _tail3、地形下限读 floorR 缓存（placeCamera 不采样地形）', (function () {
+  check('§629① 相机跟随俯仰：机位绕机体（球面）、地形下限读 floorR 缓存（placeCamera 不采样地形）', (function () {
     var src = _m3d608;
     return /M\.FLY_CAM_PITCH = 1;/.test(src)
       && /_tail3\.multiplyScalar\(_cosP\)\.addScaledVector\(_rad, -_sinP\);/.test(src)
-      && /var _camBack = \(M\.FLY_CAM_BACK \|\| 26\);/.test(src)
-      && /addScaledVector\(_tail3, _camBack\)/.test(src)
+      /* v158.85 规则变更：机位距离改成可切档（近/中/远），读 fly.camBack，
+       回退才是 FLY_CAM_BACK —— 反向守卫：不许只认常量（那样 C 键切档无效）。 */
+        && /var _camBack = \(M\._fly && M\._fly\.camBack\) \|\| \(M\.FLY_CAM_BACK \|\| 26\);/.test(src)
+      /* v158.85：同 §623③ —— 机位已球面化，改为水平/垂直两个分量 */
+      && /addScaledVector\(_tail3, _horizNow\)/.test(src)
+      && /addScaledVector\(_camUp, _vertNow\)/.test(src)
       && /fly\.floorR = \(M\.camFloorAt \? \(M\.camFloorAt/.test(src)
       && /var _cpFloor = \(M\._fly && M\._fly\.floorR\) \|\| 0;/.test(src)
       && /M\.FLY_CAM_SMOOTH = 9;/.test(src)
@@ -53098,15 +53120,27 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return /deg\) scale\(1\.2\)'/.test(sp) && !/deg\) scale\(2\.4\)'/.test(sp);
   })(), 'ui-space syncWonderArrow');
 
-  check('§635⑤ 飞行相机两道闸：输入侧 camPitchOff 下限 + 机位抬升绝对下限', (function () {
+  /* v158.85 规则变更（老板「调到可能面对球心正中间就转不动了」）：
+     旧口径是"两道硬闸"——输入侧固定 −0.35 + 机位抬升 ≥3m，两道都在**钳制**
+     机位高度，所以仰角物理上到不了 90°（水平恒 26m、抬升有上限 34m → 62° 封顶）。
+     新口径把机位改成**球面**（绕机体的仰角 el），两道闸的职责也随之改变：
+       ① 输入侧：俯仰下限**按离地高度动态**（低空 0.35 防钻地、高空放开到 1.45）；
+       ② 相机侧：机位**半径**不许低于地形（`_cpFloor + 1.2`）—— 兜的是"别穿地"，
+          而不是"别转下去"。
+     所以这条断言守的是"两道职责都在、且不再用高度钳制仰角"。 */
+  check('§635⑤ 飞行相机两道闸：输入侧俯仰动态下限 + 机位半径不穿地（不再钳制仰角）', (function () {
     var m = _m3d608;
     return /M\.FLY_CAM_OFF_LO = -0\.35;/.test(m)
-      && /M\.FLY_CAM_UP_MIN = 3;/.test(m)
-      && /var _upNow = Math\.max\(_upMin, _upAuto \+ _orbP \* _camBack\);/.test(m)
-      && /addScaledVector\(_camUp, _upNow\);/.test(m)
-      /* 反向：旧的无下限写法不许复活 */
-      && !/addScaledVector\(_camUp, _upAuto \+ _orbP \* _camBack\);/.test(m);
-  })(), 'FLY_CAM_OFF_LO · FLY_CAM_UP_MIN · _upNow');
+      && /M\.FLY_CAM_OFF_HI = 1\.45;/.test(m)
+      && /var _loDyn = -Math\.min/.test(m)
+      /* 球面机位：基准半径 + 仰角，两者缺一不可 */
+      && /var _baseRad = Math\.sqrt\(_camBack \* _camBack \+ _upAuto \* _upAuto\);/.test(m)
+      && /var _baseEl = Math\.atan2\(_upAuto, _camBack\);/.test(m)
+      && /_cpFloor \+ 1\.2/.test(m)
+      /* 反向：直角机位（抬升量直接叠加、靠 UP_MIN 钳住）不许复活 */
+      && !/var _upNow = Math\.max\(_upMin, _upAuto \+ _orbP \* _camBack\);/.test(m)
+      && !/addScaledVector\(_camUp, _upNow\);/.test(m);
+  })(), 'FLY_CAM_OFF_LO/HI · _loDyn · _baseRad/_baseEl · _cpFloor');
 
   check('§635⑥ WS 俯仰 + 近地定高定速（通道/参数/三档高度）', (function () {
     var fc = _r608('js/flyctl.js');
@@ -53821,6 +53855,35 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && pr.indexOf('B3 surface 驱动地形生成') >= 0 && pr.indexOf('B4 悬浮群岛') >= 0;
     return axis && !oldSoft && newSoft && colorSrc && gen && probe;
   })(), 'AXIS_MIN_AGL · _cellColorSoft 走版本 · SP 取色 · SURF_GEN · p_v15884 四条');
+
+  /* ============================================================
+   * §648 v158.85 相机两件事（老板「多套距离模式 / 高空能自由上下转」）
+   * ------------------------------------------------------------
+   * ① 三档距离（近/中/远）+ C 键循环 —— 老板「要求有近距离，中距离（之前就有）」
+   * ② 俯仰改成**球面绕机体**：camPitchOff 是仰角增量（不是加高量），
+   *    上限 1.45 rad(83°) 能绕到机体正上方俯视球心，下限按高度动态放开。
+   *    老板原话「调到可能面对球心正中间就转不动了。我说了100遍」——
+   *    根因是直角机位的仰角被 34m 抬升上限锁死在 62°，加多少都到不了 90°。
+   * ============================================================ */
+  check('§648 相机三档距离 + 俯仰球面化（能绕到正上方看球心）', (function () {
+    var m = _m3d608;
+    var modes = /M\.CAM_DIST_MODES = \[/.test(m)
+      && /id: 'near'/.test(m) && /id: 'mid'/.test(m) && /id: 'far'/.test(m);
+    var cyc = /M\.cycleCamDist = function/.test(m) && /M\.setCamDist = function/.test(m)
+      && /f\.camBack = \(M\.FLY_CAM_BACK \|\| 26\) \* m\.k;/.test(m);
+    var sphere = /var _baseRad = Math\.sqrt/.test(m)
+      && /var _pNorm = Math\.max\(-1, Math\.min\(1, _orbP \/ \(M\.FLY_CAM_OFF_HI \|\| 1\.45\)\)\);/.test(m)
+      && /Math\.PI \/ 2 \* 1\.011/.test(m);
+    /* 极限俯仰时 θ 渐隐（否则视线永远差 7°，"正对球心"到不了） */
+    var theta = /var _thetaEff = _theta \* \(1 - _mixTrim\)/.test(m);
+    var mj = _r608('js/main.js');
+    var keyC = /_avCode === 'KeyC'/.test(mj) && /cycleCamDist\(1\)/.test(mj);
+    var hud = _r608('js/ui-mapui.js').indexOf('📷 相机 ·') >= 0;
+    var pr = _r608('.workbuddy/tools/probe/p_v15885.js');
+    var probe = pr.indexOf('C1 相机三档') >= 0 && pr.indexOf('C2 俯仰拉满') >= 0
+      && pr.indexOf('C4 近地 20m 拉到最低') >= 0;
+    return modes && cyc && sphere && theta && keyC && hud && probe;
+  })(), '三档 · cycleCamDist · 球面机位 · θ 渐隐 · C 键 · HUD · p_v15885');
 
   /* ============================================================
    * §631 v158.67 地表操控与机位（老板五条）

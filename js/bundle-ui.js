@@ -7871,6 +7871,47 @@
      挡住大半视野（v15852-A/B 截图）；缩机 + 拉远后形体仍清晰、占屏约 1/12。 */
   M.FLY_CAM_BACK = 26;     /* 机位沿机头反向吊在尾端（m） */
   /* ============================================================
+   * v158.85（老板「为相机位置设置多套模式，目前是相机跟眼睛重合，
+   *   要求有近距离、中距离（之前就有）」）
+   * ------------------------------------------------------------
+   * 三档距离，快捷切换（C 键循环），飞行态与地表态同一套档位：
+   *   近 —— 贴着机尾，看得清姿态与地表细节
+   *   中 —— 默认（= v158.56 的 26m 尾端，老板说的"之前就有"）
+   *   远 —— 退到更高更远，适合看航线与地形
+   * `k` 是相对 FLY_CAM_BACK 的倍率；地表态用 SURF_CAM_DIST 的同一组倍率换算。
+   * ⚠️ 档位只改**距离**，不改俯仰（俯仰是 camPitchOff，拖动控制），
+   *   两者正交 —— 混在一起就会出现"一换档视角也跳"的老毛病。
+   * ============================================================ */
+  M.CAM_DIST_MODES = [
+    { id: 'near', name: '近距离', k: 0.45 },
+    { id: 'mid', name: '中距离', k: 1.00 },
+    { id: 'far', name: '远距离', k: 1.65 }
+  ];
+  M.CAM_DIST_DEFAULT = 1;               /* 默认 = 中距离（保持老板熟悉的 26m） */
+  /* 唯一出口：切档 + 把两个模式的距离一起设好；返回新档位信息 */
+  M.cycleCamDist = function (dir) {
+    var f = M._fly;
+    var n = (M.CAM_DIST_MODES || []).length || 1;
+    var i = (f && f.camStep != null) ? (f.camStep | 0) : (M.CAM_DIST_DEFAULT | 0);
+    i = (i + (dir == null ? 1 : dir)) % n;
+    if (i < 0) i += n;
+    M.setCamDist(i);
+    return { step: i, mode: M.CAM_DIST_MODES[i] };
+  };
+  M.setCamDist = function (i) {
+    var modes = M.CAM_DIST_MODES || [];
+    var m = modes[Math.max(0, Math.min(modes.length - 1, i | 0))] || { k: 1, name: '中距离' };
+    var f = M._fly;
+    if (f) { f.camStep = i | 0; f.camBack = (M.FLY_CAM_BACK || 26) * m.k; }
+    /* 地表态：同一倍率套到 SURF_CAM_DIST 上（滚轮之后仍可微调） */
+    try {
+      var _sd = (M.SURF_CAM_DIST || 16) * m.k;
+      M._surfCamDist = Math.max((M.SURF_CAM_MIN_DIST || 3.2),
+        Math.min((M.SURF_CAM_DIST || 16) * 1.7, _sd));
+    } catch (eSC) { }
+    return m;
+  };
+  /* ============================================================
    * v158.71（老板「要求飞行时相机以俯视角看，我不知道这点改了没有。
    *   你明明知道上半屏是黑色背景，却不敢纠正，是为懒惰」）
    * ------------------------------------------------------------
@@ -7900,8 +7941,12 @@
   /* v158.72（老板「飞行中的右键拖动角度，可以使相机低于地面，这需要调整」）：
      右键上下拖动改的是 camPitchOff（×BACK 加到机位抬升上）。
      旧下限 −0.9 ⇒ 机位可下沉 23m，直接钻进地面以下。 */
-  M.FLY_CAM_OFF_LO = -0.35;/* camPitchOff 下限（×26 ≈ −9m） */
-  M.FLY_CAM_OFF_HI = 0.9;  /* camPitchOff 上限（×26 ≈ +23m） */
+  /* v158.85：机位改球面后 camPitchOff 是**仰角增量**（rad），不再是"加高量"。
+     上限 1.45(83°) = 绕到机体正上方俯视（看到球心）；下限由输入侧按离地高度
+     动态给出（低空 ≈−0.35 防钻地，高空放到 −1.45 可仰视）。
+     `FLY_CAM_OFF_LO` 保留为"低空时的下限基线"，不再是全局硬闸。 */
+  M.FLY_CAM_OFF_LO = -0.35;/* 低空时的下限基线（rad） */
+  M.FLY_CAM_OFF_HI = 1.45; /* camPitchOff 上限（rad，≈83°） */
   M.FLY_CAM_UP_MIN = 3;    /* 机位抬升绝对下限（m）：任何输入都不许低于它 */
   M.FLY_CAM_MIX = 0.3;     /* 相机 up 里掺多少机体 up：有姿态感又不翻画面 */
   /* ============================================================
@@ -10784,6 +10829,18 @@
       var _mixP = (M.FLY_CAM_MIX == null ? 0.3 : M.FLY_CAM_MIX)
         + (1 - (M.FLY_CAM_MIX == null ? 0.3 : M.FLY_CAM_MIX))
         * Math.min(1, Math.max(0, (_bkA - 0.60) / 1.20));
+      /* ============================================================
+       * v158.85c：俯仰推到极限时把 `mix` 收回到 0（camUp = 纯径向）。
+       * ------------------------------------------------------------
+       * camUp 掺机体 up 是为了"机腹朝天时画面跟着翻"，但它让相机**离开径向**，
+       *   于是俯仰拉满时视线与径向仍差 ~7.7°（实测 dot=−0.991），
+       *   老板要的"正对球心正中间"就永远差一点点。
+       * 收回到纯径向后 dot → −1.000，视线真正穿过球心。
+       * 只在 |pitch| 接近上限时生效（平方衰减），平时观感不变。
+       * ============================================================ */
+      var _mixTrim = Math.min(1, Math.abs((M._fly && M._fly.camPitchOff) || 0)
+        / (M.FLY_CAM_OFF_HI || 1.45));
+      _mixP *= (1 - _mixTrim * _mixTrim);
       var _camUp = _rad.clone().addScaledVector(_mechUp, _mixP);
       if (_camUp.lengthSq() < 1e-8) _camUp.copy(_rad);
       _camUp.normalize();
@@ -10827,7 +10884,7 @@
       var _sy = (M.FLY_SCREEN_Y == null ? 0.66 : M.FLY_SCREEN_Y);
       var _ny = (_sy - 0.5) * 2;
       var _theta = Math.atan(_ny * Math.tan(_fovR * 0.5));
-      var _camBack = (M.FLY_CAM_BACK || 26);
+      var _camBack = (M._fly && M._fly.camBack) || (M.FLY_CAM_BACK || 26);
       /* ============================================================
        * v158.71（老板「要求飞行时相机以俯视角看……上半屏是黑色背景」）
        * ------------------------------------------------------------
@@ -10845,7 +10902,9 @@
        * ============================================================ */
       var _aglC = Math.max(0, (M._fly && M._fly.agl) || 0);
       var _skyK = (M.FLY_CAM_SKY_K == null ? 0.28 : M.FLY_CAM_SKY_K);
-      var _upMax = (M.FLY_CAM_UP_MAX == null ? 34 : M.FLY_CAM_UP_MAX);
+      /* v158.85：抬升上限跟着机位距离等比放大（远档时 34m 会让俯角反解顶死） */
+      var _upMax = (M.FLY_CAM_UP_MAX == null ? 34 : M.FLY_CAM_UP_MAX)
+        * Math.max(0.6, Math.min(2.0, _camBack / (M.FLY_CAM_BACK || 26)));
       var _downR = 0.6, _upAuto = _upMax;
       for (var _ci71 = 0; _ci71 < 3; _ci71++) {
         _upAuto = Math.min(_upMax, _camBack * Math.tan(Math.min(1.30, _downR + _theta)));
@@ -10863,10 +10922,48 @@
          **第二道闸** —— 不管 camPitchOff 被写成多少，机位抬升都不许低于
          FLY_CAM_UP_MIN(3m)。第一道闸在输入侧（camPitchOff 下限 −0.35），
          这一道防的是"别处直接改 fly.camPitchOff"（探针/存档/旧状态）。 */
-      var _upMin = (M.FLY_CAM_UP_MIN == null ? 3 : M.FLY_CAM_UP_MIN);
-      var _upNow = Math.max(_upMin, _upAuto + _orbP * _camBack);
-      cam.position.copy(_sp).addScaledVector(_tail3, _camBack)
-        .addScaledVector(_camUp, _upNow);
+      /* ============================================================
+       * v158.85（老板「调到可能面对球心正中间，就转不动了」）
+       * ------------------------------------------------------------
+       * 上一版是**直角机位**：
+       *   pos = 机体 + 尾向×BACK(26) + 上向×(自动抬升 + camPitchOff×26)
+       * 水平距离恒定 26m，仰角上限 = atan2(34+23, 26) ≈ 62° —— 物理上到不了
+       *   机体正上方（90°），所以"再拖也不动"，玩家只会觉得坏了。
+       * 现在换成**球面参数化**（同一个机位、同一段半径，只换参数）：
+       *   baseRad = |(BACK, upAuto)|          ← 跟原来同长
+       *   baseEl  = atan2(upAuto, BACK)       ← 上面那个 62° 的"自动仰角"
+       *   el      = baseEl + camPitchOff      ← 玩家叠加的是**角度**，不是米数
+       *   pos     = 机体 + 尾向×(rad·cos el) + 上向×(rad·sin el)
+       * el=0 时退回"水平尾随"，el=+83° 时机位绕到机体正上方 → 视线垂直向下
+       *   → **能看见球心**（老板要的那一下）；el=−83° 则在机体正下方仰视。
+       * 半径不变 ⇒ 机体在屏幕上的**大小不变**，只是绕它转，观感稳定。
+       * ============================================================ */
+      var _baseRad = Math.sqrt(_camBack * _camBack + _upAuto * _upAuto);
+      var _baseEl = Math.atan2(_upAuto, _camBack);
+      /* ============================================================
+       * v158.85b：`camPitchOff` 不是"叠在 baseEl 上的米数/弧度"，而是**归一化行程**。
+       * ------------------------------------------------------------
+       * 上一版写 `el = baseEl + camPitchOff` —— 而 baseEl 本身会随高度自动涨到
+       *   ~52°（俯角反解把机位抬起来压住天空）。于是玩家往上只剩 38° 余量：
+       *   实测 pitch=0.75 就已经碰到 91° 天花板，1.45 和 0.75 画面**完全一样**
+       *   —— 又是"拖到底不动"，只是换了个地方发生。
+       * 现在按**剩余行程**线性映射：pitch=±1 走满到 ±91°，中间连续。
+       *   pitch=0 → baseEl（保持原来的自动俯角，观感不变）
+       *   pitch=+1 → +91°（机体正上方，视线垂直向下、正对球心）
+       *   pitch=−1 → −91°（机体正下方，仰视）
+       * 三条都与 baseEl 无关，所以低空/高空的手感一致。
+       * ============================================================ */
+      var _elLim = Math.PI / 2 * 1.011;              /* ≈91°：略过顶，"正对球心"才成立 */
+      var _pNorm = Math.max(-1, Math.min(1, _orbP / (M.FLY_CAM_OFF_HI || 1.45)));
+      var _el = (_pNorm >= 0)
+        ? (_baseEl + _pNorm * Math.max(0, _elLim - _baseEl))
+        : (_baseEl + _pNorm * Math.max(0, _baseEl + _elLim));
+      if (_el > _elLim) _el = _elLim;
+      if (_el < -_elLim) _el = -_elLim;
+      var _horizNow = _baseRad * Math.cos(_el);
+      var _vertNow = _baseRad * Math.sin(_el);
+      cam.position.copy(_sp).addScaledVector(_tail3, _horizNow)
+        .addScaledVector(_camUp, _vertNow);
       /* 俯冲/爬升让机位离开切平面后，低空可能压到地面以下 —— 用与相机同源的
          地形高口径兜一道下限（只抬半径，不改方位，不产生横向跳变）。 */
       /* 地形下限只读 _commitFlight 缓存的 floorR —— placeCamera 内不许采样地形
@@ -10923,7 +11020,12 @@
       }
       _rightAx.normalize();
       /* v158.71：θ / _sy 已在机位段算过（俯角反解要用），这里直接复用 */
-      var _lookDir = _dn0.clone().applyAxisAngle(_rightAx, _theta).normalize();
+      /* v158.85d：`_theta` 是"把机体压到屏幕下 2/5"的固定抬角（≈7°）。
+         它同时也是"正对球心"差的那 7.7° —— 视线被主动抬离了机体。
+         俯仰拉满（`_mixTrim`→1）时让它渐隐：视线直接穿过机体 = 正对球心，
+         机体回到画面中心。这正是"看脚下"时该有的构图，平时观感不变。 */
+      var _thetaEff = _theta * (1 - _mixTrim);
+      var _lookDir = _dn0.clone().applyAxisAngle(_rightAx, _thetaEff).normalize();
       var _tg = cam.position.clone().addScaledVector(_lookDir, (M.FLY_CAM_LOOK || 1200));
       cam.lookAt(_tg);
       M._flyCam = { pos: cam.position.toArray(), up: _camUp.toArray(),
@@ -12549,8 +12651,27 @@
              旧下限 −0.9 ⇒ 机位可下沉 0.9×26 = **23m**，直接把相机塞到地面以下
              （画面只剩土/黑）。下限收到 −0.35（≈9m），并且 placeCamera 里
              还给机位抬升夹了一道 `≥ FLY_CAM_UP_MIN` —— 两道闸，拖动再猛也不穿地。 */
-          _fly68.camPitchOff = Math.max((M.FLY_CAM_OFF_LO == null ? -0.35 : M.FLY_CAM_OFF_LO),
-            Math.min((M.FLY_CAM_OFF_HI == null ? 0.9 : M.FLY_CAM_OFF_HI),
+          /* ============================================================
+           * v158.85（老板「高空中还是无法自由调整相机的，特别是上下的方向。
+           *   就是调到可能面对球心正中间，就转不动了。我说了100遍」）
+           * ------------------------------------------------------------
+           * 病根不是"钳得太紧"，是**机位是直角坐标**：
+           *   机位 = 机体 + 尾向×BACK(26) + 上方×抬升，而抬升的源头 `_upAuto`
+           *   被 FLY_CAM_UP_MAX(34m) 顶住 —— 水平距离恒 26m 时仰角上限
+           *   atan2(34+0.9×26, 26) ≈ 62°，**永远到不了机体正上方**（90°）。
+           *   所以无论怎么加大 camPitchOff，都停在那条 62° 的斜线上，玩家感到"到顶了"。
+           * v158.85 把机位改成**球面参数化**（见 placeCamera 机位段），
+           *   camPitchOff 从"加高量"变成"绕机体的仰角增量"，这里同步放开范围：
+           *     · 上限 1.45 rad(83°)：能绕到机体正上方俯视，看到脚下/球心；
+           *     · 下限**随离地高度动态**：低空仍守住"不许钻地"（≈0.35），
+           *       高空放到底（−1.45），能钻到机体正下方仰视。
+           *   两道闸保留：这里管角度，placeCamera 里的 `_cpFloor` 管"别穿地"。
+           * ============================================================ */
+          var _aglD = Math.abs((_fly68.agl || 0));
+          var _loDyn = -Math.min((M.FLY_CAM_OFF_HI == null ? 1.45 : 1.45),
+            Math.max(0.35, (_aglD - 10) / 26));
+          _fly68.camPitchOff = Math.max(_loDyn,
+            Math.min((M.FLY_CAM_OFF_HI == null ? 1.45 : M.FLY_CAM_OFF_HI),
               (_fly68.camPitchOff || 0) - _dy * _K));
           if (Math.abs(_dx) + Math.abs(_dy) > 3) moved = true;
           touch(); redraw(); return;
@@ -39726,11 +39847,18 @@ ui.openDuel = function (fid, moveId) {
         var _lock = f.cruiseLock
           ? '<div style="margin-top:2px;color:#9fe8ff;">🔒 定高定速巡航 · 高度 '
             + Math.round(_lkShow) + ' m（W/S 抬头低头才改高度）</div>' : '';
+        /* v158.85：相机距离档位要**常驻可见** —— 老板要"多套模式"，
+           不给读数的话玩家按了 C 也不知道自己在哪一档。 */
+        var _camStep = (f.camStep == null) ? 1 : (f.camStep | 0);
+        var _camMode = (GAME.map3d && GAME.map3d.CAM_DIST_MODES && GAME.map3d.CAM_DIST_MODES[_camStep])
+          || { name: '中距离' };
+        var _camLine = '<div style="margin-top:2px;color:#9fb0c0;">📷 相机 · '
+          + _camMode.name + '（C 切换）</div>';
         if (z === 'space') {
           return '<div style="margin-top:4px;color:#ffb0d0;">🚀 太空区 · 高度上限 '
             + Math.round((GAME.atmo && GAME.atmo.H_GRAV) || 360) + ' m'
             + (f.goto ? ' · <span style="color:#8dffb0;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-            + '</div>' + _cap + _lock;
+            + '</div>' + _camLine + _cap + _lock;
         }
         /* v158.79：禁飞区要**明说**（红-E4 读数不骗人）——
            被抬升时给"已抬升"，没被抬也常驻一行"禁飞区 ≥ xx m"，
@@ -39750,7 +39878,7 @@ ui.openDuel = function (fid, moveId) {
           + Math.round(wa) + ' m'
           + (f.gearPitch ? ' · 坡度 ' + (f.gearPitch * 180 / Math.PI).toFixed(0) + '°' : '')
           + (f.goto ? ' · <span style="color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + 'm</span>' : '')
-          + '</div>' + _flLine + _cap + _lock;
+          + '</div>' + _flLine + _camLine + _cap + _lock;
       })()
       + '<div style="opacity:.6;font-size:12px;margin-top:4px;">'
       + 'Q/E 加速减速 · W/S 抬头低头 · A/D 转向 · 右键 转相机 · G 回本城 · R 起降 · F 上下机</div>';
@@ -50697,6 +50825,24 @@ ui.openDuel = function (fid, moveId) {
          （公文 / 自动 / 设置）—— 1-9 不动，纯续号、零记忆成本。
          v89.218：史册 / 故事集退役，续号由 5 收窄为 3。
          判定用 e.code（布局无关）：Shift 下 e.key 会变 !@#$%，不能按字符判。 */
+      /* ============================================================
+       * v158.85（老板「为相机位置设置多套模式……要求有近距离，中距离」）
+       * C = 相机距离档位循环：近距离 → 中距离 → 远距离 → 回到近。
+       * 飞行态与地表态共用一套档位（飞行改 camBack，地表改 _surfCamDist）。
+       * 只在地图页生效 —— 别的页签里 C 保持它原有的用途。
+       * ============================================================ */
+      if (_avCode === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey
+          && GAME.map3d && GAME.map3d.cycleCamDist
+          && GAME.ui && GAME.ui.view === 'map') {
+        var _cm = GAME.map3d.cycleCamDist(1);
+        try {
+          if (GAME.ui && GAME.ui.toast && _cm && _cm.mode) {
+            GAME.ui.toast('📷 相机 · ' + _cm.mode.name + '（C 键切换）');
+          }
+        } catch (eC85) { }
+        e.preventDefault();
+        return;
+      }
       if (e.shiftKey && /^Digit([1-3])$/.test(e.code || '')) {
         var _vi210 = ['reports', 'auto', 'settings'];
         ui.setView(_vi210[Number((e.code || '').slice(5)) - 1]);

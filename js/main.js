@@ -4497,6 +4497,24 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
          （公文 / 自动 / 设置）—— 1-9 不动，纯续号、零记忆成本。
          v89.218：史册 / 故事集退役，续号由 5 收窄为 3。
          判定用 e.code（布局无关）：Shift 下 e.key 会变 !@#$%，不能按字符判。 */
+      /* ============================================================
+       * v158.85（老板「为相机位置设置多套模式……要求有近距离，中距离」）
+       * C = 相机距离档位循环：近距离 → 中距离 → 远距离 → 回到近。
+       * 飞行态与地表态共用一套档位（飞行改 camBack，地表改 _surfCamDist）。
+       * 只在地图页生效 —— 别的页签里 C 保持它原有的用途。
+       * ============================================================ */
+      if (_avCode === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey
+          && GAME.map3d && GAME.map3d.cycleCamDist
+          && GAME.ui && GAME.ui.view === 'map') {
+        var _cm = GAME.map3d.cycleCamDist(1);
+        try {
+          if (GAME.ui && GAME.ui.toast && _cm && _cm.mode) {
+            GAME.ui.toast('📷 相机 · ' + _cm.mode.name + '（C 键切换）');
+          }
+        } catch (eC85) { }
+        e.preventDefault();
+        return;
+      }
       if (e.shiftKey && /^Digit([1-3])$/.test(e.code || '')) {
         var _vi210 = ['reports', 'auto', 'settings'];
         ui.setView(_vi210[Number((e.code || '').slice(5)) - 1]);
