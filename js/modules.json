@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "83853a629e1bc9be",
+ "sourceHash": "d50193c291d7d7a7",
  "layout": {
   "order": [
    "core",
@@ -762,7 +762,7 @@
   {
    "name": "flyctl",
    "file": "js/flyctl.js",
-   "lines": 150,
+   "lines": 170,
    "bundle": "core",
    "duty": "js/flyctl.js —— 飞行控制规范（唯一来源）",
    "deps": []
@@ -984,7 +984,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 16641,
+   "lines": 16669,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -1771,7 +1771,7 @@
   {
    "name": "ui-mapui",
    "file": "js/ui-mapui.js",
-   "lines": 2307,
+   "lines": 2334,
    "bundle": "ui",
    "duty": "ui-mapui.js　地图界面 · 调兵运输 / 据点情报 / 地图本体 / 前哨格",
    "deps": [
@@ -1787,6 +1787,7 @@
     "ui",
     "ui-craft",
     "sphere",
+    "ui-view",
     "growth",
     "taint",
     "convoy",
@@ -1798,7 +1799,6 @@
     "battle",
     "atmo",
     "ui-battle",
-    "ui-view",
     "trooplv"
    ]
   },
@@ -1933,7 +1933,7 @@
   {
    "name": "ui-view",
    "file": "js/ui-view.js",
-   "lines": 1539,
+   "lines": 1563,
    "bundle": "ui",
    "duty": "ui-view.js　视图与枢纽 · setView / 交易站 / 英雄枢纽 / 节钺 / 行政 / 世界账本",
    "deps": [

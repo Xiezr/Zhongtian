@@ -7643,7 +7643,19 @@ import './gltf.js';
      SKY_K=0.28 ⇒ 天空占 fov 的 28%（42°×0.28≈12°）；
      UP_MAX=34 ⇒ 机位最高抬到 1.3×BACK（再高机体就成小点）。 */
   M.FLY_CAM_SKY_K = 0.28;  /* 天空占比（fov 的比例） */
-  M.FLY_CAM_UP_MAX = 40;   /* 机位抬升上限（m） */
+  /* ============================================================
+   * v158.86（老板「连我的飞行器都不见了。我那么大个飞船呢」+「测试了个啥」）
+   * ------------------------------------------------------------
+   * 实机图 regress-0：agl=559m 时**整颗星球都在画面外**，只剩一片黑底 + 星点，
+   *   飞行器在正中却没有任何参照物 —— 玩家既看不出"在哪"，也看不出"在动"。
+   * 病根：机位抬升上限 `FLY_CAM_UP_MAX = 40` 把"俯角反解"顶死了。
+   *   在这颗 R=300 的小星球上，559m 高度看地平线要俯 **70°**，
+   *   而 40m 抬升只换来 atan(40/26) ≈ 57°，永远差一截。
+   * 现在把上限放到 200m、俯角上限放到 74°：高空能看到地面/星球，
+   *   代价是机位离机体更远（机体变小）—— 老板要的是"看得见世界"，
+   *   此刻"机体大小"让位给"空间参照"。
+   * ============================================================ */
+  M.FLY_CAM_UP_MAX = 200;  /* 机位抬升上限（m）：高空要能压住地平线 */
   /* v158.72（老板「飞行中的右键拖动角度，可以使相机低于地面，这需要调整」）：
      右键上下拖动改的是 camPitchOff（×BACK 加到机位抬升上）。
      旧下限 −0.9 ⇒ 机位可下沉 23m，直接钻进地面以下。 */
@@ -10618,8 +10630,10 @@ import './gltf.js';
         var _hd = Math.acos(Math.max(-0.999, Math.min(1, R / (R + _Hc))));
         /* 下限 22°：低空时"恰好压住天空"可能只有十几度，那会像平视；
            上限 1.10rad(63°)：再陡机体就被压到画面下缘。 */
+        /* v158.86：上限 63°→74°。高空（>400m）时地平线俯角可达 70°，
+           63° 会让地平线永远压在画面下缘之外（画面全黑）。 */
         _downR = Math.max((M.FLY_CAM_DOWN == null ? 22 : M.FLY_CAM_DOWN) * Math.PI / 180,
-          Math.min(1.10, _hd + _skyK * _fovR));
+          Math.min(1.30, _hd + _skyK * _fovR));
       }
       var _orbY = (M._fly && M._fly.camOrbit) || 0;
       var _orbP = (M._fly && M._fly.camPitchOff) || 0;
@@ -11581,9 +11595,15 @@ import './gltf.js';
     try {
       var _co = M.cameraOffset();
       if (_co) {
-        var _ct = '📷 相机坐标 · 以' + (_co.frame === 'ship' ? '飞行器' : '人物') + '为原点';
-        var _fmt = function (v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1); };
-        var _cv2 = 'E ' + _fmt(_co.east) + '　N ' + _fmt(_co.north) + '　U ' + _fmt(_co.up) + ' m';
+        /* ============================================================
+         * v158.86（老板「左下角这个相机坐标。取消这种复杂的坐标系显示，
+         *   只显示相机人物或者飞行器的距离，即可」）
+         * 东-北-天三轴是给调试看的，玩家只需要"镜头离我多远"。
+         * ============================================================ */
+        var _tgtName = (_co.frame === 'ship') ? '飞行器' : '人物';
+        var _dist = Math.sqrt(_co.east * _co.east + _co.north * _co.north + _co.up * _co.up);
+        var _ct = '📷 相机';
+        var _cv2 = '距' + _tgtName + ' ' + _dist.toFixed(1) + ' m';
         ctx.font = '12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         var _w2 = Math.max(ctx.measureText(_ct).width, ctx.measureText(_cv2).width);
         ctx.fillStyle = 'rgba(10,14,20,.72)';
@@ -12373,12 +12393,20 @@ import './gltf.js';
            *       高空放到底（−1.45），能钻到机体正下方仰视。
            *   两道闸保留：这里管角度，placeCamera 里的 `_cpFloor` 管"别穿地"。
            * ============================================================ */
-          var _aglD = Math.abs((_fly68.agl || 0));
-          var _loDyn = -Math.min((M.FLY_CAM_OFF_HI == null ? 1.45 : 1.45),
-            Math.max(0.35, (_aglD - 10) / 26));
-          _fly68.camPitchOff = Math.max(_loDyn,
-            Math.min((M.FLY_CAM_OFF_HI == null ? 1.45 : M.FLY_CAM_OFF_HI),
-              (_fly68.camPitchOff || 0) - _dy * _K));
+          /* ============================================================
+           * v158.86（老板「前不是前后不是后」「相机仍然没有实现」）
+           * ------------------------------------------------------------
+           * 上一版右键上下拖改的是 **camPitchOff**（相机的构图偏移）。
+           * 对玩家来说那是"画面歪了"，不是"我抬头"—— 飞机姿态一动没动，
+           * 松手还会弹回去，所以感受是"卡住/不听使唤"。
+           * 现在上下拖 = **机头俯仰**（真抬头/低头），左右拖 = 相机绕机体看侧面。
+           * 而且拖动时不断刷新 levelAt：v158.72 的"5 秒无操作才回平"从这一刻重新计时，
+           * 拖完不会立刻被拉回水平（老板要的"我说了算"）。
+           * ============================================================ */
+          _fly68.pitchMan = Math.max(-Math.PI, Math.min(Math.PI,
+            (_fly68.pitchMan || 0) - _dy * _K));
+          _fly68.levelAt = Date.now();
+          _fly68.pitchAbs = _fly68.pitchMan;
           if (Math.abs(_dx) + Math.abs(_dy) > 3) moved = true;
           touch(); redraw(); return;
         }

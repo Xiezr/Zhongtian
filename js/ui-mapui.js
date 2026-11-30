@@ -1402,6 +1402,15 @@ import './ui.js';
   };
 
   ui.renderAltRuler = function (agl) {
+    /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
+       没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
+       因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
+       所以"在 setView 里隐藏"必须配这一道，否则等于没做。 */
+    if (ui.view !== 'map') {
+      var _g0 = document.getElementById('alt-ruler');
+      if (_g0) _g0.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('alt-ruler');
@@ -1473,6 +1482,15 @@ import './ui.js';
 
   /* 右下角读数（老板第 3 条「相机的高度示意放在右下角」） */
   ui.renderAltHud = function (agl) {
+    /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
+       没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
+       因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
+       所以"在 setView 里隐藏"必须配这一道，否则等于没做。 */
+    if (ui.view !== 'map') {
+      var _g0 = document.getElementById('alt-hud');
+      if (_g0) _g0.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('alt-hud');
@@ -1945,6 +1963,15 @@ import './ui.js';
   };
 
   ui.renderFlyHud = function (v, nav) {
+    /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
+       没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
+       因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
+       所以"在 setView 里隐藏"必须配这一道，否则等于没做。 */
+    if (ui.view !== 'map') {
+      var _g0 = document.getElementById('fly-hud');
+      if (_g0) _g0.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('fly-hud');

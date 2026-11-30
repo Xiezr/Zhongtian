@@ -51810,7 +51810,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            三者反解机位高度（见 placeCamera 内三次不动点迭代）。 */
         && /M\.FLY_CAM_DOWN = 22;/.test(src)
         && /M\.FLY_CAM_SKY_K = 0\.28;/.test(src)
-        && /M\.FLY_CAM_UP_MAX = 40;/.test(src)
+        /* v158.86 规则变更：UP_MAX 40 → 200（高空要看得到星球，见 §634③ 注释） */
+        && /M\.FLY_CAM_UP_MAX = 200;/.test(src)
         && !/M\.FLY_CAM_UP\s*=/.test(src)
         && /M\.FLY_CAM_MIX = 0\.3;/.test(src)
         && /M\.FLY_TAKEOFF_T = 2\.4;/.test(src)
@@ -51938,8 +51939,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            下限从**固定 −0.35** 改成**按离地高度动态**——低空仍守住防钻地（≥0.35），
            高空放到 −1.45 可以仰视；上限同时 0.9 → 1.45（≈83°，能绕到机体正上方）。
            ⚠️ 反向守卫保留：不许回到"固定 −0.35 硬闸"（那正是"转不动"的因）。 */
-        && /var _loDyn = -Math\.min\(\(M\.FLY_CAM_OFF_HI == null \? 1\.45 : 1\.45\),/.test(src)
-        && /Math\.max\(0\.35, \(_aglD - 10\) \/ 26\)/.test(src)
+        /* v158.86 规则变更（老板「前不是前后不是后」）：右键上下拖从"改相机偏移
+           camPitchOff（含动态下限 _loDyn）"改成"改机头俯仰 pitchMan"——
+           玩家要的是"我抬头"，不是"画面歪一下再弹回去"。
+           反向守卫：不许再往 camPitchOff 写拖动量。 */
+        && /_fly68\.pitchMan = Math\.max\(-Math\.PI, Math\.min\(Math\.PI,/.test(src)
+        && /_fly68\.levelAt = Date\.now\(\);/.test(src)
+        /* v158.86：`_aglD`（camPitchOff 的动态下限）随拖动段退役 —— 见上一行注释。 */
         && !/M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO/.test(src)
         && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
@@ -53039,7 +53045,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var M = (typeof GAME !== 'undefined' && GAME.map3d) ? GAME.map3d : null;
     return /M\.FLY_CAM_DOWN = 22;/.test(m)
       && /M\.FLY_CAM_SKY_K = 0\.28;/.test(m)
-      && /M\.FLY_CAM_UP_MAX = 40;/.test(m)
+      /* v158.86 规则变更（老板「连我的飞行器都不见了」）：UP_MAX 40 → 200。
+         在这颗 R=300 的星球上，559m 高度看地平线要俯 70°，40m 抬升只换来 57°
+         —— 整颗星球被顶到画面外，只剩黑底。反向守卫：不许写回 40。 */
+      && /M\.FLY_CAM_UP_MAX = 200;/.test(m)
       && /var _downR = 0\.6, _upAuto = _upMax;/.test(m)
       && /_upAuto = Math\.min\(_upMax, _camBack \* Math\.tan\(Math\.min\(1\.30, _downR \+ _theta\)\)\);/.test(m)
       && /var _hd = Math\.acos\(Math\.max\(-0\.999, Math\.min\(1, R \/ \(R \+ _Hc\)\)\)\);/.test(m)
@@ -53132,7 +53141,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _m3d608;
     return /M\.FLY_CAM_OFF_LO = -0\.35;/.test(m)
       && /M\.FLY_CAM_OFF_HI = 1\.45;/.test(m)
-      && /var _loDyn = -Math\.min/.test(m)
+      /* v158.86：俯仰下限 `_loDyn` 随拖动段一起退役（camPitchOff 不再由拖动写），
+         改守"拖动写 pitchMan + 刷新 levelAt"。 */
+      && /_fly68\.pitchMan = Math\.max\(-Math\.PI, Math\.min\(Math\.PI,/.test(m)
+      && /_fly68\.levelAt = Date\.now\(\);/.test(m)
       /* 球面机位：基准半径 + 仰角，两者缺一不可 */
       && /var _baseRad = Math\.sqrt\(_camBack \* _camBack \+ _upAuto \* _upAuto\);/.test(m)
       && /var _baseEl = Math\.atan2\(_upAuto, _camBack\);/.test(m)
@@ -53150,7 +53162,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
          ±0.90 rad → **±π**（翻过顶由 map3d 每圈折回 2π）。 */
       && /F\.PITCH_MAX = Math\.PI;/.test(fc)
       && /F\.PITCH_TAU = 1\.6;/.test(fc)
-      && /var pit = \(pu && pd\) \? 0 : \(pu \? 1 : \(pd \? -1 : 0\)\);/.test(fc)
+      /* v158.86 规则变更（老板「前不是前后不是后」）：W/S 从**俯仰**改回**油门**，
+         俯仰只剩鼠标（右键上下拖）。键盘不再产生 pitch 轴。
+         反向守卫：不许把 `pu/pd`（W/S 抬头低头）写回键盘通道。 */
+      && /return \{ thr: thr, yaw: yaw, pitch: 0 \};/.test(fc)
+      && !/var pit = \(pu && pd\)/.test(fc)
       && /var _pitchIn = _in70\.pitch \|\| 0;/.test(m)
       /* v158.75：夹紧改成"累积 + 每圈折回"（取消 ±0.9 界限） */
       && /fly\.pitchMan = \(fly\.pitchMan \|\| 0\) \+ _pitchIn \* _pr72 \* dt;/.test(m)
@@ -53349,7 +53365,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return m.indexOf('var _force74 = !!(opt && opt.force);') >= 0
       && m.indexOf("M.pickAt(e.target, e.clientX, e.clientY, { force: true });") >= 0
       && m.indexOf('M.cameraOffset = function ()') >= 0
-      && m.indexOf('📷 相机坐标 · 以') >= 0
+      /* v158.86 规则变更（老板「取消这种复杂的坐标系显示，只显示距离即可」）：
+         E/N/U 三轴 → 一行"距飞行器 xx m"。反向守卫：三轴文案不许回来。 */
+      && m.indexOf('📷 相机') >= 0
+      && m.indexOf('距\' + _tgtName') >= 0
+      && m.indexOf('相机坐标 · 以') < 0
       && m.indexOf('M.focusOnFigure = function ()') >= 0
       && us.indexOf('data-action="map-figure"') >= 0
       && us.indexOf('data-action="open-outposts">🚩 前哨') < 0

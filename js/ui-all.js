@@ -8316,6 +8316,30 @@ import './ui.js';
       el.classList.toggle('active', el.dataset.view === v);
     });
     ui.renderView(v);
+    /* ============================================================
+     * v158.86（老板「说了在城内或者打开其他界面的时候，把这个左上角小地图
+     *   只在大地图图上显示。为什么不听？……什么场景应该出现哪些内容没有很好区分开」）
+     * ------------------------------------------------------------
+     * 病根：地图页的 HUD 是**独立浮层**（顶部刻度条 / 右下高度读数 / 飞行面板），
+     *   它们挂在 body 上、由地图循环每帧写 DOM，所以切到别的页时画布没了、
+     *   这三块还浮在那儿（实测切城市页后仍是 display:block / opacity:1）。
+     * 现在按"场景"统一收口：离开 map 页一律 display:none，回来时还原当时的 display
+     *   （记到元素上，不猜 block/flex —— 飞行面板本来该隐藏时也不会被强行点亮）。
+     * ============================================================ */
+    try {
+      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud'];
+      for (var _mi = 0; _mi < _mapOnlyIds.length; _mi++) {
+        var _mel = document.getElementById(_mapOnlyIds[_mi]);
+        if (!_mel) continue;
+        if (v === 'map') {
+          if (_mel._wasDisp != null) { _mel.style.display = _mel._wasDisp; _mel._wasDisp = null; }
+        } else if (_mel.style.display !== 'none') {
+          _mel._wasDisp = (typeof getComputedStyle === 'function')
+            ? getComputedStyle(_mel).display : 'block';
+          _mel.style.display = 'none';
+        }
+      }
+    } catch (_eMH) { }
     /* v158.18（老板「新手玩法」）：切视图即刷任务链提示 —— 新手在城内与地图页之间
        来回时提示要跟着变（城内给「去大世界」入口，大世界里给当前步骤）。 */
     if (ui.renderQuestHint) ui.renderQuestHint();
@@ -17363,6 +17387,15 @@ import './ui.js';
   };
 
   ui.renderAltRuler = function (agl) {
+    /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
+       没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
+       因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
+       所以"在 setView 里隐藏"必须配这一道，否则等于没做。 */
+    if (ui.view !== 'map') {
+      var _g0 = document.getElementById('alt-ruler');
+      if (_g0) _g0.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('alt-ruler');
@@ -17434,6 +17467,15 @@ import './ui.js';
 
   /* 右下角读数（老板第 3 条「相机的高度示意放在右下角」） */
   ui.renderAltHud = function (agl) {
+    /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
+       没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
+       因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
+       所以"在 setView 里隐藏"必须配这一道，否则等于没做。 */
+    if (ui.view !== 'map') {
+      var _g0 = document.getElementById('alt-hud');
+      if (_g0) _g0.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('alt-hud');
@@ -17906,6 +17948,15 @@ import './ui.js';
   };
 
   ui.renderFlyHud = function (v, nav) {
+    /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
+       没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
+       因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
+       所以"在 setView 里隐藏"必须配这一道，否则等于没做。 */
+    if (ui.view !== 'map') {
+      var _g0 = document.getElementById('fly-hud');
+      if (_g0) _g0.style.display = 'none';
+      return null;
+    }
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('fly-hud');

@@ -37,6 +37,30 @@ import './ui.js';
       el.classList.toggle('active', el.dataset.view === v);
     });
     ui.renderView(v);
+    /* ============================================================
+     * v158.86（老板「说了在城内或者打开其他界面的时候，把这个左上角小地图
+     *   只在大地图图上显示。为什么不听？……什么场景应该出现哪些内容没有很好区分开」）
+     * ------------------------------------------------------------
+     * 病根：地图页的 HUD 是**独立浮层**（顶部刻度条 / 右下高度读数 / 飞行面板），
+     *   它们挂在 body 上、由地图循环每帧写 DOM，所以切到别的页时画布没了、
+     *   这三块还浮在那儿（实测切城市页后仍是 display:block / opacity:1）。
+     * 现在按"场景"统一收口：离开 map 页一律 display:none，回来时还原当时的 display
+     *   （记到元素上，不猜 block/flex —— 飞行面板本来该隐藏时也不会被强行点亮）。
+     * ============================================================ */
+    try {
+      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud'];
+      for (var _mi = 0; _mi < _mapOnlyIds.length; _mi++) {
+        var _mel = document.getElementById(_mapOnlyIds[_mi]);
+        if (!_mel) continue;
+        if (v === 'map') {
+          if (_mel._wasDisp != null) { _mel.style.display = _mel._wasDisp; _mel._wasDisp = null; }
+        } else if (_mel.style.display !== 'none') {
+          _mel._wasDisp = (typeof getComputedStyle === 'function')
+            ? getComputedStyle(_mel).display : 'block';
+          _mel.style.display = 'none';
+        }
+      }
+    } catch (_eMH) { }
     /* v158.18（老板「新手玩法」）：切视图即刷任务链提示 —— 新手在城内与地图页之间
        来回时提示要跟着变（城内给「去大世界」入口，大世界里给当前步骤）。 */
     if (ui.renderQuestHint) ui.renderQuestHint();
