@@ -49385,17 +49385,25 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* ⑥ 细节层（P1）：片元级法线扰动 —— 近景颗粒。
        ⚠️ 不能走 three 的 normalMap：球体是 MeshBasicMaterial，normalMap 对它静默失效。
           这条断言钉死"自己采样 + 自己扰动"的形态，防后人改回 normalMap 白做一轮。*/
-    check('§589f 细节层在岗：自采样高度场求梯度（不用 normalMap）· 闸门 uDetail 独立于 uRelief',
+    /* v158.95 规则变更（老板「借鉴人家的地面，差距在哪里」）：
+       采样坐标从**球面 uv**（`uv*120`，在极点汇聚、沿经度拉伸 → 规律斑纹，v157.89 因此默认关掉）
+       换成**世界坐标三平面**（三个轴向平面按法线权重混合）；梯度从"偏移采样 3 次"
+       换成屏幕空间导数 dFdx/dFdy。判据按新形态钉，并反向禁掉 uv 采样回来。 */
+    check('§589f 细节层在岗：三平面高度场 + dFdx 梯度 + albedo 颗粒（不用 normalMap）',
       /uniform sampler2D uDetailTex/.test(mp)
-      && /texture2D\(uDetailTex, vDUv \+ vec2\(_e, 0\.0\)\)/.test(mp)
+      && /texture2D\(uDetailTex, _wp\.yz\)\.r \* _bl\.x/.test(mp)
+      && /float _dhx = dFdx\(_h0\), _dhy = dFdy\(_h0\)/.test(mp)
       && /vec3 _Nd = normalize\(_N0 \+/.test(mp)
       && /M\.setDetail = function/.test(mp)
+      && /M\.DETAIL_M = 0\.55/.test(mp)
+      && /gl_FragColor\.rgb \*= 1\.0 \+ \(_h0 - 0\.5\) \* 2\.0 \* uDetAmp/.test(mp)
+      && !/vDUv/.test(mp)
       /* ⚠️ 反向判据必须按**代码形态**，不能按裸字符串计数 ——
          本文件的注释里就会写「不能走 three 的 normalMap」，按 count===0 判会自己把自己判红
          （本轮首次跑门禁就是这么红的）。这里钉的是「没有任何材质属性真的用了 normalMap」。*/
       && !/\.normalMap\s*=/.test(mp)
       && !/normalMap\s*:/.test(mp),
-      '自采样 + 独立闸门 + normalMap 0 处');
+      '三平面 + dFdx + albedo · uv 0 处 · normalMap 0 处');
 
     /* ⑧ 网点反面证据（v157.89d · 老板截图「有斑纹」）：
        病灶是"384² 非二次幂贴图 + 高 repeat"→ 摩尔纹，以及规整格点被放大成点阵。
@@ -49417,15 +49425,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        换成 **1024² 地面纹理（3.2m 一格 + 世界尺度 uv）** —— 旧图近看是糊块，
        这是"走在空中"的直接成因。判据整条重写（不删不放宽）：
        锁新图 + 新格尺，并**反向禁止**旧的 512 grainC 地表调用复活。 */
-    check('§589i（v158.61 口径）地表层用 1024² 地面纹理 + 3.2m 世界尺度；旧 512 颗粒图退役',
+    /* v158.95 规则变更（老板「借鉴人家的地面」）：格尺 3.2m → **7.0m**。
+       实测 3.2m 一格时，站在地上 5~20m 的视野里同一张纹理重复 3~6 次 →
+       人眼读成"编织网格"（导出纹理本体是自然噪声，问题在重复不在内容）。 */
+    check('§589i（v158.95 口径）地表层用 1024² 地面纹理 + 7.0m 世界尺度；旧 512 颗粒图退役',
       /function makeGroundTex\(\)/.test(mp)
-      && /M\.GROUND_TEX_CELL = 3\.2;/.test(mp)
+      && /M\.GROUND_TEX_CELL = 7\.0;/.test(mp)
       && /var N = 1024;/.test(mp)
       && /var dt = makeGroundTex\(\);/.test(mp)
       && /pmat\.map = makeGroundTex\(\);/.test(mp)
       && !/makeGrainTex\('c'\); dt\.repeat\.set\(28, 28\)/.test(mp)
       && (mp.match(/makeDetailTex\('surf'\)/g) || []).length === 0,
-      '1024² 地面纹理 + 3.2m 格尺 + 旧地表颗粒图退役');
+      '1024² 地面纹理 + 7.0m 格尺 + 旧地表颗粒图退役');
 
     /* ⑩ 球面**不许再挂颜色细节贴图**（老板两张近景截图 · 规则小记号）
        取证：只留球体网格仍在 → 关顶点色仍在 → 关贴图消失 ⇒ 记号来自平铺贴图。
@@ -52340,11 +52351,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      * 顺带修真 bug：`_tickFlight` 的"走路态"早退没包含 `phase==='dock'`，
      *   下机后下一帧把 active 打回 true → 派生判定恒 false → **地表层永远建不起来**。
      * ============================================================ */
-    check('§623⑪（v158.61 口径）1024² 地面纹理 + 平台世界尺度 uv + 接触阴影；dock 早退修复', (function () {
+    /* v158.95：格尺 3.2 → 7.0（理由见 §589i）——判据跟着实现走，不放宽其它项。 */
+    check('§623⑪（v158.95 口径）1024² 地面纹理 + 平台世界尺度 uv + 接触阴影；dock 早退修复', (function () {
       var src = _m3d608;
       /* ① 精细纹理 */
       return /function makeGroundTex\(\)/.test(src)
-        && /M\.GROUND_TEX_CELL = 3\.2;/.test(src)
+        && /M\.GROUND_TEX_CELL = 7\.0;/.test(src)
         && /var N = 1024;/.test(src)
         /* ② 平台 UV（每个顶点都配，含侧壁） */
         && /function _surfPlateGeo\(ci0, t1, t2\)/.test(src)
@@ -52354,7 +52366,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* ③ 两处材质都挂 map */
         && /pmat\.map = makeGroundTex\(\); pmat\.needsUpdate = true;/.test(src)
         && /var dt = makeGroundTex\(\);/.test(src)
-        && /dt\.repeat\.set\(_span \/ \(M\.GROUND_TEX_CELL \|\| 1\.6\)/.test(src)
+        && /dt\.repeat\.set\(_span \/ \(M\.GROUND_TEX_CELL \|\| 2\.6\)/.test(src)
         /* ④ 接触阴影：场景级单例 + billboard 压扁（贴地圆盘在低仰角会压成一条线） */
         && /M\._ensureContactShadow = function \(\)/.test(src)
         && /_cs\.quaternion\.copy\(cam\.quaternion\);/.test(src)

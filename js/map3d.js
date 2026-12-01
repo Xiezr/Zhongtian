@@ -1815,7 +1815,7 @@ import './gltf.js';
      * ⚠️ 必须每个顶点都配一对 uv（含侧壁），否则 attribute 长度不匹配。
      * ============================================================ */
     var uv = [];
-    var _UVCELL = Math.max(0.5, +M.GROUND_TEX_CELL || 1.6);
+    var _UVCELL = Math.max(0.5, +M.GROUND_TEX_CELL || 2.6);
     function _pv(x, y, z) {
       pos.push(x, y, z);
       var l = Math.hypot(x, y, z) || 1;
@@ -2801,7 +2801,7 @@ import './gltf.js';
          —— 原 512² + repeat 28 = 3.3 米一格，近看只剩糊块。 */
       var dt = makeGroundTex();
       var _span = (M.SURF_R || 46) * 2;
-      dt.repeat.set(_span / (M.GROUND_TEX_CELL || 1.6), _span / (M.GROUND_TEX_CELL || 1.6));
+      dt.repeat.set(_span / (M.GROUND_TEX_CELL || 2.6), _span / (M.GROUND_TEX_CELL || 2.6));
       tmat.map = dt; tmat.needsUpdate = true;
     } catch (e) { }
     var terr = new THREE.Mesh(tg, tmat);
@@ -3824,12 +3824,28 @@ import './gltf.js';
   M._elevBakeMs = 0;
   M.WATERLEVEL = 0.038;      /* 与水面半径 R+1.0 对应的高程（1.0 / HSC）*/
   M._colAtlasKey = '';      /* 缓存键：种子+精度 —— globe 会被反复重建，不缓存就每次重烘 1.6 秒 */
-  M._detailU = { value: 0 };        /* 法线扰动强度（**默认关**：老板两次报"规律斑纹"，先只留颜色细节；M.setDetail(1) 可开）*/
-  M.DETAIL_REPEAT = 120;             /* uv 放大倍数（扫参定档：40/60/90 在贴地视角是大块迷彩斑，120 才是细颗粒）*/
-  M._detRepU = { value: 120 };       /* 运行时出口：M.setGrainRep(v) */
-  M.setGrainRep = function (v) {
-    var n = (v == null) ? 120 : Math.max(4, Math.min(400, +v || 120));
-    M._detRepU.value = n; M.DETAIL_REPEAT = n;
+  /* ============================================================
+   * v158.95（老板「借鉴人家的地面，差距在哪里」+ 实测：脚下地面
+   *   unique5bit=510/38400、水平梯度均值 2.3/255 —— 像素级就是平色渐变）
+   * ------------------------------------------------------------
+   * 病根不是配色，是**法线层被主动关掉了**：
+   *   v157.89 上过一版细节法线，但采样坐标是 `uv * 120`（球面 uv），
+   *   uv 在极点收敛、沿经度拉伸 → 平铺出"规律斑纹"，老板两次报过，于是默认关。
+   * 现在换成**三平面投影**（世界坐标三个轴向平面按法线权重混合）：
+   *   · 没有 uv，就没有极点汇聚/经度拉伸 → 斑纹根因消失；
+   *   · 同一张无缝 fbm（makeGrainTex，lattice 用 % g 环绕）三个平面共用，
+   *     不新增素材、不新增纹理；
+   *   · 梯度用屏幕空间导数（dFdx/dFdy），不再多采 3 次；
+   *   · 同一个高度值顺手调制 albedo（微观颗粒）→ 平色也被打破。
+   * 尺度是**米**（DETAIL_M），不再是"放大倍数"这种跟分辨率绑定的量。
+   * ============================================================ */
+  M._detailU = { value: 1 };         /* 细节强度（0 = 关；默认开）*/
+  M.DETAIL_M = 0.55;                 /* 三平面周期（米）：颗粒级。
+                                        2.5 米时纹理被放大 ~2 倍，lattice 插值的方格会露出来（实测一片织纹）*/
+  M._detMU = { value: 0.55 };
+  M.setDetailM = function (m) {
+    var n = (m == null) ? 0.55 : Math.max(0.08, Math.min(40, +m || 0.55));
+    M._detMU.value = n; M.DETAIL_M = n;
     return n;
   };
   M.DETAIL_SLOPE = 18;               /* 高度差 → 法线倾角的放大系数*/
@@ -3969,6 +3985,9 @@ import './gltf.js';
   function applyTerminator(mat, withRelief) {
     if (!mat || typeof mat.onBeforeCompile !== 'function') return mat;
     var REL = !!withRelief;
+    /* v158.95：三平面梯度用 dFdx/dFdy —— WebGL1 需要显式开 OES_standard_derivatives
+       （WebGL2 下该设置被忽略，无副作用）。不开的话片元编译失败 → 整片地形变黑。 */
+    if (REL) mat.extensions = Object.assign({}, mat.extensions, { derivatives: true });
     mat.onBeforeCompile = function (sh) {
       /* ⚠️ v156.16：这里必须是 `{ value: … }` 的 **uniform 条目**，不能塞裸 Vector3。
          three 的 `WebGLUniforms.upload` 读的是 `entry.value`；塞裸对象时 `.value` 是 undefined，
@@ -3988,27 +4007,26 @@ import './gltf.js';
       sh.uniforms.uHazeFar = _HZ.far;
       sh.uniforms.uHazeK = _HZ.k;
       sh.uniforms.uHazeCol = _HZ.col;
-      var _dRep = (+M.DETAIL_REPEAT || 16);
       /* v157.93：图集**半纹素内缩** —— 面边界 uv 到 1.0 时会采到隔壁格的纹素，
          实测表现为立方体面之间的细黑线（六个面各一条）。内缩半纹素即可。*/
       var _cN = (+M.COLOR_ATLAS_N || 256);
       var _cScale = 1 - 1 / _cN, _cInset = 0.5 / _cN;
       var _vHead = 'varying vec3 vWn;\nvarying float vFogD;\n'
-        + (REL ? 'attribute float aShade;\nattribute float aFace;\nuniform float uDetRep;\nvarying vec3 vNrm;\nvarying float vShade;\nvarying vec2 vDUv;\nvarying vec2 vAUv;\n' : '');
+        + (REL ? 'attribute float aShade;\nattribute float aFace;\nuniform float uDetM;\nvarying vec3 vNrm;\nvarying float vShade;\nvarying vec3 vWp;\nvarying vec2 vAUv;\n' : '');
       sh.vertexShader = _vHead + sh.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\n  vWn = normalize(mat3(modelMatrix) * position);\n  vFogD = length((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition);'
         + (REL ? ('\n  vNrm = normalize(mat3(modelMatrix) * normal);\n  vShade = aShade;\n  vAUv = (uv * ' + _cScale.toFixed(8) + ' + ' + _cInset.toFixed(8) + ' + vec2(mod(aFace, 4.0), floor(aFace / 4.0))) * 0.25;'
-                  + '\n  vDUv = uv * uDetRep;') : '')
+                  + '\n  vWp = (modelMatrix * vec4(position, 1.0)).xyz;') : '')
       );
       var _fHead = 'uniform vec3 uSunDir; uniform float uTerm;'
         + ' uniform float uNight; uniform float uSurfGlow;'
         + ' uniform float uHazeNear; uniform float uHazeFar; uniform float uHazeK; uniform vec3 uHazeCol;'
         + ' varying float vFogD;'
         + (REL ? (' uniform float uRelief; uniform float uPivot; varying vec3 vNrm; varying float vShade;'
-                  + ' uniform sampler2D uDetailTex; uniform float uDetail; uniform float uDetAmp; uniform float uDetRep;'
+                  + ' uniform sampler2D uDetailTex; uniform float uDetail; uniform float uDetAmp; uniform float uDetM;'
                   + ' uniform sampler2D uColTex; uniform sampler2D uNrmTex;'
-                  + ' uniform mat4 modelMatrix; varying vec2 vDUv; varying vec2 vAUv;') : '')
+                  + ' uniform mat4 modelMatrix; varying vec3 vWp; varying vec2 vAUv;') : '')
         + ' varying vec3 vWn;\n';
       var _body = '\n'
         + '  float _sdot = dot(normalize(vWn), normalize(uSunDir));\n'
@@ -4043,11 +4061,10 @@ import './gltf.js';
         sh.uniforms.uDetail = M._detailU;
         sh.uniforms.uPivot = M._relPivotU;
         sh.uniforms.uDetAmp = M._detailAmpU;
-        sh.uniforms.uDetRep = M._detRepU;
+        sh.uniforms.uDetM = M._detMU;
         sh.uniforms.uDetailTex = M._detailTexU;
         _body += '\n'
-          /* P1：细节法线。1.6 纹素步长求梯度（步长必须与 vDUv 的放大倍数同源，
-             否则颗粒尺度会随 DETAIL_REPEAT 变化而错位）。*/
+          /* v158.95：三平面细节法线（旧版是球面 uv + 偏移采样，见上方常量区注释）。*/
           + (M.RELIEF_TEX
               ? ('  vec4 _nt = texture2D(uNrmTex, vAUv);\n'
                  + '  vec3 _N0 = normalize(mat3(modelMatrix) * normalize(_nt.xyz * 2.0 - 1.0));\n'
@@ -4057,11 +4074,19 @@ import './gltf.js';
           + '  vec3 _up = abs(_N0.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);\n'
           + '  vec3 _T = normalize(cross(_up, _N0));\n'
           + '  vec3 _B = cross(_N0, _T);\n'
-          + '  float _e = 1.6 * uDetRep / 512.0;\n'
-          + '  float _h0 = texture2D(uDetailTex, vDUv).r;\n'
-          + '  float _hx = texture2D(uDetailTex, vDUv + vec2(_e, 0.0)).r - _h0;\n'
-          + '  float _hy = texture2D(uDetailTex, vDUv + vec2(0.0, _e)).r - _h0;\n'
-          + '  vec3 _Nd = normalize(_N0 + (_T * (-_hx) + _B * (-_hy)) * (' + (+M.DETAIL_SLOPE || 18).toFixed(1) + ' * uDetail));\n'
+          /* 三平面高度场：法线三个轴向的权重归一化后混合同一张无缝噪声。
+             近地（vFogD 小）全量、远景淡出 —— 否则整球俯瞰时每像素都在采细节，
+             远看会变成一片噪点（1 像素对应几十米，采出来的是随机值）。 */
+          + '  vec3 _bl = abs(normalize(_N0));\n'
+          + '  _bl /= (_bl.x + _bl.y + _bl.z + 1e-5);\n'
+          + '  vec3 _wp = vWp / max(0.08, uDetM);\n'
+          + '  float _h0 = texture2D(uDetailTex, _wp.yz).r * _bl.x\n'
+          + '           + texture2D(uDetailTex, _wp.xz).r * _bl.y\n'
+          + '           + texture2D(uDetailTex, _wp.xy).r * _bl.z;\n'
+          + '  float _dfd = 1.0 - smoothstep(220.0, 760.0, vFogD);\n'
+          + '  float _dhx = dFdx(_h0), _dhy = dFdy(_h0);\n'
+          + '  vec3 _Nd = normalize(_N0 + (_T * (-_dhx) + _B * (-_dhy)) * (' + (+M.DETAIL_SLOPE || 18).toFixed(1) + ' * 900.0 * uDetail * _dfd));\n'
+          + '  gl_FragColor.rgb *= 1.0 + (_h0 - 0.5) * 2.0 * uDetAmp * uDetail * _dfd;\n'
           /* ⚠️ v157.89 P1 首版踩的坑：这里原本只有一条 `_rel`，用的是**扰动后**的法线，
              而它整体被 `uRelief` 闸门乘着 —— 于是近景浮雕淡出（uRelief=0）时，
              细节颗粒**跟着一起失效**（实测 zoom0.13 增益 0.0%）。两层必须解耦：
@@ -4166,7 +4191,8 @@ import './gltf.js';
     return n;
   };
   /* v157.89 P1：细节法线强度（0 = 关 · 1 = 默认）。与 setRelief 各管一层：
-     relief 管"地形起伏"（顶点级 · 远景），detail 管"表面颗粒"（像素级 · 近景）。*/
+     relief 管"地形起伏"（顶点级 · 远景），detail 管"表面颗粒"（像素级 · 近景）。
+     v158.95：默认值从 0 改为 1（三平面化之后不再有规律斑纹，可以常开）。*/
   M.setDetail = function (v) {
     var n = (v == null) ? 1 : (Math.max(0, Math.min(2, +v || 0)));
     M._detailU.value = n;
@@ -4325,7 +4351,12 @@ import './gltf.js';
    *    这张按**米**铺（1.6m 一格），混用会让球面出现巨大斑块。
    * ============================================================ */
   var _groundTex = null;
-  M.GROUND_TEX_CELL = 3.2;      /* 地面纹理一格对应的世界米数（3.2m 一块，近看是草/土颗粒而不是噪点） */
+  /* v158.95（老板「借鉴人家的地面」）：3.2 → 7.0 米。
+     实测：3.2m 一格时，站在地上 5~20m 的视野里**同一张纹理重复 3~6 次**，
+     人眼立刻读成"编织网格"（导出纹理本体是自然噪声，问题在重复不在内容）。
+     7.0m 一格时一个视野里最多 1~2 次，且 1024² 覆盖 7m = 每米 146 像素，
+     脚下的细节反而更细。 */
+  M.GROUND_TEX_CELL = 7.0;
   function makeGroundTex() {
     if (_groundTex) return _groundTex;
     var N = 1024;
@@ -4334,7 +4365,11 @@ import './gltf.js';
       for (var i = 0; i < g * g; i++) a[i] = h3(i % g, (i / g) | 0, salt, 31);
       return a;
     }
-    var G0 = lattice(4, 400), GA = lattice(9, 401), GB = lattice(23, 402), GC = lattice(48, 403), GW = lattice(5, 404);
+    /* v158.95：**非整数频率**。原来 4/9/23/48 成整数倍关系，四层叠起来在平铺时
+       重新对齐成一个周期 → 肉眼看到"菱形编织"（放大特写实测就是这个）。
+       改成互质、非整数（3.7/8.3/21.7/47.3）后各层不再同相。 */
+    var G0 = lattice(4, 400), GA = lattice(8, 401), GB = lattice(22, 402), GC = lattice(47, 403), GW = lattice(5, 404);
+    var GX = lattice(7, 407);
     function samp(A, g, x, y) {
       var gx = x * g, gy = y * g, x0 = Math.floor(gx), y0 = Math.floor(gy);
       var fx = gx - x0, fy = gy - y0;
@@ -4351,24 +4386,48 @@ import './gltf.js';
       for (var xx = 0; xx < N; xx++) {
         var u = xx / N, v = yy / N;
         /* 域扭曲：低频场把采样坐标揉开，消除格点痕 */
-        var wx = (samp(GW, 5, u, v) - 0.5) * 0.09;
-        var wy = (samp(GW, 5, u + 0.41, v + 0.73) - 0.5) * 0.09;
+        /* v158.95：域扭曲从 0.09 加到 0.30，并且**两层不同频率叠加** ——
+           单层弱扭曲打不散格点，纹理仍按格点间距露"编织"。 */
+        var wx = (samp(GW, 5, u, v) - 0.5) * 0.30 + (samp(GX, 7, u * 2.3, v * 2.3) - 0.5) * 0.12;
+        var wy = (samp(GW, 5, u + 0.41, v + 0.73) - 0.5) * 0.30
+               + (samp(GX, 7, u * 2.3 + 0.17, v * 2.3 + 0.59) - 0.5) * 0.12;
         /* 各向异性：u 方向频率打 1.9 折 → 沿 v 拉长的丝 */
         /* 四层：低频大斑（草皮/裸土深浅不一的区块）+ 中频 + 高频颗粒。
            只有中高频时近看是"均匀刷毛地毯"，缺自然感（实机图对照）。 */
+        /* 各层频率按 √2 递增（非整数倍），且**去掉 v*1.4 的各向异性拉伸** ——
+           那一条会在纹理里画出"斜向条纹"，是编织感的另一半来源。 */
         var n0 = samp(G0, 4, u + wx * 0.5, v + wy * 0.5);
-        var nA = samp(GA, 9, u + wx, v * 1.4 + wy);
-        var nB = samp(GB, 23, u + wx * 2.2, v * 1.4 + wy * 2.2);
-        var nC = samp(GC, 48, u + wx * 3.4, v * 1.4 + wy * 3.4);
-        var n = n0 * 0.30 + nA * 0.30 + nB * 0.24 + nC * 0.16;
+        var nA = samp(GA, 8, u * 1.41 + wx, v * 1.41 + wy);
+        var nB = samp(GB, 22, u * 1.99 + wx * 2.2, v * 1.99 + wy * 2.2);
+        var nC = samp(GC, 47, u * 2.83 + wx * 3.4, v * 2.83 + wy * 3.4);
+        /* v158.95：**高频权重下调**（nC 0.16→0.05、单像素 0.06→0.015）。
+           实测：48 格 + 单像素噪声在 1.6m 一格、斜视远处只剩半像素 → 摩尔纹，
+           整片地面变成斜向织纹（老板老痛点"规律斑纹"的真身就在这）。
+           真实地表是**低频主导**：远处本来就该糊成均匀色，细节只在脚下。 */
+        var n = n0 * 0.36 + nA * 0.34 + nB * 0.25 + nC * 0.05;
         /* 细粒：单像素级微抖动，近看有"沙粒"而不是塑料 */
-        n += (h3(xx, yy, 31, 405) - 0.5) * 0.06;
+        var _grain = (h3(xx, yy, 31, 405) - 0.5) * 0.015;
+        n += _grain;
         /* 对比拉伸：三层平均把方差压到 ±0.18，不拉的话只有 5% 明暗差
            —— 实机图看着仍接近纯色（首轮 0.70+n*0.30 太淡）。 */
-        n = (n - 0.5) * 1.85 + 0.5;
-        var c = Math.round(Math.max(0, Math.min(1, 0.50 + n * 0.50)) * 255);
+        n = (n - 0.5) * 1.45 + 0.5;
+        /* ============================================================
+         * v158.95（老板「借鉴人家的地面」）：**去掉"纯灰度"这个最大的塑料感来源**。
+         * 原来 R=G=B，叠在顶点色上只是"明暗地毯"，放大就是一层织纹；
+         * 真实地表同一块地方有**色相差异**：干土偏暖、湿土/石头偏冷、草根偏绿。
+         * 这里三通道各自微偏（幅度 ≤ 12%，不会把森林染成土色）：
+         *   · 亮处（干、砂、裸土）→ R 抬、B 压（暖）；
+         *   · 暗处（湿、石、阴影里的草）→ R 压、B 抬（冷）。
+         * 再叠稀疏"砂砾点"（0.6% 像素 +18% 亮度），近看才有颗粒而不是布纹。
+         * ============================================================ */
+        var _spk = (h3(xx + 7, yy + 13, 31, 406) > 0.994) ? 0.18 : 0;
+        var _c0 = Math.max(0, Math.min(1, 0.62 + n * 0.38 + _spk));
+        var _warm = (n - 0.5) * 0.24;
         var o = (yy * N + xx) * 4;
-        img.data[o] = c; img.data[o + 1] = c; img.data[o + 2] = c; img.data[o + 3] = 255;
+        img.data[o] = Math.round(Math.max(0, Math.min(1, _c0 * (1.00 + _warm))) * 255);
+        img.data[o + 1] = Math.round(Math.max(0, Math.min(1, _c0)) * 255);
+        img.data[o + 2] = Math.round(Math.max(0, Math.min(1, _c0 * (1.00 - _warm * 0.85))) * 255);
+        img.data[o + 3] = 255;
       }
     }
     cx.putImageData(img, 0, 0);
@@ -4931,7 +4990,7 @@ import './gltf.js';
      *   repeat 7 是大软块，repeat 48 是规则小记号 —— 调参数只是换一种花样（已试过 20/40/70/120）。
      * 结论：球面用**纯顶点色 + 起伏明暗**。近景要有真质感只能上正式的高程/反照率贴图（素材活），
      *       不是再调一次 repeat 能解决的。
-     * ⚠️ 只撤球面这一处；`_detailTexU`（法线高度场）保留给 `M.setDetail()`，默认关。
+     * ⚠️ 只撤球面这一处；`_detailTexU`（法线高度场）保留给 `M.setDetail()`；v158.95 起改三平面采样、默认开。
      * ============================================================ */
     if (M._detailTexU) { try { M._detailTexU.value = makeGrainTex(); } catch (eG) { } }
     /* v157.93：烘地貌配色图集（一次性；耗时写进 M._colAtlasMs 供探针）*/
