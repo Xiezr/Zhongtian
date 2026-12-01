@@ -40342,7 +40342,12 @@ if (GAME.reg) {
      固定 140m 的问题（实机 v15872-C 抓出）：最近的城在 1km 外，图上什么都没有；
      而固定 1km 又会让脚边的飞船挤成中心一个点。所以让量程自己找。 */
   MM.RANGE = { walk: 140, fly: 420, space: 0 };
-  MM.RANGE_MIN = { walk: 120, fly: 240 };
+  /* v160.2（老板第 5 条「左上角的地图实现没看到有什么改善」）：
+     下限 120/240 → **260/300**。病根：量程 = 最近目标 ×1.7，
+     而出生点旁边就有城（3m）和产地（十几米）→ 量程被压到 120m，
+     整张图上所有点挤在中心 20px 内、外面一大片空 —— 读起来"什么都没有"。
+     抬高下限后点散开，才看得出"谁在左、谁在前"。 */
+  MM.RANGE_MIN = { walk: 260, fly: 300 };
   MM.RANGE_MAX = { walk: 1600, fly: 3200 };
   MM.MAX_BLIPS = 28;       /* 同屏最多 28 个 —— 再多就看不清谁是谁 */
   /* ============================================================
@@ -40580,16 +40585,35 @@ if (GAME.reg) {
         rel: MM.relOf(p0.bearing, heading) });
       if (p0.dist < near) near = p0.dist;
     }
-    /* 量程：最近地点 × 1.7，夹在 [MIN, MAX]；没有地点就用默认 */
+    /* ============================================================
+     * v160.2（老板第 5 条「左上角的地图实现没看到有什么改善」）
+     * ------------------------------------------------------------
+     * 旧版量程 = **最近**目标 × 1.7。
+     * 病根：出生点脚下就有一座城（3m）+ 几个产地（十几米）→ 量程被压到 120m，
+     *   而"真正想知道的东西"（别的城、营地、奇观）都在几百米外，
+     *   全被 `dist <= range` 过滤掉 —— 图上永远只有中心一小撮点，外面一大片空。
+     * 现在取 **第 3 近** × 2.2（跳过脚下那几个贴身目标），
+     *   这样量程由"周围一圈真正的地点"决定，而不是由"脚边的东西"决定。
+     * ============================================================ */
     var kmin = (mode === 'fly') ? MM.RANGE_MIN.fly : MM.RANGE_MIN.walk;
     var kmax = (mode === 'fly') ? MM.RANGE_MAX.fly : MM.RANGE_MAX.walk;
     var range = (mode === 'fly') ? MM.RANGE.fly : MM.RANGE.walk;
-    if (isFinite(near)) range = Math.max(kmin, Math.min(kmax, near * 1.7));
-    out.range = Math.round(range);
-    var list = [];
-    for (var i1 = 0; i1 < raw.length; i1++) {
-      if (raw[i1].dist <= range) list.push(raw[i1]);
+    if (raw.length) {
+      var _ds = raw.map(function (r) { return r.dist; }).sort(function (a, b) { return a - b; });
+      /* 取「第 3 近 × 2.2」与「p70」的较大者：
+         · 第 3 近 —— 跳过脚下那几个贴身目标（城就在 3m，否则量程被压成 0）；
+         · p70 —— 保证**大部分目标真的落在盘内**，而不是全挤进中心几个像素。 */
+      var _pick = _ds[Math.min(2, _ds.length - 1)] * 2.2;
+      var _p70 = _ds[Math.min(_ds.length - 1, Math.floor(_ds.length * 0.7))];
+      var _r2 = Math.max(_pick, _p70 * 1.12);
+      if (isFinite(_r2) && _r2 > 0) range = Math.max(kmin, Math.min(kmax, _r2));
     }
+    out.range = Math.round(range);
+    /* v160.2：**不再丢弃量程外的目标** —— 贴边显示（渲染层 kk clamp 到 1 并画成小三角）。
+       旧版 `dist <= range` 直接过滤，于是"最近的城就在脚下、其它城全在 260m 外"
+       的场合，图上永远只有中心一小撮点，外面一大片空。 */
+    raw.sort(function (a, b) { return a.dist - b.dist; });
+    var list = raw.slice(0, MM.MAX_BLIPS);
     /* 飞船（步行时）/ 人物（飞行时）：只画"另一个"。
        ⚠️ 它不参与量程（贴身目标会把量程压到 120m，城就全出画了）。 */
     if (opt.otherDir && opt.otherDir.length === 3) {

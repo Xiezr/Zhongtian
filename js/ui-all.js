@@ -17915,7 +17915,7 @@ import './ui.js';
      * ============================================================ */
     var _lv = (ui.mapLevel ? ui.mapLevel() : 1) | 0;   /* v158.75：唯一读数出口 */
     var _big = _lv >= 2;
-    var _S = _big ? 512 : 168;
+    var _S = _big ? 512 : 204;   /* v160.2：168 → 204（矢量放大，仍清晰；老板「没看到改善」）*/
     var _r = ui._mapRect ? ui._mapRect() : null;
     if (!data || _lv <= 0 || (ui.modalVisible && ui.modalVisible())) {
       el.style.display = 'none';
@@ -17991,17 +17991,69 @@ import './ui.js';
 
     var svg = '<svg width="' + _S + '" height="' + _S + '" viewBox="0 0 168 168" '
       + 'style="display:block;">';
-    /* 底盘 */
-    svg += '<circle cx="84" cy="84" r="' + R + '" fill="rgba(8,14,22,.92)" '
-      + 'stroke="rgba(90,160,220,.55)" stroke-width="1"/>';
-    svg += '<circle cx="84" cy="84" r="' + (R * 0.34).toFixed(1) + '" fill="none" stroke="rgba(90,160,220,.22)"/>';
-    svg += '<circle cx="84" cy="84" r="' + (R * 0.67).toFixed(1) + '" fill="none" stroke="rgba(90,160,220,.22)"/>';
-    /* 十字准线 */
-    svg += '<line x1="84" y1="' + (84 - R) + '" x2="84" y2="' + (84 + R) + '" stroke="rgba(90,160,220,.14)"/>';
-    svg += '<line x1="' + (84 - R) + '" y1="84" x2="' + (84 + R) + '" y2="84" stroke="rgba(90,160,220,.14)"/>';
+    /* ============================================================
+     * v160.2（老板第 5 条「左上角的地图实现没看到有什么改善」+ 遗留 7.1
+     *   「以飞行器为中心的球形示意 + 经纬线 + 星系方向点」）
+     * ------------------------------------------------------------
+     * 旧版是"两个同心圆 + 一个十字"—— 读起来是罗盘，不是球；
+     *   玩家看不出"我在这颗球的哪个位置、旁边有什么"。
+     * 现在三件事让它变成**球面示意**（等距方位投影，2D 表现球面最可读的一种）：
+     *   ① 径向明暗：中心受光、边缘压暗 + 一圈外缘高光 → 读成"球"而不是"圆盘"；
+     *   ② 经纬网：3 条纬线（同心圆）+ 6 条经线（随朝向旋转，上=前方）；
+     *   ③ 前方视野扇区（±26°）：一眼知道"我朝哪、什么在我视野里"。
+     * 距离环上标米数（量程 / 2/3 / 1/3），不然"点在外圈"没有尺度感。
+     * ============================================================ */
+    /* ⚠️ 地图的口径是「上 = 前方」——`rel` 在数据层已经把目标转到相对前方，
+       所以经纬网/扇区**不随 heading 旋转**（首版多转了一次，扇区歪到左上）。
+       heading 只在"前"字标记上有意义，这里固定朝上。 */
+    var _hd = 0;
+    svg += '<defs>'
+      + '<radialGradient id="mmBall" cx="46%" cy="38%" r="66%">'
+      + '<stop offset="0%" stop-color="rgba(52,88,124,.96)"/>'
+      + '<stop offset="58%" stop-color="rgba(20,36,54,.96)"/>'
+      + '<stop offset="100%" stop-color="rgba(7,11,17,.98)"/>'
+      + '</radialGradient>'
+      + '<linearGradient id="mmRim" x1="0" y1="0" x2="0" y2="1">'
+      + '<stop offset="0%" stop-color="rgba(150,215,255,.75)"/>'
+      + '<stop offset="55%" stop-color="rgba(90,160,220,.22)"/>'
+      + '<stop offset="100%" stop-color="rgba(150,215,255,.55)"/>'
+      + '</linearGradient>'
+      + '</defs>';
+    /* ① 球体 */
+    svg += '<circle cx="84" cy="84" r="' + R + '" fill="url(#mmBall)"/>';
+    /* ② 经纬网 */
+    var _lat = [0.34, 0.67];
+    for (var _li = 0; _li < _lat.length; _li++) {
+      svg += '<circle cx="84" cy="84" r="' + (R * _lat[_li]).toFixed(1)
+        + '" fill="none" stroke="rgba(120,185,235,.16)" stroke-width=".8"/>';
+    }
+    for (var _mi = 0; _mi < 6; _mi++) {
+      /* 经线：从中心辐射到球缘，随 heading 旋转（上=前方） */
+      var _ma = _hd + _mi * Math.PI / 3;
+      var _mx = 84 + Math.sin(_ma) * R, _my = 84 - Math.cos(_ma) * R;
+      svg += '<line x1="84" y1="84" x2="' + _mx.toFixed(1) + '" y2="' + _my.toFixed(1)
+        + '" stroke="rgba(120,185,235,.13)" stroke-width=".8"/>';
+    }
+    /* ③ 前方视野扇区（±26°） */
+    var _fw0 = -_hd - 26 * Math.PI / 180, _fw1 = -_hd + 26 * Math.PI / 180;
+    svg += '<path d="M84 84 L' + (84 + Math.sin(_hd - 0.4538) * R).toFixed(1)
+      + ' ' + (84 - Math.cos(_hd - 0.4538) * R).toFixed(1)
+      + ' A' + R + ' ' + R + ' 0 0 1 ' + (84 + Math.sin(_hd + 0.4538) * R).toFixed(1)
+      + ' ' + (84 - Math.cos(_hd + 0.4538) * R).toFixed(1) + ' Z" '
+      + 'fill="rgba(127,227,255,.10)" stroke="none"/>';
+    /* 外缘高光（"球"的最后一道暗示） */
+    svg += '<circle cx="84" cy="84" r="' + R + '" fill="none" stroke="url(#mmRim)" stroke-width="1.6"/>';
+    svg += '<ellipse cx="70" cy="46" rx="26" ry="15" fill="rgba(255,255,255,.05)"/>';
     /* 顶部"前"标记 */
-    svg += '<text x="84" y="17" text-anchor="middle" font-size="9" fill="rgba(143,216,255,.75)" '
+    svg += '<text x="84" y="15" text-anchor="middle" font-size="9" fill="rgba(143,216,255,.8)" '
       + 'font-weight="700">前</text>';
+    /* 距离环标注（量程 / 2/3）—— 没有数字的"外圈"没有尺度感 */
+    if (data.range) {
+      svg += '<text x="' + (84 + R * 0.67 * 0.72).toFixed(1) + '" y="' + (84 - R * 0.67 + 8).toFixed(1)
+        + '" font-size="7" fill="rgba(150,200,235,.55)">' + Math.round(data.range * 0.67) + 'm</text>';
+      svg += '<text x="' + (84 + R * 0.95 * 0.62).toFixed(1) + '" y="' + (84 - R * 0.95 + 8).toFixed(1)
+        + '" font-size="7" fill="rgba(150,200,235,.55)">' + Math.round(data.range) + 'm</text>';
+    }
 
     if (mode === 'space') {
       /* 太空：星球盘（大小随高度收缩）+ 中心飞船 */
@@ -18076,7 +18128,14 @@ import './ui.js';
       line2 = ui._altMiniLine(ro.range, ro.alt);
     } else {
       line1 = '步行 · ' + Math.round(ro.spd || 0) + ' m/s';
-      line2 = '';
+      /* v160.2：步行也要有"旁边有什么"—— 取最近的那个 blip，报类型 + 距离 */
+      var _nb = null;
+      for (var _bi2 = 0; _bi2 < blips.length; _bi2++) {
+        /* 站在目标格上时 dist≈0 —— 报"资源建筑 0m"没意义，跳过贴身的 */
+        if (!isFinite(blips[_bi2].dist) || blips[_bi2].dist < 3) continue;
+        if (!_nb || blips[_bi2].dist < _nb.dist) _nb = blips[_bi2];
+      }
+      line2 = _nb ? ((icons[_nb.kind] && icons[_nb.kind].label) || '目标') + ' ' + Math.round(_nb.dist) + ' m' : '';
     }
     el.innerHTML = (_big
       ? ('<div style="font-size:13px;font-weight:800;color:#9fe8ff;padding:2px 6px 4px;">'

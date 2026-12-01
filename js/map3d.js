@@ -8640,8 +8640,15 @@ import './gltf.js';
         try { if (M._shipMesh.geometry) M._shipMesh.geometry.dispose(); } catch (eD1) { }
         M._shipMesh.geometry = geo;
         try { if (M._shipMesh.material) M._shipMesh.material.dispose(); } catch (eD2) { }
+        /* ⛔ v160.3 修（老板「相比飞船也是（透明的）」）：材质原本是
+           `color:0xb8c8d6, emissive:0x1a2c38` —— 只取几何、不取贴图，
+           夜里/背光面**只剩 emissive(26,44,56)**，整艘舰几乎纯黑剪影，
+           加上 FrontSide 单面，观感就是"一个黑色的洞/一层透明壳"。
+           实测夜面：舰体像素亮度 ≈ 26~56，与背景天空差不到 20。
+           现在：① emissive 提到 (64,88,106)——夜面也能读出机形与翼展；
+                 ② DoubleSide —— 薄壳模型从内侧看不再穿透（穿透=像透明）。 */
         M._shipMesh.material = new THREE.MeshLambertMaterial({
-          color: 0xb8c8d6, emissive: 0x1a2c38
+          color: 0xdce9f4, emissive: 0x40586a, side: THREE.DoubleSide
         });
         M._shipEngine.position.set(0, 0, 0);
       }
@@ -14352,7 +14359,18 @@ import './gltf.js';
     var c = _tileCells && _tileCells[ci];
     if (!c || !c.dir) return false;
     var d = c.dir;
-    var rr = R + Math.max(0, sphElev(d)) * HSC + 0.55;
+    /* ⛔ v160.3 修（老板「地图中有人物存在，但是透明的」）：旧口径是
+       `R + sphElev(d)*HSC + 0.55` —— 按**自然地形**落位再加"半个身位"，
+       而玩家踩的是**砖顶**（R + 砖高 + SURF_PLIFT）。实测城格 23239：
+         figureR = 309.869 ｜ surfTopR = 310.400 ｜ **delta = −0.531m**
+       → 人整个沉到地表层网格下面（方块人只有 0.6m 高，半个头在地表色里），
+       而地表层在 40~70m 高度区间本身就是半透明的（op≈0.67），
+       于是"人还在、但看上去是透明的"。
+       现在与 placeFigureAtDir / 相机 / 放置共用 M.surfTopAt（可站立表面唯一出口），
+       +0.02 只做抗 z-fighting 余量。 */
+    var _top0 = 0;
+    try { _top0 = M.surfTopAt(d) || 0; } catch (ePF) { _top0 = 0; }
+    var rr = (_top0 || (R + Math.max(0, sphElev(d)) * HSC)) + 0.02;
     g.position.set(d[0] * rr, d[1] * rr, d[2] * rr);
     /* v156.19：姿态统一走 surfaceQuat（+Y→径向，转身绕**局部**竖轴）。
        原来这里用 g.rotateY() 其实是对的（局部轴），但两处写法不一容易再踩坑，
