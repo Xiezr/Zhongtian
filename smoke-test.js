@@ -53126,9 +53126,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var um = _um608;
     return /GAME\.minimap = MM;/.test(mm)
       && (mm.match(/shape: '/g) || []).length >= 8          /* 图标形状登记 ≥8 */
-      && /MM\.RANGE_MIN = \{ walk: 120, fly: 240 \};/.test(mm)
+      /* v160.2 规则变更（老板「左上角的地图没看到改善」）：量程下限 120/240 → 260/300
+         —— 出生点旁的城只有 3m，量程被压到 120m，所有点挤在中心。 */
+      && /MM\.RANGE_MIN = \{ walk: 260, fly: 300 \};/.test(mm)
       && /MM\.RANGE_MAX = \{ walk: 1600, fly: 3200 \};/.test(mm)
-      && /range = Math\.max\(kmin, Math\.min\(kmax, near \* 1\.7\)\);/.test(mm)
+      /* v160.2：量程算法从「最近×1.7」改成「第 3 近×2.2 与 p70×1.12 取大」 */
+      && /var _pick = _ds\[Math\.min\(2, _ds\.length - 1\)\] \* 2\.2;/.test(mm)
+      && /var _r2 = Math\.max\(_pick, _p70 \* 1\.12\);/.test(mm)
       && /MM\.MAX_BLIPS = 28;/.test(mm)
       && /MM\.BLIP_MIN_PX = 8;/.test(mm)
       /* 数据 → 画面只有一条路：ui.renderMinimap，调用点在 placeCamera 之后的循环里 */
@@ -53474,7 +53478,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && um.indexOf('ui.MAP_LEVELS = 3;') >= 0
       && um.indexOf("ui._mapLevel = ((ui._mapLevel == null ? 1 : ui._mapLevel) + 1) % ui.MAP_LEVELS;") >= 0
       && um.indexOf('var _lv = (ui.mapLevel ? ui.mapLevel() : 1) | 0;') >= 0
-      && um.indexOf('var _S = _big ? 512 : 168;') >= 0
+      /* v160.2：小地图 168 → 204（矢量放大，老板「没看到改善」） */
+      && um.indexOf('var _S = _big ? 512 : 204;') >= 0
       && mn.indexOf("if (e.code === 'KeyM' && !e.repeat && ui.view === 'map'") >= 0
       && mn.indexOf('ui.cycleMapLevel();') >= 0;
   })(), 'cycleMapLevel · MAP_LEVELS 3 · KeyM');
@@ -54173,6 +54178,32 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var probe = /Δagl S1\(纯转向\)/.test(pr) && /等高度真正稳定/.test(pr);
     return plant && probe;
   })(), 'altLock 单出口 · 定高锁离地 · 三处重置 · p_v15898');
+
+  /* ============================================================
+   * §663 v160.2 小地图改成球面示意（老板第 5 条「没看到改善」+ 遗留 7.1）
+   * ------------------------------------------------------------
+   * 旧版是"两个同心圆 + 一个十字"——读起来是罗盘，不是球；而且
+   *   `dist <= range` 直接过滤，于是"城就在脚下 3m、其它城在 300m 外"的场合，
+   *   图上永远只有中心一小撮点、外面一大片空。
+   * 现在：径向明暗（读成球）+ 3 纬 6 经 + 前方视野扇区 + 距离环标米数；
+   *   量程取「第 3 近×2.2 与 p70×1.12 的较大者」；量程外的目标**贴边**显示。
+   * ============================================================ */
+  check('§663 小地图 = 球面示意（经纬网/视野扇区）+ 量程不被贴身目标压死', (function () {
+    var ui = _r608('js/ui-mapui.js'), mm = _r608('js/minimap.js');
+    return /radialGradient id="mmBall"/.test(ui)
+      && /stop-color="rgba\(52,88,124,\.96\)"/.test(ui)              /* 中心受光 */
+      && /for \(var _mi = 0; _mi < 6; _mi\+\+\)/.test(ui)             /* 6 条经线 */
+      && /_hd \+ _mi \* Math\.PI \/ 3/.test(ui)
+      && /var _lat = \[0\.34, 0\.67\];/.test(ui)                     /* 2 条纬线 */
+      /* 前方视野扇区（±26° = 0.4538 rad） */
+      && /Math\.sin\(_hd - 0\.4538\)/.test(ui) && /Math\.sin\(_hd \+ 0\.4538\)/.test(ui)
+      /* 地图口径「上=前方」：经纬网/扇区不随 heading 转 */
+      && /var _hd = 0;/.test(ui)
+      && /var _r2 = Math\.max\(_pick, _p70 \* 1\.12\);/.test(mm)
+      /* 反向：不许再按 `dist <= range` 丢目标 */
+      && !/if \(raw\[i1\]\.dist <= range\) list\.push\(raw\[i1\]\);/.test(mm)
+      && /var list = raw\.slice\(0, MM\.MAX_BLIPS\);/.test(mm);
+  })(), '径向明暗 · 3 纬 6 经 · ±26° 扇区 · 量程 p70 · 量程外贴边');
 
   /* ============================================================
    * §662 v160.1 地面七层的 ②③④（老板第 7.4 条差距表）
