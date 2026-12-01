@@ -8383,7 +8383,12 @@
      §623④ 改为反向断言禁止复活。 */
   M._fly = { v: 0, pos: null, head: null, vel: null, up: null, active: false,
              climb: 0,
-             aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,
+             /* v158.97（老板「屏幕上没有飞行器」的第二个根）：默认相位是 **dock（停机坪）**。
+                原来写 'cruise' —— 进地图后 `_tickFlight` 的走路态分支只认 `M._surf || FOLLOW || dock`，
+                没进地表、又没开跟随时三个条件都不成立 → 它按"在巡航"继续跑，
+                `_commitFlight` 顺手把 active 置真 → **玩家没登机，飞行器自己飞到 500 多米高空**，
+                相机还在原地（实测 INIT phase=cruise / 2 秒后 active=true · agl=552 · 相机距机 97m）。 */
+             aim: null, aimPitch: null, phase: 'dock', phaseT: 0,
              launchHead: null, landR0: null, landHead: null,
              pitch: 0, sink: 0, holdR: null, camTail: null,
              /* v158.63：转向角速度（惯性）/ 竖直速率（低空高度保持）/
@@ -9115,6 +9120,30 @@
      *   球面图集上（纯色地块），看起来就是"走在空中"。
      * ============================================================ */
     if (M._surf || M.FOLLOW || fly.phase === 'dock') {
+      /* ============================================================
+       * v158.97：停放态也要有一个**地面位置**。
+       * ------------------------------------------------------------
+       * 上一版默认相位改成 dock 之后暴露出来的洞：pos 的初始化只写在
+       * "飞行态"分支里（用相机方向 × 轨道距离 870m），dock 走的是本分支、
+       * 直接 return —— 于是 pos 恒为 null，机体根本画不出来。
+       * 落位口径：玩家脚下；人物还没就位时取相机方向投影到地表（R+地面高+1.6m）。
+       * ============================================================ */
+      if (!fly.pos) {
+        var _ppk = (M.playerPose ? M.playerPose() : null);
+        var _u0 = (_ppk && _ppk.dir) ? _ppk.dir : (camO.dir || [0, 1, 0]);
+        var _v0 = new THREE.Vector3(_u0[0], _u0[1], _u0[2]);
+        if (_v0.lengthSq() < 1e-8) _v0.set(0, 1, 0);
+        _v0.normalize();
+        var _gh0 = M._groundAtUnit ? (M._groundAtUnit([_v0.x, _v0.y, _v0.z]) || 0) : 0;
+        var _r0 = R + _gh0 + 1.6;
+        fly.pos = [_v0.x * _r0, _v0.y * _r0, _v0.z * _r0];
+        var _t0 = new THREE.Vector3(0, 1, 0).cross(_v0);
+        if (_t0.lengthSq() < 1e-6) _t0.set(1, 0, 0);
+        _t0.normalize();
+        fly.head = [_t0.x, _t0.y, _t0.z];
+        fly.vel = [_t0.x, _t0.y, _t0.z];
+        fly.up = [_v0.x, _v0.y, _v0.z];
+      }
       if (fly.v) { fly.v = 0; fly.vt = 0; }
       if (fly.active) fly.active = false;
       if (fly.aim) fly.aim = null;                       /* v158.56：鼠标指示随飞行态作废 */

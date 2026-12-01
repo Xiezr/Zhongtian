@@ -51845,7 +51845,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.57：_fly 新增 aimPitch（俯仰锁定）/pitch/sink/holdR，
            初始化行因此变成 `aim: null, aimPitch: null, phase: ...` —— 断言跟着对齐。
            v158.63：autoLand 随自动着陆退役，补 turnRate/altRate/lowOn/parkWant/landHint。 */
-        && /aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,/.test(src)
+        /* v158.97 规则变更（老板「屏幕上没有飞行器」）：初始相位 cruise → **dock**。
+           写死 cruise 会让"没进地表、又没开跟随"的场合按巡航跑，_commitFlight
+           顺手把 active 置真 —— 玩家没登机，飞行器自己飞到 500 多米高空。 */
+        && /aim: null, aimPitch: null, phase: 'dock', phaseT: 0,/.test(src)
         && /pitch: 0, sink: 0, holdR: null, camTail: null,/.test(src)
         && /takeoffR0: null, parkWant: null, turnRate: 0, altRate: 0, lowOn: 0,/.test(src)
         /* v158.68：分区 / 档位 / 进入大气层窗口 / 地形配平 / 相机环绕 / 导航 */
@@ -54129,6 +54132,28 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /陡上坡（背后是坡）/.test(pr) && /unit\.up\.v > unit\.flat\.v \+ 1\.0/.test(pr)
       && /v15867-A-uphill\.png/.test(pr);
   })(), 'p_surf_v15867 · 14 项');
+
+  /* ============================================================
+   * §654 v158.97 飞行器不许"自己飞"（老板「屏幕上没有飞行器」的第二根）
+   * ------------------------------------------------------------
+   * 病根两条叠在一起：
+   *   ① `M._fly` 初始相位写的是 **cruise**（应该在停机坪 dock）；
+   *   ② pos 的初始化只写在飞行态分支里，用的是 `相机方向 × camO.dist`（轨道 870m）——
+   *      dock 走走路态分支直接 return，pos 恒为 null。
+   * 实测：进地图 2 秒后 active=true、agl=552、相机距机 97m —— 玩家没登机，
+   *   飞行器已经自己在 500 多米高空飞，相机留在原地。
+   * ============================================================ */
+  check('§654 飞行器开局停在地面：初始相位 dock（不是 cruise）+ 停放态有地面落位', (function () {
+    var m = _m3d608;
+    var dock = /aim: null, aimPitch: null, phase: 'dock', phaseT: 0,/.test(m)
+      && !/aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,/.test(m);
+    /* 停放态必须给 pos/head/vel/up（否则机体画不出来） */
+    var park = /if \(!fly\.pos\) \{[\s\S]{0,700}var _r0 = R \+ _gh0 \+ 1\.6;/.test(m)
+      && /fly\.pos = \[_v0\.x \* _r0, _v0\.y \* _r0, _v0\.z \* _r0\];/.test(m);
+    /* 反向：停放态不许再用"相机方向 × 轨道距离"落位 */
+    var noOrbit = !/fly\.phase === 'dock'\) \{\s*var _dd = camO\.dist/.test(m);
+    return dock && park && noOrbit;
+  })(), 'dock 默认 · 地面落位 R+gh+1.6 · 不许 870m 轨道位');
 
   /* ============================================================
    * §653 v158.96 飞行态相机不许脱跟（老板截图「我的屏幕上没有出现飞行器」）

@@ -303,7 +303,11 @@ ASSERT_TEST = ('smoke-test.js', 'e2e-test.js', 'audit.js',
 # 完全由源码生成 —— 只要改了 js 就会变，于是"未登记代码文件"这条兜底规则
 # 每次提交都成立 → 永远回全量（v158.94 只修了 index.html 的 ?v=，漏了这一层）。
 GEN_PATHS = ('js/bundle-core.js', 'js/bundle-war.js', 'js/bundle-ui.js',
-             'js/bundle.hash', 'js/ui-all.js')
+             'js/bundle.hash', 'js/ui-all.js',
+             # v158.97：modules.json 的 sourceHash / 索引时间戳也是 gen_index 写的。
+             # 它的 layout.order 是手改处，但改它必然同时新增 js/*.js（会命中
+             # "未登记代码文件" → 全量），所以整体不参与判档是安全的。
+             'js/modules.json')
 
 
 def _is_generated(path):
