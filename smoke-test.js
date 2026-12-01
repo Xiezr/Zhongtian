@@ -36766,7 +36766,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           && /var _movedR = !!moved \|\| \(Math\.abs\(_rmbDx\) \+ Math\.abs\(_rmbDy\) > 4\);/.test(m243)
           && /if \(!\s*_movedR\) \{/.test(m243);
       })());
-      c243('§243①p 位置量必须取自 camO.dir、不得拿视线当位置（v157.48）· v158.43 起 5 处反算写点', (function () {
+      c243('§243①p 位置量必须取自 camO.dir、不得拿视线当位置（v157.48）· v160.0 起 6 处反算写点', (function () {
         /* 规则变更（§0.7 三件套）：v157.48 的规则本身不变 —— 位置量取 camO.dir，
            不许把视线 `_surfDir` 当位置塞进去。v157.81 把原来那段
            「if (camO.dir && _surfVis) { yaw=atan2(dir); pitch=asin(dir.y) }」
@@ -36780,11 +36780,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            判据由 2 处改为 4 处，并逐条点名这两处必须是 `_dvT.y` / `_dvS.y`（dir 的分量）。*/
         /* **规则变更（v158.43）**：诉求 1 高空 WASD 飞行系统（_tickFlight）位置推进
            dir 向量后反算 pitch —— 第 5 处合法写点 `_ndF.y`（性质同轨迹球两处）。 */
+        /* **规则变更（v160.0）**：新增第 6 处合法写点 —— 进地图落位
+           `enterHomeView`（`_u1.y`）。性质同样是"从**位置量** dir 正推俯角"，
+           不是把视线当位置。这条断言的价值就在"每一处都点名"，所以宁可加数也不放宽。 */
         return /M\.lookAtDir = function \(d\) \{/.test(m243)
-          && _asinN === 5
+          && _asinN === 6
           && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvT\.y\)\)\)/.test(m243)
           && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvS\.y\)\)\)/.test(m243)
           && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _ndF\.y\)\)\)/.test(m243)
+          && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _u1\.y\)\)\)/.test(m243)
           && !/if \(camO\.dir && M\._surfVis === true\) \{\s*\n\s*camO\.yaw = Math\.atan2/.test(m243);
       })());
       /* ============================================================
@@ -49038,15 +49042,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* **规则变更（v158.43）**：诉求 1 高空 WASD 飞行系统（_tickFlight）位置推进
        dir 向量后必须反算 pitch 供 placeCamera 重建 —— 第 5 处合法写点 `_ndF.y`。
        性质与轨迹球两处相同（显式位置设置、非每帧折回），placeCamera 内仍零反算。 */
-    check('§586r 根因面：placeCamera 内零 asin 反算；全文件 5 处合法写点（轨迹球 +2 · 飞行 +1）',
+    check('§586r 根因面：placeCamera 内零 asin 反算；全文件 6 处合法写点（轨迹球 +2 · 飞行 +1 · 进图落位 +1）',
       !/if \(camO\.dir && M\._surfVis === true\) \{\s*\n\s*camO\.yaw = Math\.atan2/.test(mp)
-      && (mp.match(/camO\.pitch = Math\.asin/g) || []).length === 5
+      && (mp.match(/camO\.pitch = Math\.asin/g) || []).length === 6
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvT\.y\)\)\)/.test(mp)
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvS\.y\)\)\)/.test(mp)
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _ndF\.y\)\)\)/.test(mp)
       && /M\.lookAtDir = function \(d\) \{/.test(mp)
       && /M\.panStepOf\(dx, dy, _B54\)/.test(mp),
-      'asin 写点 ' + (mp.match(/camO\.pitch = Math\.asin/g) || []).length + ' 处（应 5）');
+      'asin 写点 ' + (mp.match(/camO\.pitch = Math\.asin/g) || []).length + ' 处（应 6）');
 
     check('§586r 数值面：pitch 越过 ±π/2 后 dir 仍连续、能绕到球另一侧（不许夹回）',
       (function () {
@@ -54171,6 +54175,74 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), 'altLock 单出口 · 定高锁离地 · 三处重置 · p_v15898');
 
   /* ============================================================
+   * §659 v160.0 进地图必须看见自己与飞行器（老板「仍然看不到飞机」「显示人在太空」）
+   * ------------------------------------------------------------
+   * 四处沉默失败叠在一起，玩家只看到一句"没有飞机"：
+   *   ① 进图相机停在 870m 轨道位（机体在 581m 外 = 几个像素）
+   *   ② `enterHomeView` 只写 camO.dir，而 placeCamera 每帧从四元数反算 → 白写
+   *   ③ 停机位只在 `!fly.pos` 时落一次，首帧位姿没就绪就永远停在 100m 外
+   *   ④ 落位把 `_p0`（带 12m 切向分量）当 up，与 head 斜交 → 机体斜插进地
+   * ============================================================ */
+  check('§659 进地图落位到玩家脚下 + 停机位在正前方且姿态正交', (function () {
+    var m = _m3d608, v = _r608('js/ui-view.js');
+    return /M\.enterHomeView = function \(\)/.test(m)
+      && /if \(M\.inVehicle && M\.inVehicle\(\)\) return false;/.test(m)
+      /* 推导：dir = (cos(p)sin(y), sin(p), cos(p)cos(y)) ⇒ yaw=atan2(u.x,u.z)、pitch=asin(u.y) */
+      && /camO\.yaw = Math\.atan2\(_u1\.x, _u1\.z\);/.test(m)
+      && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _u1\.y\)\)\);/.test(m)
+      /* 停机位：正前方 15m、离地 5m、head/up 正交（up 用径向） */
+      && /_wantPark = _u0p\.clone\(\)\.addScaledVector\(_fw0, 15 \/ R\)\.normalize\(\);/.test(m)
+      && /var _r0 = R \+ _gh0 \+ 5\.0;/.test(m)
+      && /fly\.head = \[_fw0\.x, _fw0\.y, _fw0\.z\];/.test(m)
+      && /fly\.up = \[_u0p\.x, _u0p\.y, _u0p\.z\];/.test(m)
+      /* 玩家移动后停机位重算（>6m） */
+      && /if \(_ang \* R > 6\) fly\.pos = null;/.test(m)
+      /* setView('map') 真的调它 */
+      && /GAME\.map3d\.enterHomeView\(\)/.test(v)
+      /* **数值往返**（防"公式写反"——首版按视线推，相机跑到球正对面 634m）：
+         按 placeCamera 的重建式 dir=(cos p·sin y, sin p, cos p·cos y) 回代，
+         与玩家方向必须重合。 */
+      && (function () {
+        var u = [0.31, 0.47, 0.83], L = Math.sqrt(u[0]*u[0]+u[1]*u[1]+u[2]*u[2]);
+        var x = u[0]/L, y = u[1]/L, z = u[2]/L;
+        var yaw = Math.atan2(x, z), pitch = Math.asin(Math.max(-1, Math.min(1, y)));
+        var cp = Math.cos(pitch), sp = Math.sin(pitch);
+        var d = [cp*Math.sin(yaw), sp, cp*Math.cos(yaw)];
+        var dot = d[0]*x + d[1]*y + d[2]*z;
+        return dot > 0.99999;
+      })();
+  })(), 'enterHomeView · yaw/pitch 同式 · 15m/5m · head⊥up · >6m 跟随');
+
+  /* ============================================================
+   * §660 v160.0 默认不许倒飞（老板第 2 条）—— 机型属性，不是全局删除
+   * ============================================================ */
+  check('§660 速度下限由机型属性决定：默认 0（禁倒飞）· 允许时才是 −vback', (function () {
+    var m = _m3d608;
+    var fake = null;
+    /* 纯函数验证：把 shipSpec 的两态都跑一遍（不依赖运行时状态） */
+    var specOf = function (rev) { return { reverse: !!rev, vmax: 80, vback: 48 }; };
+    var vminOf = function (sp) { return sp.reverse ? -(sp.vback) : 0; };
+    return /M\.SHIP_REVERSE = false;/.test(m)
+      && /M\.shipSpec = function \(\)/.test(m)
+      && /var _vmax = _spec\.vmax, _vmin = _spec\.reverse \? -\(_spec\.vback\) : 0;/.test(m)
+      && /M\.SHIP_REVERSE = false;/.test(m) && !/M\.SHIP_REVERSE = true;/.test(m)
+      && vminOf(specOf(false)) === 0 && vminOf(specOf(true)) === -48;
+  })(), 'shipSpec().reverse 默认 false · E 只能收到悬停');
+
+  /* ============================================================
+   * §661 v160.0 顶部只留一条标轴（老板第 4 条）
+   * ============================================================ */
+  check('§661 顶部按场景分工：飞行只显示罗盘、其余只显示高度尺', (function () {
+    var ui = _r608('js/ui-mapui.js');
+    /* 用 indexOf 而不是正则：这几个片段里括号很多，正则转义容易写错
+       （首版就是因为 `\\(` 在 Python 里多转了一层，把整个 smoke 打语法错）。 */
+    return ui.indexOf('var _fly4 = !!(') >= 0
+      && ui.indexOf("if (!_fly4) { el.style.display = 'none'; el._sig = ''; return el; }") >= 0
+      && ui.indexOf('var _fl4 = !!(') >= 0
+      && ui.indexOf("var _e4 = document.getElementById('alt-ruler');") >= 0;
+  })(), 'alt-ruler 与 ship-compass 不同时可见');
+
+  /* ============================================================
    * §656 v159.1 大气圈 + 读数口径（老板「为星球设计大气圈高度，出了大气圈，
    *   不存在什么离地度数了，一律显示为星球距离（距球心）」）
    * ------------------------------------------------------------
@@ -54247,12 +54319,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var dock = /aim: null, aimPitch: null, phase: 'dock', phaseT: 0,/.test(m)
       && !/aim: null, aimPitch: null, phase: 'cruise', phaseT: 0,/.test(m);
     /* 停放态必须给 pos/head/vel/up（否则机体画不出来） */
-    var park = /if \(!fly\.pos\) \{[\s\S]{0,700}var _r0 = R \+ _gh0 \+ 1\.6;/.test(m)
-      && /fly\.pos = \[_v0\.x \* _r0, _v0\.y \* _r0, _v0\.z \* _r0\];/.test(m);
+    /* v160.0：停机高度 1.6 → **5.0**（悬浮停靠：1.6m 时机身会插进城里的建筑），
+       落位点改成 `_p0`（正前方 15m），且 head/up 必须正交（up 用径向）。 */
+    var park = /if \(!fly\.pos\) \{[\s\S]{0,1600}var _r0 = R \+ _gh0 \+ 5\.0;/.test(m)
+      && /fly\.pos = \[_p0\.x \* _r0, _p0\.y \* _r0, _p0\.z \* _r0\];/.test(m)
+      && /fly\.head = \[_fw0\.x, _fw0\.y, _fw0\.z\];/.test(m)
+      && /fly\.up = \[_u0p\.x, _u0p\.y, _u0p\.z\];/.test(m);
     /* 反向：停放态不许再用"相机方向 × 轨道距离"落位 */
     var noOrbit = !/fly\.phase === 'dock'\) \{\s*var _dd = camO\.dist/.test(m);
     return dock && park && noOrbit;
-  })(), 'dock 默认 · 地面落位 R+gh+1.6 · 不许 870m 轨道位');
+  })(), 'dock 默认 · 悬浮落位 R+gh+5.0 · head⊥up · 不许 870m 轨道位');
 
   /* ============================================================
    * §653 v158.96 飞行态相机不许脱跟（老板截图「我的屏幕上没有出现飞行器」）

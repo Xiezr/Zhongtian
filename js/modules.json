@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "8c8ec9bf0ec13a9b",
+ "sourceHash": "a87843fb86faaca3",
  "layout": {
   "order": [
    "core",
@@ -984,7 +984,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 17851,
+   "lines": 17952,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -1771,7 +1771,7 @@
   {
    "name": "ui-mapui",
    "file": "js/ui-mapui.js",
-   "lines": 2521,
+   "lines": 2545,
    "bundle": "ui",
    "duty": "ui-mapui.js　地图界面 · 调兵运输 / 据点情报 / 地图本体 / 前哨格",
    "deps": [
@@ -1933,7 +1933,7 @@
   {
    "name": "ui-view",
    "file": "js/ui-view.js",
-   "lines": 1563,
+   "lines": 1573,
    "bundle": "ui",
    "duty": "ui-view.js　视图与枢纽 · setView / 交易站 / 英雄枢纽 / 节钺 / 行政 / 世界账本",
    "deps": [
@@ -1967,6 +1967,7 @@
     "relic",
     "ui-config",
     "ui-shell",
+    "map3d",
     "land",
     "registry",
     "veteran",

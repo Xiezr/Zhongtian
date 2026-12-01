@@ -8340,6 +8340,16 @@ import './ui.js';
         }
       }
     } catch (_eMH) { }
+    /* ============================================================
+     * v160.0（老板第 0 条「仍然看不到飞机」/ 第 6 条「进去地图之后显示人在太空」）
+     * ------------------------------------------------------------
+     * 进地图页 = 玩家要"看自己所在的地方"。相机默认在轨道位（870m）时，
+     *   人和 11 米长的飞行器都在 581 米外，屏幕上等于不存在。
+     * 这里落位到玩家脚下（`enterHomeView` 内部会拒绝飞行态）。
+     * ============================================================ */
+    if (v === 'map' && GAME.map3d && GAME.map3d.enterHomeView) {
+      try { GAME.map3d.enterHomeView(); } catch (eHV0) { }
+    }
     /* v158.18（老板「新手玩法」）：切视图即刷任务链提示 —— 新手在城内与地图页之间
        来回时提示要跟着变（城内给「去大世界」入口，大世界里给当前步骤）。 */
     if (ui.renderQuestHint) ui.renderQuestHint();
@@ -17533,6 +17543,16 @@ import './ui.js';
   };
 
   ui.renderAltRuler = function (agl) {
+    /* v160.0：飞行态让位给罗盘（顶部只留一条，见 renderCompass 的注释） */
+    try {
+      var _fl4 = !!(GAME.map3d && GAME.map3d._onShipNow && GAME.map3d._onShipNow()
+        && !GAME.map3d._surf);
+      if (_fl4) {
+        var _e4 = document.getElementById('alt-ruler');
+        if (_e4) { _e4.style.display = 'none'; _e4._sig = ''; }
+        return _e4;
+      }
+    } catch (eR4) { }
     /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
        没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
        因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
@@ -17725,6 +17745,20 @@ import './ui.js';
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('ship-compass');
+    /* ============================================================
+     * v160.0（老板第 4 条：「现在顶部有两条标轴，我并不知道您是怎么了」）
+     * ------------------------------------------------------------
+     * 顶部原来**同时**有 `alt-ruler`（高度刻度，y=49/h=22）与 `ship-compass`
+     *   （视野罗盘，y=38/h=30）—— 两者在 49~60 这段**物理重叠**，看起来就是
+     *   两条标轴糊在一起。
+     * 现在按场景分工，顶部永远只有一条：
+     *   · 飞行中 → 罗盘（此刻要的是"球在哪、往哪飞"）；
+     *   · 其余　 → 高度刻度（此刻要的是"我在多高"）。
+     * 高度信息在飞行态仍可见：飞行仪表里就写着"离地/距球心"。
+     * ============================================================ */
+    var _fly4 = !!(GAME.map3d && GAME.map3d._onShipNow && GAME.map3d._onShipNow()
+      && !GAME.map3d._surf);
+    if (!_fly4) { el.style.display = 'none'; el._sig = ''; return el; }
     if (!el) {
       el = document.createElement('div');
       el.id = 'ship-compass';

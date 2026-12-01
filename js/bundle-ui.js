@@ -7909,7 +7909,24 @@
      80 是环绕速度（见 atmo.V_ESCAPE），速度到顶就再也推不上去；
      高度同理封顶在 atmo.H_GRAV(360m)。两条一起钉住"飞不出球体"。 */
   M.FLY_MAX = 80;          /* 前飞上限（m/s）= 第一宇宙速度 */
-  M.FLY_BACK_MAX = 48;     /* 倒飞上限 = 0.6×FLY_MAX */
+  M.FLY_BACK_MAX = 48;     /* 倒飞上限 = 0.6×FLY_MAX（**只在允许倒飞的机体上生效**） */
+  /* ============================================================
+   * v160.0（老板第 2 条：「默认不允许倒飞（负速度），作为飞行器属性之一，
+   *   但后续可能有特定飞行器允许，比如飞碟」）
+   * ------------------------------------------------------------
+   * 口径：
+   *   · `M.SHIP_REVERSE = false`（默认）→ 速度**下限 0**：E 键只能收到悬停，
+   *     再按也不会倒退。玩家读到的"倒飞"（-48 m/s）不再存在。
+   *   · 真倒飞是**机型属性**，不是全局开关：将来飞碟/工程船把对应机体的
+   *     `reverse` 置 true 即可（`M.shipSpec().reverse`）。
+   * 为什么做成属性而不是删掉倒飞：老板明确说"后续可能有特定飞行器允许"，
+   *   删掉代码就变成"以后要重写一遍"，而属性化的开关不会挡路。
+   * ============================================================ */
+  M.SHIP_REVERSE = false;  /* 当前机体：不允许负速度 */
+  /* 机型规格的唯一出口（现在只有一条，将来按 shipId 分支） */
+  M.shipSpec = function () {
+    return { reverse: !!M.SHIP_REVERSE, vmax: M.FLY_MAX || 80, vback: M.FLY_BACK_MAX || 48 };
+  };
   M.FLY_ACCEL = 48;        /* 加速度（m/s²）：约 2.5 秒到顶 */
   M.FLY_TURN = 1.1;        /* 机头转向率（rad/s） */
   /* v158.53（老板「角度转向始终有硬伤、可操纵性差、上不上上、下不是下、
@@ -9162,21 +9179,61 @@
        * 直接 return —— 于是 pos 恒为 null，机体根本画不出来。
        * 落位口径：玩家脚下；人物还没就位时取相机方向投影到地表（R+地面高+1.6m）。
        * ============================================================ */
+      /* v160.0：停机位要**跟着玩家走**。原来只在 `!fly.pos` 时落一次 ——
+         首帧玩家位姿还没就绪（用了相机方向），于是飞机停在 100 多米外，
+         落位后又永远不更新（实测 camera→ship 106m，机体在屏幕右侧外）。 */
+      var _ppk0 = (M.playerPose ? M.playerPose() : null);
+      var _wantPark = null;
+      if (_ppk0 && _ppk0.dir) {
+        var _u0p = new THREE.Vector3(_ppk0.dir[0], _ppk0.dir[1], _ppk0.dir[2]).normalize();
+        /* v160.0b：停机位放在**相机正前方 12m**，不是"侧前方"。
+           实测侧前方 8m 时：相机在玩家身后 6.9m、FOV 42°，侧向 8m 的张角 49°
+           > 半视角 21° → 机体投影 NDC x=1.41，**在屏幕右侧外面**
+           （数据上 visible/inScene 全对，画面上就是"没有飞机"）。
+           放到正前方：一进地图就在画面中央。 */
+        var _fw0 = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+        _fw0.addScaledVector(_u0p, -_fw0.dot(_u0p));      /* 投到切平面 */
+        if (_fw0.lengthSq() < 1e-6) {
+          _fw0.set(0, 1, 0).cross(_u0p);
+          if (_fw0.lengthSq() < 1e-6) _fw0.set(1, 0, 0);
+        }
+        _fw0.normalize();
+        _wantPark = _u0p.clone().addScaledVector(_fw0, 15 / R).normalize();
+      }
+      if (fly.pos && _wantPark) {
+        var _cur = _flyVec(fly.pos);
+        var _cl = _cur.length() || 1;
+        var _ang = Math.acos(Math.max(-1, Math.min(1, (_cur.x * _wantPark.x + _cur.y * _wantPark.y + _cur.z * _wantPark.z) / _cl)));
+        if (_ang * R > 6) fly.pos = null;      /* 与玩家错了 6 米以上 → 重新落位 */
+      }
       if (!fly.pos) {
-        var _ppk = (M.playerPose ? M.playerPose() : null);
-        var _u0 = (_ppk && _ppk.dir) ? _ppk.dir : (camO.dir || [0, 1, 0]);
-        var _v0 = new THREE.Vector3(_u0[0], _u0[1], _u0[2]);
+        var _v0 = _wantPark ? _wantPark.clone() : (function () {
+          var d = camO.dir || [0, 1, 0];
+          return new THREE.Vector3(d[0], d[1], d[2]);
+        })();
         if (_v0.lengthSq() < 1e-8) _v0.set(0, 1, 0);
         _v0.normalize();
-        var _gh0 = M._groundAtUnit ? (M._groundAtUnit([_v0.x, _v0.y, _v0.z]) || 0) : 0;
-        var _r0 = R + _gh0 + 1.6;
-        fly.pos = [_v0.x * _r0, _v0.y * _r0, _v0.z * _r0];
+        /* v160.0：停机位再往**侧前方 8m** 让开 —— 原来落在玩家脚下，
+           落地视角里机翼直接罩住镜头（11 米长的机体贴着人）。 */
         var _t0 = new THREE.Vector3(0, 1, 0).cross(_v0);
         if (_t0.lengthSq() < 1e-6) _t0.set(1, 0, 0);
         _t0.normalize();
-        fly.head = [_t0.x, _t0.y, _t0.z];
-        fly.vel = [_t0.x, _t0.y, _t0.z];
-        fly.up = [_v0.x, _v0.y, _v0.z];
+        var _p0 = _v0.clone().addScaledVector(_t0, 8 / R).normalize();
+        var _gh0 = M._groundAtUnit ? (M._groundAtUnit([_p0.x, _p0.y, _p0.z]) || 0) : 0;
+        /* v160.0c（老板第 7.3 条「飞行器落地会压建筑（没有避让）」）：
+           停机改为**悬浮停靠**（离地 3.5m）—— 它本来就是飞船，不是汽车；
+           1.6m 时机身会插进城里 3~4 米高的建筑（实测截图：机腹压在蓝色塔上）。
+           真正的"逐格避让"需要建筑占位查询（地图里建筑是城市级装饰，没有格索引），
+           这里先保证**任何地形上都不穿模**，逐格避让记入待办。 */
+        var _r0 = R + _gh0 + 5.0;
+        fly.pos = [_p0.x * _r0, _p0.y * _r0, _p0.z * _r0];
+        /* ⚠️ head 与 up 必须**正交**：`_p0` 已经带了 12m 切向分量，直接当 up 会
+           与 head（切向）斜交 → 画出来的机体是"斜插进地里"的姿态（实测截图：
+           机头朝上 45°，机身压在建筑上）。up 用**径向**（正交于任何切向），
+           head 用相机前向。 */
+        fly.head = [_fw0.x, _fw0.y, _fw0.z];
+        fly.vel = [_fw0.x, _fw0.y, _fw0.z];
+        fly.up = [_u0p.x, _u0p.y, _u0p.z];
       }
       if (fly.v) { fly.v = 0; fly.vt = 0; }
       if (fly.active) fly.active = false;
@@ -9403,7 +9460,9 @@
      *   altLock 只在"进入巡航的第一帧"配平一次（见下方 _curAgl < _aglCap 分支），
      *   其它时候永远为已锁定的值。
      * ============================================================ */
-    var _vmax = M.FLY_MAX || 80, _vmin = -(M.FLY_BACK_MAX || 48);
+    /* v160.0：下限由**机型属性**决定（默认 0 = 不许倒飞，见 M.shipSpec） */
+    var _spec = M.shipSpec ? M.shipSpec() : { vmax: 80, vback: 48, reverse: false };
+    var _vmax = _spec.vmax, _vmin = _spec.reverse ? -(_spec.vback) : 0;
     /* ============================================================
      * v158.74（第 6 条）：**物理伺服** —— 指令速度 → 实际速度
      * ------------------------------------------------------------
@@ -15256,6 +15315,48 @@
    * 走：M.stepAvatar    —— kinematic 胶囊：球面方向 + 高度场采样，非物理引擎
    * 相机：M.followAvatar —— 第三人称 rig，只读位姿、不写 camO
    * ============================================================ */
+  /* ============================================================
+   * v160.0（老板第 0/6 条：「仍然看不到飞机」「进去地图之后显示人在太空，
+   *   叫我按 F 登机」）
+   * ------------------------------------------------------------
+   * 病根：进地图时相机停在 `camO.dist` 的默认轨道位（870m，距球心 2.9R）。
+   *   飞行器确实停在玩家脚下的地面上（DOCK，`R+地面+1.6`），但一个 11 米长的
+   *   机体在 581 米外只有几个像素 —— 实测投影 NDC 在屏内、`z=0.99`，
+   *   等于"存在但看不见"，玩家只会读成"没飞机"。
+   * 现在：进地图 / 回到地图页时，把相机落到**玩家脚下**（地表机位），
+   *   于是人 + 停在旁边的飞行器同时入画。
+   * 条件：只在非飞行态落位（飞行员正在飞的时候不许把他拽回地面）。
+   * ============================================================ */
+  M.enterHomeView = function () {
+    var pp = M.playerPose ? M.playerPose() : null;
+    if (!pp || !pp.dir) return false;
+    if (M.inVehicle && M.inVehicle()) return false;
+    try {
+      /* ⚠️ 只写 `camO.dir` 没用：placeCamera 每帧从**四元数**反算 dir
+         （v157.83 turntable），而四元数由 yaw/pitch 重建 —— 必须同时写角度。
+         视线 d = −u（相机站在 u 的延长线上、看球心），与 placeCamera 的推导同式：
+           yaw = atan2(d.x, d.z)、pitch = asin(d.y)。 */
+      /* 推导（placeCamera 的原式，别改符号）：
+           quat = Euler(−pitch, yaw, roll, 'YXZ')，dir = (0,0,1)·quat
+           ⇒ dir = (cos(pitch)·sin(yaw), sin(pitch), cos(pitch)·cos(yaw))
+         要 dir == u（相机站在玩家的正上方方向）：
+           yaw = atan2(u.x, u.z)、pitch = asin(u.y)
+         （首版我按"视线 = −u"推的，结果相机跑到球的正对面，实测 634m。） */
+      var _u = pp.dir, _L = Math.sqrt(_u[0] * _u[0] + _u[1] * _u[1] + _u[2] * _u[2]) || 1;
+      camO.dir = [_u[0] / _L, _u[1] / _L, _u[2] / _L];
+      camO.yaw = Math.atan2(_u[0] / _L, _u[2] / _L);
+      camO.pitch = Math.asin(Math.max(-1, Math.min(1, _u[1] / _L)));
+      camO.dist = R + (M._groundAtUnit(pp.dir) || 0) + (M.SURF_EYE || 1.7);
+      camO.quat = null; camO._euler = null;
+      _syncZoom();
+      M._surf = false;            /* 交给 placeCamera 按高度重新判定 → 进地表 */
+      M._surfExitHold = 0;        /* 别让上一轮的距离滞回把人挡在外面 */
+      M.surfaceMode(true);
+      M._homeViewAt = Date.now();
+    } catch (eHV) { return false; }
+    return true;
+  };
+
   M.playerPose = function () {
     var st = GAME.state;
     if (!st) return null;
@@ -31397,6 +31498,16 @@
         }
       }
     } catch (_eMH) { }
+    /* ============================================================
+     * v160.0（老板第 0 条「仍然看不到飞机」/ 第 6 条「进去地图之后显示人在太空」）
+     * ------------------------------------------------------------
+     * 进地图页 = 玩家要"看自己所在的地方"。相机默认在轨道位（870m）时，
+     *   人和 11 米长的飞行器都在 581 米外，屏幕上等于不存在。
+     * 这里落位到玩家脚下（`enterHomeView` 内部会拒绝飞行态）。
+     * ============================================================ */
+    if (v === 'map' && GAME.map3d && GAME.map3d.enterHomeView) {
+      try { GAME.map3d.enterHomeView(); } catch (eHV0) { }
+    }
     /* v158.18（老板「新手玩法」）：切视图即刷任务链提示 —— 新手在城内与地图页之间
        来回时提示要跟着变（城内给「去大世界」入口，大世界里给当前步骤）。 */
     if (ui.renderQuestHint) ui.renderQuestHint();
@@ -40595,6 +40706,16 @@ ui.openDuel = function (fid, moveId) {
   };
 
   ui.renderAltRuler = function (agl) {
+    /* v160.0：飞行态让位给罗盘（顶部只留一条，见 renderCompass 的注释） */
+    try {
+      var _fl4 = !!(GAME.map3d && GAME.map3d._onShipNow && GAME.map3d._onShipNow()
+        && !GAME.map3d._surf);
+      if (_fl4) {
+        var _e4 = document.getElementById('alt-ruler');
+        if (_e4) { _e4.style.display = 'none'; _e4._sig = ''; }
+        return _e4;
+      }
+    } catch (eR4) { }
     /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
        没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
        因为下面会用 `style.cssText = ...` 整体重写样式，会把 display:none 冲掉，
@@ -40787,6 +40908,20 @@ ui.openDuel = function (fid, moveId) {
     var root = (ui.layerRoot && ui.layerRoot()) || null;
     if (!root || !root.appendChild) return null;
     var el = document.getElementById('ship-compass');
+    /* ============================================================
+     * v160.0（老板第 4 条：「现在顶部有两条标轴，我并不知道您是怎么了」）
+     * ------------------------------------------------------------
+     * 顶部原来**同时**有 `alt-ruler`（高度刻度，y=49/h=22）与 `ship-compass`
+     *   （视野罗盘，y=38/h=30）—— 两者在 49~60 这段**物理重叠**，看起来就是
+     *   两条标轴糊在一起。
+     * 现在按场景分工，顶部永远只有一条：
+     *   · 飞行中 → 罗盘（此刻要的是"球在哪、往哪飞"）；
+     *   · 其余　 → 高度刻度（此刻要的是"我在多高"）。
+     * 高度信息在飞行态仍可见：飞行仪表里就写着"离地/距球心"。
+     * ============================================================ */
+    var _fly4 = !!(GAME.map3d && GAME.map3d._onShipNow && GAME.map3d._onShipNow()
+      && !GAME.map3d._surf);
+    if (!_fly4) { el.style.display = 'none'; el._sig = ''; return el; }
     if (!el) {
       el = document.createElement('div');
       el.id = 'ship-compass';
