@@ -8094,6 +8094,32 @@ import './gltf.js';
   M.FLY_BRAKE_PHYS = 9.0;   /* 实际速度的减速度上限（m/s²） */
   M.FLY_DRAG_AIR = 0.05;    /* 大气阻力系数（1/s，线性近似） */
   M.FLY_DRAG_SPACE = 0;     /* 真空阻力：0（不许悄悄给它一个非零值） */
+  /* ============================================================
+   * v160.4（老板 7.5「我只想参考现实太空航行的飞行控制和飞行轨迹」）
+   * ------------------------------------------------------------
+   * 旧模型 = **标量速度 + 机头方向**：速度只能沿机头，转向靠姿态角速度，
+   *   所以"想往左挪一点"必须先把机头转过去 —— 这是飞机，不是飞船。
+   * 真实航天器（RCS）是 **6 自由度**：三轴各有独立的平移推力，
+   *   姿态另有一套力矩控制；真空里松手**不掉速**（无阻尼）。
+   *   NASA 阿波罗登月舱的手控器就是 3 轴姿态 + 平移的四向喷口组合。
+   *
+   * 新模型（默认）：
+   *   · 速度是**三维矢量** `fly.vdir × fly.v`，与机头解耦；
+   *   · W/S = 前/后推力、A/D = 左/右、Q/E = 上/下（机体轴，各一个力）；
+   *   · 姿态**缓慢跟随速度矢量**（FLY_ATT_RATE 55°/s），不瞬转、不自动回平；
+   *   · 松手：真空保持速度（牛顿第一定律），大气内线性衰减；
+   *   · 高度不再由"速度档位"决定 —— 想升就按 Q，想降就按 E。
+   * `M.FLY_MODEL = 'rate'` 可回退旧模型（只作回退开关，不再默认）。
+   * ============================================================ */
+  M.FLY_MODEL = 'newton';
+  M.FLY_THRUST_ACCEL = 6.0;  /* 每轴推力加速度（m/s²）：老板「缓慢改变航迹」——3 秒到 18 m/s */
+  M.FLY_ATT_RATE = 0.95;     /* 姿态跟随速度矢量的角速度上限（rad/s ≈ 54°/s） */
+  M.FLY_ATT_MIN_V = 2.5;     /* 速度低于它不追航迹（悬停时姿态保持） */
+  M.FLY_NEWTON_MIN_AGL = 2.0;/* 机体中心高出可站立表面的硬下限（m） */
+  /* 牛顿模型的复用临时对象（每帧 new 会喂 GC，这里固定几份） */
+  var _nwTmpA = new THREE.Vector3(), _nwTmpB = new THREE.Vector3(), _nwTmpC = new THREE.Vector3();
+  var _nwQ1 = new THREE.Quaternion(), _nwQ2 = new THREE.Quaternion();
+
   M.FLY_TAKEOFF_T = 2.4;   /* 起飞程序时长（s） */
   M.FLY_LAND_T = 2.6;      /* 降落程序时长（s） */
   /* v158.68：起飞结束速度 62 → 12。62 m/s 按新模型对应离地 231m（直接冲出
@@ -8740,7 +8766,10 @@ import './gltf.js';
     fly.camTail = [_ct.x, _ct.y, _ct.z];
     fly.pos = [pos.x, pos.y, pos.z];
     fly.head = [head.x, head.y, head.z];
-    fly.vel = [head.x, head.y, head.z];       /* 速度瞬时对齐机头（v158.53 口径） */
+    /* v160.4：牛顿模型下**速度方向独立于机头**（机头是"追"航迹的那个），
+       这里不能再无条件写 head —— 否则 vdir 每帧被姿态覆盖，侧推立刻失效。 */
+    var _vdW = (M.FLY_MODEL === 'newton' && fly.vdir) ? fly.vdir : [head.x, head.y, head.z];
+    fly.vel = [_vdW[0], _vdW[1], _vdW[2]];    /* 速度方向（单位向量；旧口径=机头） */
     fly.up = [bank.x, bank.y, bank.z];
     M._bankAngle = Math.acos(Math.max(-1, Math.min(1, bank.dot(radial)))) * 180 / Math.PI;
     fly.active = true;
@@ -9479,6 +9508,95 @@ import './gltf.js';
        由机头自己在转产生，不再靠速度滞后 —— 轨迹仍是弧，但不再脱节。
        ⑥ 位置沿速度矢量推进 + 状态/相机对账 + 尾迹 + 战舰：全部收进
        _commitFlight（起飞降落程序共用同一条出口，绝不各写一套）。 */
+    /* ============================================================
+     * v160.4（老板 7.5「参考现实太空航行的飞行控制和飞行轨迹」）
+     * ------------------------------------------------------------
+     * **牛顿模型**：三轴各一个推力，速度是矢量，姿态追航迹。
+     * 这一段完全接管 cruise —— 不再有"速度档位 / 定高 / 进近自动收速"，
+     * 那些都是"飞机式辅助"；真实飞船没有定高，高度由上下推力自己给。
+     * 保留的只有两条硬约束：不许穿地、不许飞出限速。
+     *   ① 输入：W/S 前后、A/D 左右、Q/E 上下（flyctl.axes6，机体轴）；
+     *   ② 积分：vel += thrust·accel·dt，位置 += vel·dt（无"伺服追指令"）；
+     *   ③ 阻力：真空 0（松手不掉速）、大气线性衰减；
+     *   ④ 姿态：以 FLY_ATT_RATE 追速度矢量 —— 推力把航迹掰弯，机头慢慢跟上；
+     *   ⑤ 撞地：削掉指向地面的速度分量并抬到下限，不许"贴地往下顶"。
+     * ============================================================ */
+    if (M.FLY_MODEL === 'newton' && fly.phase === 'cruise') {
+      var _nwAx = (_FC70 && _FC70.axes6) ? _FC70.axes6(keys) : { fwd: 0, right: 0, up: 0, len: 0 };
+      var _nwDir = _flyVec(fly.vdir || fly.head || [0, 0, 1]);
+      if (_nwDir.lengthSq() < 1e-8) _nwDir.copy(head);
+      _nwDir.normalize();
+      var _nwV = Math.abs(fly.v || 0);
+      var _nwTh = _nwTmpA.set(0, 0, 0)
+        .addScaledVector(head, _nwAx.fwd)
+        .addScaledVector(_right, _nwAx.right)
+        /* ⚠️ 上下用**当地径向**，不用机体 up：机体 up 会随机头翻转，
+           俯冲时机体已经倒扣，−up 反而指向天上 —— 实测按 E 下降 170m 变成
+           爬升 170m（→ agl 241m）。真实 RCS 是机体轴，但玩家的"上/下"是
+           星球的上/下；这里以可操控为准。 */
+        .addScaledVector(radial, _nwAx.up);
+      var _nwThLen = _nwTh.length();
+      if (_nwThLen > 1e-6) {
+        _nwTh.multiplyScalar(1 / _nwThLen);
+        var _nwAcc = (M.FLY_THRUST_ACCEL || 9) * dt;
+        /* 真正的积分：旧速度矢量 + 推力冲量。不是"把标量速度往指令值拽" */
+        _nwTmpB.copy(_nwDir).multiplyScalar(_nwV).addScaledVector(_nwTh, _nwAcc);
+        _nwV = _nwTmpB.length();
+        if (_nwV > 1e-6) _nwDir.copy(_nwTmpB).multiplyScalar(1 / _nwV);
+      }
+      var _nwDrag = (fly.zone === 'space') ? (M.FLY_DRAG_SPACE || 0) : (M.FLY_DRAG_AIR || 0);
+      if (_nwThLen <= 1e-6 && _nwDrag > 0) _nwV *= Math.max(0, 1 - _nwDrag * dt);
+      var _nwVmax = (_spec && _spec.vmax) || 80;
+      if (_nwV > _nwVmax) _nwV = _nwVmax;
+      if (_nwV < 0.02 && _nwThLen <= 1e-6) _nwV = 0;
+      fly.v = _nwV;
+      fly.vt = _nwV;                       /* 旧字段同步：HUD / 探针仍读 vt */
+      fly.vdir = [_nwDir.x, _nwDir.y, _nwDir.z];
+      pos.addScaledVector(_nwDir, _nwV * dt);
+      var _nwRad = _nwTmpC.copy(pos).normalize();
+      var _nwFloor = 0;
+      try {
+        _nwFloor = (M.camFloorAt ? M.camFloorAt([_nwRad.x, _nwRad.y, _nwRad.z]) : 0) || 0;
+      } catch (eNW1) { _nwFloor = 0; }
+      var _nwMinR = Math.max(R + (M.FLY_NEWTON_MIN_AGL || 2),
+        _nwFloor + (M.FLY_NEWTON_MIN_AGL || 2));
+      if (pos.length() < _nwMinR) {
+        pos.setLength(_nwMinR);
+        var _nwRv = _nwDir.dot(_nwRad);
+        if (_nwRv < 0) {
+          _nwDir.addScaledVector(_nwRad, -_nwRv);
+          if (_nwDir.lengthSq() < 1e-8) _nwDir.copy(_nwRad);
+          _nwDir.normalize();
+          fly.vdir = [_nwDir.x, _nwDir.y, _nwDir.z];
+        }
+      }
+      if (_nwV > (M.FLY_ATT_MIN_V || 2.5)) {
+        var _nwAng = Math.acos(Math.max(-1, Math.min(1, head.dot(_nwDir))));
+        if (_nwAng > 1e-4) {
+          _nwQ1.setFromUnitVectors(head, _nwDir);
+          var _nwK = Math.min(1, ((M.FLY_ATT_RATE || 0.95) * dt) / _nwAng);
+          _nwQ2.identity().slerp(_nwQ1, _nwK);
+          head.applyQuaternion(_nwQ2); _bank.applyQuaternion(_nwQ2); _right.applyQuaternion(_nwQ2);
+          head.normalize();
+          _bank.addScaledVector(head, -_bank.dot(head));
+          if (_bank.lengthSq() < 1e-8) _bank.crossVectors(head, new THREE.Vector3(0, 1, 0));
+          if (_bank.lengthSq() < 1e-8) _bank.set(0, 1, 0);
+          _bank.normalize();
+          _right.addScaledVector(head, -_right.dot(head));
+          if (_right.lengthSq() < 1e-8) _right.crossVectors(head, _bank);
+          if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
+          _right.normalize();
+        }
+      }
+      fly.pitch = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
+      fly.rollAng = Math.acos(Math.max(-1, Math.min(1, _bank.dot(radial))));
+      fly.agl = Math.max(0, pos.length() - _nwFloor);
+      fly.zone = (fly.agl > (M.FLY_ZONE_H || 231)) ? 'space' : 'ground';
+      fly.approach = 0;
+      fly.floor = 0;
+      _commitFlight(fly, pos, head, _bank, dt);
+      return;
+    }
     pos.addScaledVector(head, fly.v * dt);
     /* ============================================================
      * ⑤b v158.57：**贴回球面**。旧版不贴：沿切线走直线 = 一点点飞出星球
@@ -10053,7 +10171,11 @@ import './gltf.js';
          起飞这一帧必须立刻置真，否则 _onShipNow() 会空一帧、镜头闪回轨道位。 */
       f.active = true;
       try { M._surf = false; } catch (eB62) { }
-      try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 起飞程序启动'); } catch (eB62b) { }
+      /* v160.4：牛顿模型第一次升空就把键位说清楚 —— 玩家不该靠猜
+       （W/S 前后、A/D 左右、Q/E 上下，各是机体轴上的一个力）。 */
+    try {
+      if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 起飞 · W/S 前后 · A/D 左右 · Q/E 上下（三轴推力，姿态自动追航迹）');
+    } catch (eB62b) { }
       return true;
     }
     if (f.active && !M._surf) return false;               /* 已经在飞，不重复起飞 */
@@ -10077,6 +10199,7 @@ import './gltf.js';
     f.pos = [_p.x, _p.y, _p.z];
     f.head = [_h.x, _h.y, _h.z];
     f.vel = [_h.x, _h.y, _h.z];
+    f.vdir = [_h.x, _h.y, _h.z];      /* v160.4：牛顿模型的速度方向（起飞即机头方向） */
     f.up = [_rad.x, _rad.y, _rad.z];
     f.launchHead = [_h.x, _h.y, _h.z];
     f.v = (M.FLY_TAKEOFF_V || 5); f.vt = f.v; f.active = true; f.aim = null;   /* v158.74：起飞默认 5 m/s */

@@ -51970,9 +51970,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && !/M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO/.test(src)
         && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
         && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
-        /* 速度瞬时对齐机头（唯一提交出口）+ 位置沿机头推进 */
-        && /fly\.vel = \[head\.x, head\.y, head\.z\];/.test(src)
+        /* 速度矢量提交（唯一提交出口）+ 位置沿速度推进 */
+        /* v160.4 规则变更（老板 7.5「参考现实太空航行的飞行控制和飞行轨迹」）：
+           旧口径 `vel = head`（速度只能沿机头）→ 现在**速度方向独立**（vdir），
+           机头是"追"航迹的那个。判据改成"有条件取值 + 禁回无条件写法"。 */
+        && /var _vdW = \(M\.FLY_MODEL === 'newton' && fly\.vdir\) \? fly\.vdir : \[head\.x, head\.y, head\.z\];/.test(src)
+        && /fly\.vel = \[_vdW\[0\], _vdW\[1\], _vdW\[2\]\];/.test(src)
+        && !/fly\.vel = \[head\.x, head\.y, head\.z\];/.test(src)
+        /* 旧模型的"沿机头推进"保留在 rate 分支（回退开关）；牛顿分支自己积分 */
         && /pos\.addScaledVector\(head, fly\.v \* dt\)/.test(src)
+        && /pos\.addScaledVector\(_nwDir, _nwV \* dt\)/.test(src)
         && /M\._bankAngle = Math\.acos/.test(src)
         && /M\._flyNav = M\._flyNavState\(\);/.test(src)
         /* v158.68：右键不再拧机头（机体基拖动整条退役）—— 反向守两件事：
@@ -54230,6 +54237,48 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /color: 0xdce9f4, emissive: 0x40586a, side: THREE\.DoubleSide/.test(m)
       && !/color: 0xb8c8d6, emissive: 0x1a2c38/.test(m);
   })(), '小人 = surfTopAt+0.02 · 飞船 emissive 0x40586a + DoubleSide');
+
+  /* ============================================================
+   * §665 v160.4 牛顿操纵模型（老板 7.5「只参考现实太空航行的飞行控制和轨迹」）
+   * ------------------------------------------------------------
+   * 现实依据：RCS 是 **6 自由度** —— 三轴各有独立平移推力，姿态另有力矩；
+   *   真空无阻尼（松手不掉速）。阿波罗登月舱手控器就是这个形状：
+   *   3 轴姿态 + 平移四向喷口，靠相位平面/死区控制，不是"一按即到"。
+   * 落地口径：
+   *   · 速度是**三维矢量**（vdir × v），与机头解耦；
+   *   · W/S 前后、A/D 左右（机体轴），Q/E 上下（当地径向 —— 机体 up 会随机头
+   *     翻转，"下推"在俯冲时变成向上，实测 agl 20→241m）；
+   *   · 姿态以 FLY_ATT_RATE 追航迹（不瞬转、不自动回平）；
+   *   · 真空阻力 0、大气线性衰减；
+   *   · 撞地只削"指向地面的速度分量"，不瞬移、不定高。
+   * 反向守卫：上下轴不许回到机体 up；不许再出现"速度恒沿机头"。
+   * ============================================================ */
+  check('§665 牛顿三轴操纵：推力独立于机头 · 姿态追航迹 · 真空不掉速', (function () {
+    var m = _m3d608, fc = _r608('js/flyctl.js');
+    return /M\.FLY_MODEL = 'newton';/.test(m)
+      && /M\.FLY_THRUST_ACCEL = 6\.0;/.test(m)
+      && /M\.FLY_ATT_RATE = 0\.95;/.test(m)
+      /* 输入唯一入口：flyctl.axes6（三轴 −1/0/1） */
+      && /F\.axes6 = function \(keys\)/.test(fc)
+      && /var _nwAx = \(_FC70 && _FC70\.axes6\) \? _FC70\.axes6\(keys\)/.test(m)
+      /* 三轴推力：前/右用机体轴，上下用当地径向 */
+      && /\.addScaledVector\(head, _nwAx\.fwd\)/.test(m)
+      && /\.addScaledVector\(_right, _nwAx\.right\)/.test(m)
+      && /\.addScaledVector\(radial, _nwAx\.up\)/.test(m)
+      && !/addScaledVector\(_bank, _nwAx\.up\)/.test(m)
+      /* 真积分：旧速度矢量 + 推力冲量（不是把标量往指令值拽） */
+      && /_nwTmpB\.copy\(_nwDir\)\.multiplyScalar\(_nwV\)\.addScaledVector\(_nwTh, _nwAcc\)/.test(m)
+      /* 真空无阻力 / 大气有阻力 */
+      && /var _nwDrag = \(fly\.zone === 'space'\) \? \(M\.FLY_DRAG_SPACE \|\| 0\) : \(M\.FLY_DRAG_AIR \|\| 0\);/.test(m)
+      /* 姿态跟随：最短弧 + 角速度上限（缓慢） */
+      && /_nwQ1\.setFromUnitVectors\(head, _nwDir\)/.test(m)
+      && /Math\.min\(1, \(\(M\.FLY_ATT_RATE \|\| 0\.95\) \* dt\) \/ _nwAng\)/.test(m)
+      /* 撞地：削掉指向地面的分量，不瞬移 */
+      && /if \(_nwRv < 0\)/.test(m)
+      && /_nwDir\.addScaledVector\(_nwRad, -_nwRv\);/.test(m)
+      /* 牛顿分支必须在 cruise 里接管，且回退开关仍在 */
+      && /if \(M\.FLY_MODEL === 'newton' && fly\.phase === 'cruise'\)/.test(m);
+  })(), 'axes6 · 三轴推力 · 速度矢量积分 · 真空零阻力 · 姿态追航迹 54°/s · 撞地削速');
 
   /* ============================================================
    * §662 v160.1 地面七层的 ②③④（老板第 7.4 条差距表）
