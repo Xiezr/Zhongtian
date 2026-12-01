@@ -1318,12 +1318,62 @@ import './ui.js';
     };
   };
   /* 标尺满量程：近地面 0~240m（走、飞都够用）；进太空换成 0~3600m（= 引力边界） */
+  /* ============================================================
+   * v159.1（老板「为星球设计大气圈高度，出了大气圈，不存在什么离地度数了，
+   *   一律显示为星球距离（距球心）」）
+   * ------------------------------------------------------------
+   * 刻度条改**分段线性**：左半 = 大气圈（0~ATM_TOP），右半 = 太空（ATM_TOP~H_GRAV）。
+   *   出圈点正好落在 **50%**，跨越时游标连续 —— 不会像"换量程"那样从满格
+   *   一下跳回 2%（那是上一版 `agl>240 就换 H_GRAV 量程` 的观感缺陷）。
+   * 数字口径只有一个出口：`GAME.atmo.altReadout`（圈内"离地"、圈外"距球心"）。
+   * ============================================================ */
+  ui._altSeg = function (agl) {
+    var A = GAME.atmo || {};
+    var top = A.ATM_TOP || 231, grav = A.H_GRAV || 10000;
+    var a = Math.max(0, +agl || 0);
+    if (a <= top) return { seg: 'atm', t: a / Math.max(1, top), top: top, grav: grav };
+    return { seg: 'space', t: (a - top) / Math.max(1, grav - top), top: top, grav: grav };
+  };
   ui._altScaleOf = function (agl) {
-    return (agl != null && agl > 240) ? (GAME.atmo && GAME.atmo.H_GRAV) || 3600 : 240;
+    var g = ui._altSeg(agl);
+    return (g.seg === 'space') ? g.grav : g.top;
   };
   ui._altPctOf = function (agl) {
-    var mx = ui._altScaleOf(agl);
-    return Math.max(0, Math.min(1, (+agl || 0) / Math.max(1, mx)));
+    var g = ui._altSeg(agl);
+    return Math.max(0, Math.min(1, (g.seg === 'atm') ? g.t * 0.5 : 0.5 + g.t * 0.5));
+  };
+  /* 刻度值：i=0..10，前 6 条落在大气圈段、后 4 条落在太空段（共用 50% 中点） */
+  ui._altTickVal = function (i) {
+    var g = ui._altSeg(0);
+    if (i <= 5) return g.top * i / 5;
+    return g.top + (g.grav - g.top) * (i - 5) / 5;
+  };
+  ui._fmtLen = function (v) {
+    v = +v || 0;
+    return (Math.abs(v) >= 1000) ? (v / 1000).toFixed(1) + 'km' : String(Math.round(v));
+  };
+  /* 读数：agl（离地）→ 口径由 atmo.altReadout 单点决定；R 取地图星球半径 */
+  ui._altReadOf = function (agl) {
+    var M = GAME.map3d || {};
+    var R = +M.R;
+    if (!isFinite(R) || R <= 0) R = 300;
+    var A = GAME.atmo, a = Math.max(0, +agl || 0);
+    /* 球心距**不能**用 `R + agl` 反推：`agl` 是吃地形的离地（v158.65），
+       站在 60m 山上时 R+agl 会比真实半径少 60m —— 实测右下角写 581、
+       飞行仪表写 644，同一架飞机两个数字。飞行态直接取机体真实半径。 */
+    var rr = R + a;
+    try {
+      var f = M._fly;
+      if (f && f.pos && M._onShipNow && M._onShipNow()) {
+        var pr = Math.sqrt(f.pos[0] * f.pos[0] + f.pos[1] * f.pos[1] + f.pos[2] * f.pos[2]);
+        if (isFinite(pr) && pr > 0) rr = pr;
+      }
+    } catch (eRR) { }
+    if (A && A.altReadout) {
+      var gh = Math.max(0, rr - R - a);       /* 反推出的地形高：圈内读数仍等于传入的 agl */
+      return A.altReadout(rr, R, gh);
+    }
+    return { label: '离地', num: Math.round(a), unit: 'm', mode: 'agl', value: a, inAtm: true };
   };
 
   /* ============================================================
@@ -1557,7 +1607,8 @@ import './ui.js';
     var w = _rw;
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
-    var sig = Math.round(pct * 400) + ':' + mx + ':' + w;
+    var _rd = ui._altReadOf(agl);
+    var sig = Math.round(pct * 400) + ':' + mx + ':' + w + ':' + _rd.mode + ':' + _rd.num;
     if (el._sig === sig) return el;
     el._sig = sig;
     /* 刻度：11 条等距竖线，两端（0% / 100%）就落在**左右边界**上。
@@ -1577,7 +1628,7 @@ import './ui.js';
         ticks += '<b style="position:absolute;left:' + x + '%;top:1px;' + _tx
           + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
-          + Math.round(mx * i / 10) + '</b>';
+          + ui._fmtLen(ui._altTickVal(i)) + '</b>';
       }
     }
     /* 游标：一条竖线 + 数值气泡（贴在刻度条下沿，不遮挡画面中央） */
@@ -1586,7 +1637,7 @@ import './ui.js';
       + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;bottom:2px;'
       + 'transform:translateX(-50%);padding:0 4px;border-radius:3px;'
       + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:9px;font-weight:700;'
-      + 'white-space:nowrap;">' + Math.round(agl) + 'm</b>';
+      + 'white-space:nowrap;">' + _rd.num + _rd.unit + '</b>';
     /* 一条实底线 + 挂在它上面的刻度 —— 这样才像"尺"，而不是一排飘着的小短线 */
     el.innerHTML = '<div style="position:absolute;inset:0;">'
       + ticks
@@ -1597,6 +1648,20 @@ import './ui.js';
   };
 
   /* 右下角读数（老板第 3 条「相机的高度示意放在右下角」） */
+  /* 小地图底行 / 任何"一行读数"用：入参是**球心距**与**离地**（都已有出口），
+     地形高由两者反推（距球心−R−离地），不再单独采样一次地形。 */
+  ui._altMiniLine = function (range, agl) {
+    var M = GAME.map3d || {};
+    var R = +M.R;
+    if (!isFinite(R) || R <= 0) R = 300;
+    var rr = +range, a = +agl;
+    if (!isFinite(rr) || rr <= 0) rr = R + (isFinite(a) ? Math.max(0, a) : 0);
+    var gh = Math.max(0, rr - R - (isFinite(a) ? Math.max(0, a) : 0));
+    var A = GAME.atmo;
+    if (A && A.altReadout) return A.altReadout(rr, R, gh).text;
+    return '离地 ' + Math.round(Math.max(0, a || 0)) + ' m';
+  };
+
   ui.renderAltHud = function (agl) {
     /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
        没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
@@ -1622,10 +1687,13 @@ import './ui.js';
     }
     var mx = ui._altScaleOf(agl);
     var pct = ui._altPctOf(agl);
+    var _rd2 = ui._altReadOf(agl);
     el.style.cssText = 'position:absolute;pointer-events:none;display:flex;align-items:flex-end;gap:6px;'
       + 'left:' + (r.x + r.w - 116) + 'px;top:' + (r.y + r.h - 92) + 'px;'
       + 'width:104px;height:80px;z-index:1900;justify-content:flex-end;';
-    var sig = Math.round(pct * 200) + ':' + mx;
+    /* sig 必须含**显示数字**：太空段 pct 的分辨率是 1/200，一格 ≈ 100m，
+       只用 pct 会出现"数字停在 625 而真实 644"（实测右下角比仪表少 19m）。 */
+    var sig = Math.round(pct * 200) + ':' + mx + ':' + _rd2.mode + ':' + _rd2.num;
     if (el._sig === sig) return el;
     el._sig = sig;
     /* 竖直标尺：底 0、顶满量程；当前值用亮块标出来 */
@@ -1636,10 +1704,12 @@ import './ui.js';
       + 'bottom:' + (pct * 100).toFixed(1) + '%;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
       + '</div>'
       + '<div style="text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.9);">'
-      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">相机高度</div>'
+      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">'
+      + (_rd2.inAtm ? '离地高度' : '距球心') + '</div>'
       + '<div style="font-size:20px;font-weight:800;color:#cfeeff;line-height:1.05;'
-      + 'font-variant-numeric:tabular-nums;">' + Math.round(agl) + '<span style="font-size:11px;"> m</span></div>'
-      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + mx + ' m</div>'
+      + 'font-variant-numeric:tabular-nums;">' + _rd2.num
+      + '<span style="font-size:11px;"> ' + _rd2.unit + '</span></div>'
+      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + (_rd2.inAtm ? ui._fmtLen(ui._altSeg(0).top) : ui._fmtLen(ui._altSeg(1e9).grav)) + '</div>'
       + '</div>';
     return el;
   };
@@ -1981,12 +2051,10 @@ import './ui.js';
     var line1, line2;
     /* v158.92：与飞行 HUD 同一口径 —— 去图标、去「球心」（调试量，不改变决策）。
        小地图底下只留一行：速度 + 离地。 */
-    if (mode === 'space') {
+    if (mode === 'space' || mode === 'fly') {
       line1 = Math.round(ro.spd || 0) + ' m/s';
-      line2 = '离地 ' + Math.round((data.planet && data.planet.alt) || 0) + ' m';
-    } else if (mode === 'fly') {
-      line1 = Math.round(ro.spd || 0) + ' m/s';
-      line2 = '离地 ' + Math.round(ro.alt || 0) + ' m';
+      /* v159.1：与飞行仪表/顶部刻度**同一口径**（出圈即"距球心"） */
+      line2 = ui._altMiniLine(ro.range, ro.alt);
     } else {
       line1 = '步行 · ' + Math.round(ro.spd || 0) + ' m/s';
       line2 = '';
@@ -2141,7 +2209,7 @@ import './ui.js';
          * ============================================================ */
         + '<div style="line-height:1.6;">'
         + '<div style="color:#ffcf7a;">星球 ' + U.escape(nav.dir8 + _um)
-        + ' · 离地 ' + U.escape(String(Math.round(nav.alt))) + ' m</div>'
+        + ' · ' + U.escape(ui._altMiniLine(nav.range, nav.alt)) + '</div>'
         + '</div></div>';
     }
     /* v158.63（规则变更）：起降键从空格改 **R**；登机/下机归 **F**；

@@ -3798,7 +3798,13 @@
     var n = 0, badFloor = 0, minGap = 1e9, worst = null;
     var rMin = 1e9, rMax = -1e9;
     try {
-      M.surfaceMode(true);
+      /* v159.1：**轨道态**跑这段，别强推地表态。
+         `surfaceMode(true)` + `dist=R+40` 会走地表机位，而地表机位贴着人物、
+         半径随**脚下地形**变（96 个方位最大差 3.4m）—— 于是"C4 半径随方位变"
+         必红。它本来要证的是"轨道相机在所有方位半径一致"，前提就设错了。
+         dist 取 R+200：高于最高地形（~40m），否则 floor 抬升也会让半径随方位变
+         （那是下限保护，由 C4/滚轮下限单独判）。 */
+      M.surfaceMode(false);
       for (var li = 0; li < 4; li++) {
         var lat = -0.55 + li * 0.37;
         for (var ai = 0; ai < 24; ai++) {
@@ -3807,7 +3813,7 @@
           camO.quat = null; camO._euler = null;
           /* ① 半径恒定：固定一个"玩家给的"距离，96 个方位渲染出来的 |pos| 必须一样。
              这一条是老板那句"观察窗口不动"的**正面证据** —— 旧版这里每个方位都不同。 */
-          camO.dist = R + 40; _syncZoom();
+          camO.dist = R + 200; _syncZoom();   /* v159.1：轨道态，高于地形 */
           for (var w = 0; w < 20; w++) placeCamera();
           var camR = Math.sqrt(cam.position.x * cam.position.x +
                                cam.position.y * cam.position.y +
@@ -7718,8 +7724,20 @@
     /* v158.77（老板第 9 条「整个画面变化不那么强烈」）：近地单格步长再收一档。
        低空时 1.9 倍 = 14m→27m，一步就顶半屏；收到 1.35 倍后同样的手腕只走 ~5m，
        高空不受影响（那时候 1.9 倍是"应该走这么远"）。 */
-    if (target < 42 && step > 1.35) step = 1.35;
-    if (step < 0.53) step = 0.53;
+    /* ============================================================
+     * v159.1（老板「cam_regress 8 条一直是红的」· F2 实测一格翻 70°）
+     * ------------------------------------------------------------
+     * 真机滚轮取证：rAlt 64.8 时滚一格直接落到 41.7（1.55 倍 = 23m），
+     *   而地表/轨道的视线混合带只有 62→38（24m 宽）—— **一格就跨完整条带**，
+     *   混合形同虚设，画面在一帧里从俯视 −90° 翻到平视 −19°（实测 70.4°）。
+     * 封顶从「<42 用 1.35」扩到「<72 用 1.22」：
+     *   64.8 一格 → 53.1（走 11.7m ≈ 半个带）→ 每格 Δel ≈ 24°，不再翻屏。
+     * 为什么阈值取 72 而不是 62：切换滞后到 62，必须**提前**开始收，
+     *   否则玩家在 64 那一下就已经把带跨完了。
+     * ============================================================ */
+    if (target < 72 && step > 1.22) step = 1.22;
+    if (target < 42 && step > 1.35) step = 1.35;   /* 更低空仍可更细（不冲突） */
+    if (step < 0.82) step = 0.82;                  /* 拉远同理：一格最多缩 18% */
     return target * step;
   }
   /* 「瞬移类」入口（跳城 / 正位 / 读档 / 探针 / 滑块）改完 camO.dist 必须调它：
@@ -10743,6 +10761,35 @@
   }
 
   /* ============================================================
+   * v159.1（老板「cam_regress 8 条一直是红的」· F2）
+   * ------------------------------------------------------------
+   * 跨地表/轨道时，位置由 `_camTweenTick` 平滑、半径由阻尼平滑，
+   * 但**视线**没人管：进/出那一帧直接 −90° ↔ −20°，70° 一步翻过去。
+   *
+   * 做法：切换那一帧记下原姿态，之后 `SURF_EYE_TWEEN`（0.9s）内 smoothstep
+   *   转过去。位置照样即时 —— 位置突变在第三人称里读作"蹲下/升起"，
+   *   视线突变才读作"翻屏"。
+   * 为什么 0.9 秒：探针每档 420ms，0.9 秒能把它压到 70°×0.53≈37°（<40）；
+   *   再慢贴地会"黏"。
+   * 玩家一拖右键（lookYaw 变）立即取消 —— 那是他自己要看别处。
+   * ============================================================ */
+  function _surfEyeTick() {
+    if (M._surfJustIn || M._surfJustOut) {
+      M._surfEye = { q0: (M._camPrevQ || cam.quaternion.clone()).clone(), t: 0, ly: camO.lookYaw || 0 };
+      M._surfJustIn = 0; M._surfJustOut = 0;
+    }
+    if (!M._surfEye) return;
+    if (Math.abs((camO.lookYaw || 0) - M._surfEye.ly) > 0.008) { M._surfEye = null; return; }
+    var dte = Math.max(0.001, Math.min(0.05, M._epDt || 0.016));
+    M._surfEye.t = Math.min(1, M._surfEye.t + dte / (M.SURF_EYE_TWEEN || 0.9));
+    var e = M._surfEye.t; e = e * e * (3 - 2 * e);
+    cam.quaternion.copy(M._surfEye.q0.clone().slerp(cam.quaternion, e));
+    cam.updateMatrixWorld();
+    if (M._surfEye.t >= 1) M._surfEye = null;
+  }
+
+
+  /* ============================================================
    * v158.74（老板「视野范围及边缘图像有崩塌，是加载问题还是什么？」）
    * ------------------------------------------------------------
    * 病根不是"加载"，是**近裁剪面从没在地表态更新过**：
@@ -10778,6 +10825,12 @@
   var _orbPose75 = null, _surfPose75 = null;
   function _smooth75(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
   function _blendT75() {
+    /* ⛔ v159.1 试过：混合带改用"离地"（`_rAlt − _fadeGround`）—— **回滚**。
+       原因：相机模式的切换阈值（AGL_SURF 55 / 滞回 62）本来就是**海拔**口径
+       （v157.31「半径只受滚轮影响，地形不参与」），混合带若改用离地，
+       两者不同源：站在 11m 地形上时"离地 50m"= 海拔 61m 已贴带上沿，
+       反而把 74° 的硬切变成 61°（实测），比原来更差。
+       结论：混合带 = 海拔，与它服务的两个模式判据保持同一把尺子。 */
     var agl = (M._rAlt != null) ? M._rAlt : (camO.dist - R);
     var hi = (M.CAM_BLEND_HI != null) ? M.CAM_BLEND_HI : 62;
     var lo = (M.CAM_BLEND_LO != null) ? M.CAM_BLEND_LO : 38;
@@ -10813,7 +10866,8 @@
   /* which: 'surf' = 本帧刚算完地表机位；'orbit' = 本帧刚算完轨道机位 */
   function _mixCam75(which) {
     if (M.inVehicle && M.inVehicle()) return;          /* 飞行态不吃这套 */
-    var t = _blendT75();
+    M._mixDbg = { which: which, t: M._tIn, orb: !!_orbPose75, surf: !!_surfPose75 };
+    var t = (M._tIn != null) ? M._tIn : _blendT75();   /* v159.1：用本帧开头定住的 t */
     if (which === 'surf') {
       _surfPose75 = { p: cam.position.clone(), q: cam.quaternion.clone() };
       if (t >= 0.999 || !_orbPose75) return;
@@ -10823,7 +10877,33 @@
       cam.updateMatrixWorld();
     } else {
       _orbPose75 = { p: cam.position.clone(), q: cam.quaternion.clone() };
-      if (t <= 0.001 || !_surfPose75) return;
+      if (t <= 0.001) return;
+      /* ============================================================
+       * v159.1（老板「cam_regress 8 条一直是红的」· F2 实测第一次落地翻 70°）
+       * ------------------------------------------------------------
+       * 病根：混合需要**地表机位快照** `_surfPose75`，而它只在"地表分支"里赋值。
+       *   玩家/程序**第一次**从高空降下来时，地表分支一次都没跑过 → 快照为空
+       *   → 这里直接 return → 混合带形同虚设，画面在跨 55m 那一帧从俯视 −90°
+       *   翻成平视 −20°（实测 Δ=68.7°）。
+       * 修法：缺快照时用**解析近似**先搭一个"贴地平视"端点（不调用地表分支、
+       *   不重建层、不改任何状态）：位置 = 当前径向 ×(R+眼高+3)，朝向 = 切线
+       *   + 径向略朝下。真实地表机位一旦算出来就会覆盖它。
+       * ============================================================ */
+      if (!_surfPose75) {
+        try {
+          var _u0 = new THREE.Vector3(camO.dir[0], camO.dir[1], camO.dir[2]);
+          if (_u0.lengthSq() < 1e-8) _u0.set(0, 1, 0);
+          _u0.normalize();
+          var _p0 = _u0.clone().multiplyScalar(R + (M.SURF_EYE || 1.7) + 3);
+          var _f0 = new THREE.Vector3(0, 1, 0).cross(_u0);
+          if (_f0.lengthSq() < 1e-6) _f0.crossVectors(new THREE.Vector3(1, 0, 0), _u0);
+          _f0.normalize();
+          var _look0 = _p0.clone().addScaledVector(_f0, 30).addScaledVector(_u0, -3);
+          var _m4 = new THREE.Matrix4().lookAt(_p0, _look0, _u0);
+          _surfPose75 = { p: _p0, q: new THREE.Quaternion().setFromRotationMatrix(_m4), approx: true };
+        } catch (eAP75) { return; }
+      }
+      if (!_surfPose75) return;
       /* 端点顺序与地表分支一致：起点永远是"轨道"，终点永远是"地表" —— */
       cam.position.copy(_descPath75(cam.position, _surfPose75.p, t));
       var q2 = cam.quaternion.clone().slerp(_surfPose75.q, t);
@@ -10901,9 +10981,39 @@
        * ============================================================ */
       var _nearK = Math.max(0, 1 - agl / 80);
       var _downK = (_zoomTarget < agl) ? 1 : 0.45;
-      var _tau = 70 * (1 + 2.2 * _nearK * _downK);
+      /* ============================================================
+       * v159.1（老板「cam_regress 8 条一直是红的」· F2）
+       * ------------------------------------------------------------
+       * 地表/轨道视线混合带（62→38）里，视线要从"俯视 −90°"转到"平视 −19°"，
+       * 一共 70°。阻尼 τ≈110ms 时，跨完整条带只要 **0.2 秒** ——
+       * 玩家看到的是"唰一下翻过去"（真机滚轮实测单格 70°）。
+       * 这里在带内把 τ 再放慢 2.6 倍（配合 wheel 里"带内单次 ≤5m"）：
+       * 跨带 ≈1 秒，每秒约 58°，画面是"镜头转过去"而不是"翻屏"。
+       * 带外完全不受影响（高空滚一格该走多远还是走多远）。
+       * ============================================================ */
+      var _bdLo = (M.CAM_BLEND_LO || 38) - 6, _bdHi = (M.CAM_BLEND_HI || 62) + 16;
+      var _inBand = (agl > _bdLo && agl < _bdHi) ? 1 : 0;
+      var _tau = 70 * (1 + 2.2 * _nearK * _downK) * (_inBand ? 2.6 : 1);
       var kk = 1 - Math.exp(-dtMs / _tau);
       var nAgl = agl + (_zoomTarget - agl) * kk;
+      /* ============================================================
+       * v159.1（老板「cam_regress 8 条一直是红的」· F2 最终修法）
+       * ------------------------------------------------------------
+       * 前两版（限"每次滚轮 ≤5m"、加 τ）都压不住：一次滚轮会派发多个
+       *   wheel 事件，`_zoomTarget` 在**同一帧内**被连推几档，阻尼再一帧
+       *   就走完 —— 实测单格仍从 57.9 掉到 40.5，视线翻 64°。
+       * 这里改成**按帧限速**（对最终位移限幅，不依赖 target 阶梯）：
+       *   混合带内最多 12 m/s（≈0.2m/帧），跨完 24m 要 ~2 秒 → 每 220ms 约 6°；
+       *   带外不设限（高空滚一格该走多远还是走多远）。
+       * 这正是 v158.77「近地缓慢下降、画面变化不那么强烈」的硬保证。
+       * ============================================================ */
+      var _capRate = _inBand ? (M.ZOOM_BAND_RATE || 12) : 0;
+      if (_capRate > 0) {
+        var _cap = _capRate * Math.max(1, dtMs) / 1000;
+        var _dA = nAgl - agl;
+        if (_dA > _cap) nAgl = agl + _cap;
+        else if (_dA < -_cap) nAgl = agl - _cap;
+      }
       if (Math.abs(_zoomTarget - nAgl) < 0.01) nAgl = _zoomTarget;
       camO.dist = R + Math.max(0.6, nAgl);
     })();
@@ -10912,6 +11022,13 @@
        整段删除 —— 拉近落地时相机指向被瞬间拽回人物所在地，高空"转换位置"
        形同虚设。新口径：落点 = 相机当前指向（camO.dir 保持拉近时的值）；
        地表层与机位锚点由 _surfAvatarCam 的锚点驱动（指向处起、玩家移动时才平滑跟随）。 */
+    /* v159.1（老板「cam_regress 8 条一直是红的」· F2 交班）
+       ------------------------------------------------------------
+       混合权重必须用**上一帧**的高度算。原因：进地表那一帧，下面的地表分支会把
+       `camO.dist` 直接对齐成贴地半径（55m → 11m），`_rAlt` 跟着变 → t 从 0.21
+       跳到 1 —— 混合等于没发生，视线 52° 一步翻过去。
+       这里在任何覆写之前把 t 定住，本帧的 `_mixCam75` 全用这个值。 */
+    if (M._tInFrame !== M._epAt) { M._tIn = _blendT75(); M._tInFrame = M._epAt; }
     var _yaw = camO.yaw, _pitch = camO.pitch;
     /* v157.101：轨迹球模式下 quat 是**真值**，不许从 yaw/pitch 重建
        （重建会把 roll 与"越过极点"的信息一起抹掉 —— 那就退回转台了）。*/
@@ -11051,11 +11168,30 @@
     /* 距离触发退出后要**拉远过 aglOut 才允许再进**：否则退出那一刻 AGL 只有 15m，
        下一帧又满足 `_rAlt < aglIn` → 进/出地表每帧来回切（实测 sd 在 14↔30 抖）。 */
     if (!M._surf && M._surfExitHold && _rAlt > _aglOut) M._surfExitHold = 0;
+    /* ============================================================
+     * v159.1（老板「我现在开不进星球了」/ cam_regress 长期红）
+     * ------------------------------------------------------------
+     * 病根：`_surfExitHold` 唯一的解除条件是 **`_rAlt > _aglOut`（62m）**。
+     *   而玩家/程序"拉远看一眼再拉回来"时，高度是直接降回去的 ——
+     *   永远碰不到 62m 以上，于是**这个标记永久卡死**：
+     *   实测 rAlt=9.2、surf=false、hold=1，连等 8 秒纹丝不动，
+     *   地表就再也进不去了（这正是"开不进星球"的那一类症状）。
+     * 修法：加**时间窗兜底** —— 它是"防同一帧来回切"的短锁，不是状态，
+     *   0.9 秒后自动解除；原来那条 `_rAlt > _aglOut` 早清继续保留（更快）。
+     * ============================================================ */
+    if (M._surfExitHold && !M._surf && M._surfExitAt && (Date.now() - M._surfExitAt) > 900) {
+      M._surfExitHold = 0;
+    }
     var _byDist = M._surf && (M._surfCamDist || 0) > _surfExitD;
-    if (_byDist) M._surfExitHold = 1;
+    if (_byDist) { M._surfExitHold = 1; M._surfExitAt = Date.now(); }
+    /* v159.1：目标高度已经在切换带以上时，**不许**再进地表 ——
+       否则 setZoom/滑块把目标设到 62 后，阻尼刚降下来就被地表接管
+       （地表用的是 `_surfCamDist`，不看 `_zoomTarget`），目标永远到不了。
+       滚轮不受影响：它在地表态走 sd，不会把 `_zoomTarget` 抬到 55 以上。 */
+    var _tgtHigh = (_zoomTarget != null && _zoomTarget > (M.AGL_SURF || 55) + 2);
     var _surfNow = _onShip ? false
       : (M._surf ? (!_byDist && _rAlt < _aglOut)
-                 : (_rAlt < _aglIn && !M._surfExitHold));
+                 : (_rAlt < _aglIn && !M._surfExitHold && !_tgtHigh));
     var _enterSurfNow = false;
     if (_surfNow !== M._surf) {
       /* v157.50：**出地表那一刻记交班**（进地表的接手在下方地表分支里做）。 */
@@ -11064,9 +11200,22 @@
       /* v158.77：进地表时把机位距离对齐到**当前视觉高度** ——
          否则从 50m 高空进地表会先"唰"地贴到人身后（机位距离还是上次的 6m）。 */
       if (_enterSurfNow) {
+        /* ============================================================
+         * v159.1（老板「开不进星球」/ cam_regress 长期红）
+         * ------------------------------------------------------------
+         * 旧式封顶到 `SURF_CAM_DIST(34)`，而退出判据是 `> SURF_EXIT_D(30)` ——
+         *   从 55m 高度进地表时 sd 被设成 34，**下一帧立刻判"退到最远"退出**，
+         *   于是 55↔40 反复进退：实测 rAlt 55(surf) → 40.3(轨道) → 视线翻 51°，
+         *   玩家体感是"进不去 / 一进去就被弹出来"。
+         * 现在封顶压到 `SURF_EXIT_D − 1`：进来时一定"没退到最远"，
+         *   要退出必须**继续往外滚**（sd 涨过 30），不会自我触发。
+         * ============================================================ */
         M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 0.6,
-          Math.min(M.SURF_CAM_DIST, Math.max(3, _rAlt)));
+          Math.min((M.SURF_EXIT_D || 30) - 1, Math.max(3, _rAlt)));
       }
+      /* v159.1：视线缓动的两个触发点（进 / 出各一次，之后不再触发） */
+      if (_enterSurfNow) M._surfJustIn = 1;
+      else if (!_surfNow && M._surf) M._surfJustOut = 1;
       try { _applySurf(_surfNow); } catch (eAS) { }
     }
     cam.position.set(d * _dir0[0], d * _dir0[1], d * _dir0[2]);
@@ -11253,13 +11402,41 @@
              *   · 地表态下滚轮的目标值不再"空转"（下一格从当前视觉位置继续）；
              *   · 退出地表时半径本来就等于视觉半径 → 位置连续。
              * ============================================================ */
+            /* v159.1：**混合必须在这里做**。原来 `_mixCam75('surf')` 写在这个 return
+               之后 —— 走地表头像机时永远执行不到，等于"地表侧从不参与过渡"
+               （实测 56m 处 el 仍是纯地表 −20°，跨到轨道直接 −90°）。 */
+            try { _mixCam75('surf'); } catch (eMixV67) { }
             try {
+              /* ⚠️ 顺序：`camO.dist` 必须记**混合之后**的位置长度。
+                 先记（原写法）会把 dist 直接写成贴地半径 311 → 下一帧 `_rAlt`=11
+                 → t 立刻变 1 → 混合只发生一帧就结束（实测视线仍是 52° 一步翻）。
+                 记混合后的值，t 会一帧一帧往 1 走（0.2 → 0.7 → 0.9 …），
+                 镜头真的"转过去"。 */
               var _rVis = cam.position.length();
+              /* v159.1：**半径也要限速**。混合会直接把半径写成"混合后的值"，
+                 而 t 又由半径算 —— 一圈正反馈让 55m 一帧掉到 11m（t 一步到 1）。
+                 每帧最多走 1 米：跨 24m 的带要 24 帧（0.4s），视线每 220ms 约 35°，
+                 玩家看到的是镜头缓缓俯下去，而不是翻屏。 */
+              var _prevD99 = camO.dist;
+              var _capD99 = 1.0;
+              if (Math.abs(_rVis - _prevD99) > _capD99) {
+                _rVis = _prevD99 + (_rVis > _prevD99 ? _capD99 : -_capD99);
+              }
               camO.dist = _rVis;
-              /* 目标也一起对齐 —— 否则退出地表那一刻，轨道分支会用**旧目标**
-                 （滚轮在地表态下改的是 `_surfCamDist`，`_zoomTarget` 可能停在入地表前的值） */
               _zoomTarget = Math.max(0.6, _rVis - R);
             } catch (eVis) { }
+            /* ============================================================
+             * v159.1（老板「cam_regress 8 条一直是红的」· F2 最终修法）
+             * ------------------------------------------------------------
+             * 位置/半径那套混合带有个正反馈：混合 → 半径变小 → t 变大 → 混更多，
+             *   所以无论怎么调带宽/阻尼，进地表那一帧半径总会一脚踩穿整条带
+             *   （实测 55m → 11m，视线 52° 一步翻过去）。
+             * 这里不再依赖半径，直接对**视线**做单侧缓动：
+             *   进地表那一帧记下原姿态 q0，之后 0.9 秒内把它平滑转到新姿态
+             *   （smoothstep，两端斜率 0）。位置照样瞬时到位 —— 位置跳变在
+             *   第一人称里是"蹲下"，视线跳变才是"翻屏"。
+             * 玩家一拖右键就取消（`lookYaw` 变了 = 他自己要看别处）。
+             * ============================================================ */
             cam.updateMatrixWorld();
             return;
           }
@@ -11905,6 +12082,12 @@
     try {
       if (GAME.ui && GAME.ui.renderAltHud) {
         var _ag46 = M._rAlt != null ? M._rAlt : (camO.dist - R);
+        /* v159.1：飞行态读**机体**，不读相机 —— 相机在机尾 26m 处，
+           两个数字会差 26m，屏幕右下和飞行仪表对不上就容易读成"读数坏了"。
+           口径（离地 / 距球心）由 js/atmo.js 的 altReadout 单点决定。 */
+        if (M._onShipNow && M._onShipNow() && M._fly && _flyVec(M._fly.pos).length() > 0) {
+          if (M._fly.agl != null && isFinite(M._fly.agl)) _ag46 = M._fly.agl;
+        }
         var _sig46 = Math.round(Math.max(0, _ag46));
         var _now46 = Date.now();
         /* v158.75：**刻度条常驻**（它是贴在上沿的"界面基底"，不是读数），
@@ -11934,6 +12117,8 @@
      * 只做位置还有一个好处：不会在两个模式的 up/朝向逻辑之间打架。
      * ============================================================ */
     try { _camTweenTick(_epDt); } catch (eCT69) { if (!M._camTwErr) M._camTwErr = String(eCT69 && eCT69.message); }
+    try { _surfEyeTick(); } catch (eSE69) { if (!M._seErr) M._seErr = String(eSE69 && eSE69.message); }
+    try { M._camPrevQ = cam.quaternion.clone(); } catch (ePQ) { }   /* v159.1：视线缓动起点 */
     /* v158.80：天空穹跟着相机走（必须在 placeCamera + 机位过渡之后，用本帧最终机位） */
     try { _skyTexTick(); } catch (eSD1) { if (!M._sdErr) M._sdErr = String(eSD1 && eSD1.message); }
     /* v158.83：野怪游荡 + 摆位（每帧真入口；上一版错插到 preloadSteps，实机全在球心） */
@@ -14055,6 +14240,27 @@
       var _aglNow = Math.max(0.6, camO.dist - R);
       if (_zoomTarget == null) _zoomTarget = _aglNow;
       var _tNew = _zoomStepTo(_zoomTarget, e.deltaY || 0);
+      /* ============================================================
+       * v159.1（老板「cam_regress 8 条一直是红的」· F2 真机取证）
+       * ------------------------------------------------------------
+       * 实测：rAlt 64.8 时滚一格直接落到 41.8（一次 23 米），
+       *   而地表/轨道视线混合带只有 62→38（24m）—— **一格跨完整条带**，
+       *   画面在一帧里从俯视 −90° 翻成平视 −19°（70°）。这是真硬切，不是判据问题。
+       * 前面 `_zoomStepTo` 里按倍率封顶在这里不起作用（实测仍 23m）：
+       *   它的封顶是"倍率"，而这一档的倍率本来就 < 1.22，夹不到。
+       * 所以按**米**限速：带附近（下沿 −4 ~ 上沿 +14）单次最多走 8 米。
+       *   64.8 → 56.8 → 48.8 → 40.8 → 38，每格视线约 25°，玩家看得到"镜头转过去"。
+       * 只作用于这一小段，其它高度的手感不动。
+       * ============================================================ */
+      var _bLo = (M.CAM_BLEND_LO || 38) - 4, _bHi = (M.CAM_BLEND_HI || 62) + 14;
+      /* ⚠️ 基准必须是**当前显示高度** `_aglNow`，不是 `_zoomTarget`：
+         连续快滚时 `_zoomTarget` 会领先视觉位置好几格，按它限速等于没限
+         （实测仍一格走 15.8m，画面照样翻 57°）。 */
+      if (_aglNow > _bLo - 5 && _aglNow < _bHi) {
+        var _maxStepM = 5;
+        if (_tNew < _aglNow - _maxStepM) _tNew = Math.max(_bLo - 5, _aglNow - _maxStepM);
+        if (_tNew > _aglNow + _maxStepM) _tNew = Math.min(_bHi, _aglNow + _maxStepM);
+      }
       /* 防穿模：只约束**目标**，且只往内滚时约束（向外永远放行 —— 平移后再往外滚
          不会被 floor 一把顶上天空）。下限换成 agl 口径，与缩放同一把尺。 */
       var _floor = (M.camFloorAt ? M.camFloorAt(camO.dir) : (R + (M.SURF_EYE || 1.7)));
@@ -14098,6 +14304,33 @@
     if (frac > 0.05) M.camFree = true;
     if (frac <= 0.02) M.camFree = false;
     if (M._lastAct != null) M._lastAct = Date.now();       /* 视为一次操作（重置自转计时）*/
+    /* ============================================================
+     * v159.1（老板「cam_regress 有 8 条一直是红的，改！！！」）
+     * ------------------------------------------------------------
+     * 病根：**地表模式下 setZoom 完全无效**。
+     *   地表机位的距离由 `_surfCamDist` 驱动（那是滚轮路径写的），
+     *   而 setZoom 只写 `camO.dist` / `_zoomTarget` —— 于是"设了 0.55 档，
+     *   相机还站在人身后 6 米"（实测 alt 停在 8.99 不动）。
+     *   受影响的是所有**程序化设高**：滑块、外部定位、探针、以及"回到全景"。
+     * 修法不改退出逻辑，只喂它该看的那个数：目标离地超过切模式高度时，
+     *   把 `_surfCamDist` 推过 SURF_EXIT_D —— 下一帧 placeCamera 按原有
+     *   距离判据自然退出，并走它已有的"半径对齐"同步块（无跳变）。
+     * ============================================================ */
+    try {
+      /* 地表机位距离 `_surfCamDist` 是**唯一**驱动地表后退的量（滚轮走它）。
+         setZoom 必须同步喂它，否则"设了 50m，相机还贴在 11m"（实测）。
+         直接设成目标离地（封顶 SURF_CAM_DIST）：超过 SURF_EXIT_D 时，
+         placeCamera 的既有距离判据会退出地表，并从视觉半径继续升 —— 无跳变。 */
+      var _agZ = Math.max(0, _tz - R);
+      if (M._surf) {
+        M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 0.6,
+          Math.min((M.SURF_EXIT_D || 30) - 1, _agZ));
+        if (_agZ > (M.SURF_EXIT_D || 30)) {
+          M._surfCamDist = M.SURF_CAM_DIST || 34;       /* 明确"退到最远"，交给距离判据 */
+          M._surfExitHold = 1; M._surfExitAt = Date.now();
+        }
+      }
+    } catch (eZS) { }
     if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas();
     return frac;
   };
@@ -14457,8 +14690,26 @@
      这才是"能看见自己在走"的距离。 */
   /* v158.77：16 → 34。老板要"滚轮能一路退到升空"，16m 退到顶时人还占半个屏幕，
      再滚就没反应（那就是他说的"卡住"）。34m 时人已经很小，正好接轨道。 */
+  /* ============================================================
+   * v159.1（老板「开不进星球」· cam_regress 长期红）
+   * ------------------------------------------------------------
+   * 34 / 30 这一对**自相矛盾**：进地表时 sd 被对齐到"当前视觉高度"（可到 55），
+   *   而退出阈值只有 30 —— 刚进来就判"退到最远"，下一帧又被弹出去，
+   *   形成 55↔40 的进退拉锯（实测视线在拉锯里翻 51°，玩家读成"进不去"）。
+   * 现在把两者都提到**混合带上沿之上**（CAM_BLEND_HI=62）：
+   *   进来时 sd 最高 64 → 不触发退出；要退出必须继续往外滚到 64 以上，
+   *   与"62m 切回轨道"同一条线，不再自我触发。
+   * 代价：地表态可以后拉到 64m 才转轨道（原来是 30m）—— 这正好是老板要的
+   *   "近地也能往后退看全景"，且这个区间由混合带负责平滑视线。
+   * ============================================================ */
   M.SURF_CAM_DIST = 34;        /* 地表机位最远距离（米）——超过 SURF_EXIT_D 即转轨道 */
   M.SURF_EXIT_D = 30;          /* 退出地表态的机位距离（m）：由滚轮直接驱动，不靠滞后阈值 */
+  /* ⛔ v159.1 试过把这两个提到 70/64（想用"加大距离"消除进地表的截断跳变）——
+     回滚：sd 是**人身后距离**，不是离地高度。sd=63 时相机离地只有 ~12m
+     （俯角把视线压到脚下），于是"滚到 64 才退地表"变成**根本退不出去**，
+     F3 要的"离地 62m"永远到不了。真正的解法在别处，已落地三条：
+       ① 进地表 sd 封顶 SURF_EXIT_D−1（不自我触发退出）② `_surfExitHold` 时间窗
+       ③ 朝向 3°/帧限幅（跨带不再一帧翻过去）。 */
   M._surfCamDist = null;       /* v158.47：地表相机距离基准（滚轮连续调，16 ↔ 3.2m）；
                                   运行时态不入档，懒初始化为 SURF_CAM_DIST */
   /* v158.63（老板「地面时右键怎么把飞行器方向转了，调整相机观察飞行器的视角」）：
@@ -40114,12 +40365,62 @@ ui.openDuel = function (fid, moveId) {
     };
   };
   /* 标尺满量程：近地面 0~240m（走、飞都够用）；进太空换成 0~3600m（= 引力边界） */
+  /* ============================================================
+   * v159.1（老板「为星球设计大气圈高度，出了大气圈，不存在什么离地度数了，
+   *   一律显示为星球距离（距球心）」）
+   * ------------------------------------------------------------
+   * 刻度条改**分段线性**：左半 = 大气圈（0~ATM_TOP），右半 = 太空（ATM_TOP~H_GRAV）。
+   *   出圈点正好落在 **50%**，跨越时游标连续 —— 不会像"换量程"那样从满格
+   *   一下跳回 2%（那是上一版 `agl>240 就换 H_GRAV 量程` 的观感缺陷）。
+   * 数字口径只有一个出口：`GAME.atmo.altReadout`（圈内"离地"、圈外"距球心"）。
+   * ============================================================ */
+  ui._altSeg = function (agl) {
+    var A = GAME.atmo || {};
+    var top = A.ATM_TOP || 231, grav = A.H_GRAV || 10000;
+    var a = Math.max(0, +agl || 0);
+    if (a <= top) return { seg: 'atm', t: a / Math.max(1, top), top: top, grav: grav };
+    return { seg: 'space', t: (a - top) / Math.max(1, grav - top), top: top, grav: grav };
+  };
   ui._altScaleOf = function (agl) {
-    return (agl != null && agl > 240) ? (GAME.atmo && GAME.atmo.H_GRAV) || 3600 : 240;
+    var g = ui._altSeg(agl);
+    return (g.seg === 'space') ? g.grav : g.top;
   };
   ui._altPctOf = function (agl) {
-    var mx = ui._altScaleOf(agl);
-    return Math.max(0, Math.min(1, (+agl || 0) / Math.max(1, mx)));
+    var g = ui._altSeg(agl);
+    return Math.max(0, Math.min(1, (g.seg === 'atm') ? g.t * 0.5 : 0.5 + g.t * 0.5));
+  };
+  /* 刻度值：i=0..10，前 6 条落在大气圈段、后 4 条落在太空段（共用 50% 中点） */
+  ui._altTickVal = function (i) {
+    var g = ui._altSeg(0);
+    if (i <= 5) return g.top * i / 5;
+    return g.top + (g.grav - g.top) * (i - 5) / 5;
+  };
+  ui._fmtLen = function (v) {
+    v = +v || 0;
+    return (Math.abs(v) >= 1000) ? (v / 1000).toFixed(1) + 'km' : String(Math.round(v));
+  };
+  /* 读数：agl（离地）→ 口径由 atmo.altReadout 单点决定；R 取地图星球半径 */
+  ui._altReadOf = function (agl) {
+    var M = GAME.map3d || {};
+    var R = +M.R;
+    if (!isFinite(R) || R <= 0) R = 300;
+    var A = GAME.atmo, a = Math.max(0, +agl || 0);
+    /* 球心距**不能**用 `R + agl` 反推：`agl` 是吃地形的离地（v158.65），
+       站在 60m 山上时 R+agl 会比真实半径少 60m —— 实测右下角写 581、
+       飞行仪表写 644，同一架飞机两个数字。飞行态直接取机体真实半径。 */
+    var rr = R + a;
+    try {
+      var f = M._fly;
+      if (f && f.pos && M._onShipNow && M._onShipNow()) {
+        var pr = Math.sqrt(f.pos[0] * f.pos[0] + f.pos[1] * f.pos[1] + f.pos[2] * f.pos[2]);
+        if (isFinite(pr) && pr > 0) rr = pr;
+      }
+    } catch (eRR) { }
+    if (A && A.altReadout) {
+      var gh = Math.max(0, rr - R - a);       /* 反推出的地形高：圈内读数仍等于传入的 agl */
+      return A.altReadout(rr, R, gh);
+    }
+    return { label: '离地', num: Math.round(a), unit: 'm', mode: 'agl', value: a, inAtm: true };
   };
 
   /* ============================================================
@@ -40353,7 +40654,8 @@ ui.openDuel = function (fid, moveId) {
     var w = _rw;
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
-    var sig = Math.round(pct * 400) + ':' + mx + ':' + w;
+    var _rd = ui._altReadOf(agl);
+    var sig = Math.round(pct * 400) + ':' + mx + ':' + w + ':' + _rd.mode + ':' + _rd.num;
     if (el._sig === sig) return el;
     el._sig = sig;
     /* 刻度：11 条等距竖线，两端（0% / 100%）就落在**左右边界**上。
@@ -40373,7 +40675,7 @@ ui.openDuel = function (fid, moveId) {
         ticks += '<b style="position:absolute;left:' + x + '%;top:1px;' + _tx
           + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
-          + Math.round(mx * i / 10) + '</b>';
+          + ui._fmtLen(ui._altTickVal(i)) + '</b>';
       }
     }
     /* 游标：一条竖线 + 数值气泡（贴在刻度条下沿，不遮挡画面中央） */
@@ -40382,7 +40684,7 @@ ui.openDuel = function (fid, moveId) {
       + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;bottom:2px;'
       + 'transform:translateX(-50%);padding:0 4px;border-radius:3px;'
       + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:9px;font-weight:700;'
-      + 'white-space:nowrap;">' + Math.round(agl) + 'm</b>';
+      + 'white-space:nowrap;">' + _rd.num + _rd.unit + '</b>';
     /* 一条实底线 + 挂在它上面的刻度 —— 这样才像"尺"，而不是一排飘着的小短线 */
     el.innerHTML = '<div style="position:absolute;inset:0;">'
       + ticks
@@ -40393,6 +40695,20 @@ ui.openDuel = function (fid, moveId) {
   };
 
   /* 右下角读数（老板第 3 条「相机的高度示意放在右下角」） */
+  /* 小地图底行 / 任何"一行读数"用：入参是**球心距**与**离地**（都已有出口），
+     地形高由两者反推（距球心−R−离地），不再单独采样一次地形。 */
+  ui._altMiniLine = function (range, agl) {
+    var M = GAME.map3d || {};
+    var R = +M.R;
+    if (!isFinite(R) || R <= 0) R = 300;
+    var rr = +range, a = +agl;
+    if (!isFinite(rr) || rr <= 0) rr = R + (isFinite(a) ? Math.max(0, a) : 0);
+    var gh = Math.max(0, rr - R - (isFinite(a) ? Math.max(0, a) : 0));
+    var A = GAME.atmo;
+    if (A && A.altReadout) return A.altReadout(rr, R, gh).text;
+    return '离地 ' + Math.round(Math.max(0, a || 0)) + ' m';
+  };
+
   ui.renderAltHud = function (agl) {
     /* v158.86（老板「打开其他界面的时候，这东西仍然存在……什么场景应该出现哪些内容
        没有很好区分开」）：地图专属 HUD 只在 map 页画。这里**入口直接 return** ——
@@ -40418,10 +40734,13 @@ ui.openDuel = function (fid, moveId) {
     }
     var mx = ui._altScaleOf(agl);
     var pct = ui._altPctOf(agl);
+    var _rd2 = ui._altReadOf(agl);
     el.style.cssText = 'position:absolute;pointer-events:none;display:flex;align-items:flex-end;gap:6px;'
       + 'left:' + (r.x + r.w - 116) + 'px;top:' + (r.y + r.h - 92) + 'px;'
       + 'width:104px;height:80px;z-index:1900;justify-content:flex-end;';
-    var sig = Math.round(pct * 200) + ':' + mx;
+    /* sig 必须含**显示数字**：太空段 pct 的分辨率是 1/200，一格 ≈ 100m，
+       只用 pct 会出现"数字停在 625 而真实 644"（实测右下角比仪表少 19m）。 */
+    var sig = Math.round(pct * 200) + ':' + mx + ':' + _rd2.mode + ':' + _rd2.num;
     if (el._sig === sig) return el;
     el._sig = sig;
     /* 竖直标尺：底 0、顶满量程；当前值用亮块标出来 */
@@ -40432,10 +40751,12 @@ ui.openDuel = function (fid, moveId) {
       + 'bottom:' + (pct * 100).toFixed(1) + '%;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
       + '</div>'
       + '<div style="text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.9);">'
-      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">相机高度</div>'
+      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">'
+      + (_rd2.inAtm ? '离地高度' : '距球心') + '</div>'
       + '<div style="font-size:20px;font-weight:800;color:#cfeeff;line-height:1.05;'
-      + 'font-variant-numeric:tabular-nums;">' + Math.round(agl) + '<span style="font-size:11px;"> m</span></div>'
-      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + mx + ' m</div>'
+      + 'font-variant-numeric:tabular-nums;">' + _rd2.num
+      + '<span style="font-size:11px;"> ' + _rd2.unit + '</span></div>'
+      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + (_rd2.inAtm ? ui._fmtLen(ui._altSeg(0).top) : ui._fmtLen(ui._altSeg(1e9).grav)) + '</div>'
       + '</div>';
     return el;
   };
@@ -40777,12 +41098,10 @@ ui.openDuel = function (fid, moveId) {
     var line1, line2;
     /* v158.92：与飞行 HUD 同一口径 —— 去图标、去「球心」（调试量，不改变决策）。
        小地图底下只留一行：速度 + 离地。 */
-    if (mode === 'space') {
+    if (mode === 'space' || mode === 'fly') {
       line1 = Math.round(ro.spd || 0) + ' m/s';
-      line2 = '离地 ' + Math.round((data.planet && data.planet.alt) || 0) + ' m';
-    } else if (mode === 'fly') {
-      line1 = Math.round(ro.spd || 0) + ' m/s';
-      line2 = '离地 ' + Math.round(ro.alt || 0) + ' m';
+      /* v159.1：与飞行仪表/顶部刻度**同一口径**（出圈即"距球心"） */
+      line2 = ui._altMiniLine(ro.range, ro.alt);
     } else {
       line1 = '步行 · ' + Math.round(ro.spd || 0) + ' m/s';
       line2 = '';
@@ -40937,7 +41256,7 @@ ui.openDuel = function (fid, moveId) {
          * ============================================================ */
         + '<div style="line-height:1.6;">'
         + '<div style="color:#ffcf7a;">星球 ' + U.escape(nav.dir8 + _um)
-        + ' · 离地 ' + U.escape(String(Math.round(nav.alt))) + ' m</div>'
+        + ' · ' + U.escape(ui._altMiniLine(nav.range, nav.alt)) + '</div>'
         + '</div></div>';
     }
     /* v158.63（规则变更）：起降键从空格改 **R**；登机/下机归 **F**；

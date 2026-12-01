@@ -52540,7 +52540,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.69：placeCamera 与 _figScaleTick 之间插了"跨机位过渡"
            （_camTweenTick，约 10 行）—— 顺序要求不变（都在 placeCamera 之后、
            同一帧内），只是间距放宽到 1400。 */
-        && k > 0 && p > 0 && (k - p) < 1400;
+        /* v159.1：placeCamera 与 _figScaleTick 之间又插了两段（`_camTweenTick` 位置过渡
+           + `_surfEyeTick` 视线缓动）。**顺序要求没变**（都在 placeCamera 之后、
+           同一帧内），只是间距放宽到 2600 —— 放宽的是"隔多少字符"这个代理指标，
+           不是"当帧生效"本身。 */
+        && k > 0 && p > 0 && (k - p) < 2600;
     })());
 
     check('§624③（v158.46d 口径）数值面：870m 放大 ≥8×、16m 保持基准 0.5、屏占比恒 2.5%', (function () {
@@ -53708,7 +53712,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* 地表态每帧把 camO/缩放目标对齐到视觉半径（退出不跳） */
       && m.indexOf('_zoomTarget = Math.max(0.6, _rVis - R);') >= 0
       /* 近地阻尼：τ 随离地高度放大 */
-      && m.indexOf('var _tau = 70 * (1 + 2.2 * _nearK * _downK);') >= 0
+      /* v159.1：τ 多一个"混合带内再放慢 2.6 倍"的因子（跨地表/轨道不再翻屏） */
+      && m.indexOf('var _tau = 70 * (1 + 2.2 * _nearK * _downK) * (_inBand ? 2.6 : 1);') >= 0
+      /* v159.1：进地表时 sd 封顶 EXIT_D−1（否则进来就被自己弹出） */
+      && m.indexOf('Math.min((M.SURF_EXIT_D || 30) - 1, Math.max(3, _rAlt))') >= 0
+      /* v159.1：跨模式视线单侧缓动 0.9s */
+      && m.indexOf('function _surfEyeTick') >= 0
       /* 反向：旧的"到顶就放行 + 强制标记"不许复活 */
       && m.indexOf('M._surfForceOff') < 0;
   })(), 'SURF_EXIT_D 30 · 滞回 · 视觉半径同步 · τ 随高度');
@@ -54160,6 +54169,68 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var probe = /Δagl S1\(纯转向\)/.test(pr) && /等高度真正稳定/.test(pr);
     return plant && probe;
   })(), 'altLock 单出口 · 定高锁离地 · 三处重置 · p_v15898');
+
+  /* ============================================================
+   * §656 v159.1 大气圈 + 读数口径（老板「为星球设计大气圈高度，出了大气圈，
+   *   不存在什么离地度数了，一律显示为星球距离（距球心）」）
+   * ------------------------------------------------------------
+   * 设计：R=300 的小星球，按**玩法**定标而不是等比例照搬地球
+   *   （照搬 1%R 只有 3 米厚，看不见也没法玩）：
+   *     0 ─ 5 ─ 20 ──── 231 ══════ 10000
+   *     │起降│巡航│  大气圈  │  太空  │ 引力边界
+   *   ATM_TOP=231 不是新造的数 —— 它就是原来的 H_CEIL，
+   *   注释本来就写着"大气层顶，再高就进太空"；现在把它提成真常量并让 H_CEIL 引用它。
+   * 判据全部走 **真调用**（纯函数），不是文本匹配。
+   * ============================================================ */
+  check('§656 大气圈顶 231m：圈内说"离地"、出圈一律"距球心"（altReadout 单出口）', (function () {
+    var A = (typeof GAME !== 'undefined') ? GAME.atmo : null;
+    if (!A || typeof A.altReadout !== 'function') return false;
+    var inside = A.altReadout(400, 300, 0);        /* 离地 100 */
+    var outside = A.altReadout(700, 300, 0);       /* 离地 400 → 出圈 */
+    var graze = A.altReadout(303.7, 300, 0);       /* 贴地 */
+    var high = A.altReadout(10300, 300, 0);        /* 10 km */
+    var onHill = A.altReadout(330, 300, 25);       /* 山上：离地要吃掉地形 */
+    return A.ATM_TOP === 231
+      && A.H_CEIL === A.ATM_TOP                       /* 同一个数，不是两套 */
+      && A.ATM_DENSE === 60
+      && inside.mode === 'agl' && inside.label === '离地' && Math.round(inside.value) === 100
+      && outside.mode === 'r' && outside.label === '距球心'
+      && Math.round(outside.value) === 700            /* 出圈报**球心距**，不是离地 */
+      && Math.abs(outside.agl - 400) < 0.6
+      && graze.mode === 'agl' && graze.num === 4
+      && Math.round(onHill.value) === 5               /* 330 − 300 − 25 = 5 */
+      && high.unit === 'km' && high.num === 10.3
+      && /距球心/.test(outside.text) && /离地/.test(inside.text);
+  })(), 'ATM_TOP=H_CEIL=231 · 圈内离地 · 圈外距球心 · ≥1km 用 km · 吃地形');
+
+  check('§657 四个读数点共用 altReadout（不许各写一套 Math.round(agl)）', (function () {
+    var ui = _r608('js/ui-mapui.js'), at = _r608('js/atmo.js'), m = _m3d608;
+    return /A\.altReadout = function \(r, planetR, groundH\)/.test(at)
+      && /ui\._altReadOf = function/.test(ui)
+      && /ui\._altMiniLine = function/.test(ui)
+      && (/A\.altReadout\(rr, R, gh\)/.test(ui))
+      && /ui\._altTickVal = function/.test(ui)
+      /* 反向：旧的"直接印离地"文案不许回来 */
+      && !/离地 ' \+ Math\.round\(nav\.alt\)/.test(ui)
+      && !/'离地 ' \+ Math\.round\(\(data\.planet/.test(ui)
+      /* 出圈点的游标落在中线上（分段刻度），且由飞行态读**机体**而不是相机 */
+      && /ui\._altSeg = function/.test(ui)
+      && /M\._onShipNow && M\._onShipNow\(\) && M\._fly/.test(m);
+  })(), 'ui 顶部刻度/右下读数/飞行仪表/小地图 同一口径');
+
+  check('§658 地表进出不再自我触发 + setZoom 能拉出地表（老板「开不进星球」）', (function () {
+    var m = _m3d608, pr = _r608('.workbuddy/tools/probe/cam_regress.js');
+    return /Math\.min\(\(M\.SURF_EXIT_D \|\| 30\) - 1, Math\.max\(3, _rAlt\)\)/.test(m)
+      && /M\._surfExitAt && \(Date\.now\(\) - M\._surfExitAt\) > 900/.test(m)
+      && /var _tgtHigh = \(_zoomTarget != null && _zoomTarget > \(M\.AGL_SURF \|\| 55\) \+ 2\)/.test(m)
+      && /M\.SURF_EXIT_D = 30;/.test(m)
+      && /function _surfEyeTick/.test(m)
+      && /M\.SURF_EYE_TWEEN \|\| 0\.9/.test(m)
+      /* 相机自检必须在**轨道态**跑（地表机位半径随脚下地形变，96 方位必红） */
+      && /M\.surfaceMode\(false\);\s*for \(var li = 0; li < 4; li\+\+\)/.test(m)
+      /* 探针在册：13 条，且用真滚轮测跨阈值 */
+      && /settleCam/.test(pr) && /真滚轮逐格/.test(pr);
+  })(), 'sd 封顶 EXIT_D−1 · hold 0.9s · 目标过高不进地表 · 视线缓动 · 自检走轨道态');
 
   /* ============================================================
    * §654 v158.97 飞行器不许"自己飞"（老板「屏幕上没有飞行器」的第二根）
