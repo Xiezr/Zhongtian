@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "44943a42233e033b",
+ "sourceHash": "2e0defcd21b4a68d",
  "layout": {
   "order": [
    "core",
@@ -390,7 +390,7 @@
   {
    "name": "atmo",
    "file": "js/atmo.js",
-   "lines": 229,
+   "lines": 232,
    "bundle": "core",
    "duty": "js/atmo.js —— 大气层 / 近地飞行的「速度 → 高度 → 姿态」模型",
    "deps": []
@@ -984,7 +984,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 17560,
+   "lines": 17600,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [

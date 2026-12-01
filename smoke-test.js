@@ -51915,7 +51915,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            鼠标杆量整条退役 —— 反向断言禁止复活。 */
         && !/_yawCmd -= \(fly\.nx/.test(src)
         && !/_pitCmd -= \(fly\.ny/.test(src)
-        && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
+        && /var _yawAx = _bank;/.test(src)
         /* v158.70：Q/E 翻滚退役（键让给油门）—— 反向守卫 */
         && !/if \(q && !e\) _rolCmd -=/.test(src)
         /* ② 角加速度限幅：建立/回收各一条 —— "按下去"不等于"已经转到位" */
@@ -52854,7 +52854,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* v158.77：`_gearUse` —— 地形坡度只对 60m 以下生效 */
       && /var _tgtP = _gearUse \+ \(fly\.pitchMan \|\| 0\);/.test(src)
       && /_AT\.levelMix\(_since\)/.test(src)
-      && /var _yawAx = \(fly\.zone === 'space'\) \? _bank : radial;/.test(src)
+      && /var _yawAx = _bank;/.test(src)
       /* 反向：太空不再"由速度推高度" */
       && !/_AT\.ALT_MAX_RATE_SPACE/.test(src);
   })(), 'zone · 三档高度 · gearPitch+pitchMan · levelMix · yawAx');
@@ -53060,9 +53060,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _m3d608;
     var A = (typeof GAME !== 'undefined' && GAME.atmo) ? GAME.atmo : null;
     return /A\.V_ESCAPE = 80;/.test(a)
-      /* v158.74 规则变更（老板「当前星球所在空间给了多远，加 10 倍」）：
-         引力边界 360 → **3600**（12R）；与 system.EXTENT 同值（另有断言）。 */
-      && /A\.H_GRAV = 3600;/.test(a)
+      /* v159.0 规则变更（老板第 5 条「星系空间设定为 10 公里」）：
+         引力边界 3600 → **10000**；与 system.EXTENT 同值（另有断言）。 */
+      && /A\.H_GRAV = 10000;/.test(a)
       && /if \(v >= A\.V_ESCAPE\) return A\.H_GRAV;/.test(a)
       && !/A\.H_SPACE_K\s*=/.test(a)             /* 旧"每 m/s +60m 不封顶"退役（墓碑注释允许） */
       && /M\.FLY_MAX = 80;/.test(m)
@@ -53072,9 +53072,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /if \(fly\.capT > 0\.8\) fly\.capHit = 0;/.test(m)
       /* 行为下限（不是源码形态）：altOf 到顶必须是 360，且不许再随速度上升。
          ⚠️ 用容差不用 ===：v=30 走的是指数段，返回值是 231.00000000000003。 */
-      && !!A && A.altOf(80) === 3600 && A.altOf(200) === 3600
+      && !!A && A.altOf(80) === 10000 && A.altOf(200) === 10000
       && Math.abs(A.altOf(30) - 231) < 0.01
-      && A.altOf(55) > 231 && A.altOf(55) < 3600;
+      && A.altOf(55) > 231 && A.altOf(55) < 10000;
   })(), 'V_ESCAPE/H_GRAV · altOf 封顶 · capHit');
 
   check('§634③ 飞行相机俯视角：机位高度由"目标天空占比"反解，不再写死 6m', (function () {
@@ -53337,7 +53337,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§637③ 恒星系同图：system 布局 + 太阳贴图 + 远裁剪面 + 不可抵达', (function () {
     var sy = _r608('js/system.js');
     var m = _m3d608;
-    return sy.indexOf('SYS.EXTENT = 3600;') >= 0
+    return sy.indexOf('SYS.EXTENT = 10000;') >= 0
       && sy.indexOf('dist: 26000,') >= 0
       && sy.indexOf('SYS.sunDir = function ()') >= 0
       && sy.indexOf('SYS.layout = function ()') >= 0
@@ -53346,8 +53346,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && m.indexOf('M.systemBodies = function ()') >= 0
       && m.indexOf('_deep ? 42000 : 0') >= 0
       /* EXTENT 与 atmo.H_GRAV 必须同值（两处各写一遍，靠断言绑住） */
-      && _r608('js/atmo.js').indexOf('A.H_GRAV = 3600;') >= 0;
-  })(), 'system.js · sysSun · 42000 · EXTENT=H_GRAV=3600');
+      && _r608('js/atmo.js').indexOf('A.H_GRAV = 10000;') >= 0;
+  })(), 'system.js · sysSun · 42000 · EXTENT=H_GRAV=10000');
 
   check('§637④ 资产索引：一份索引三类资产 + 右上角检索下拉', (function () {
     var us = _r608('js/ui-space.js');

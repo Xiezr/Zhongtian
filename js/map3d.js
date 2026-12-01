@@ -8834,6 +8834,15 @@ import './gltf.js';
      * ============================================================ */
     if (M._surf || M.FOLLOW || fly.phase === 'dock') {
       /* ============================================================
+       * v159.0（老板「仍然没有看到飞行器，不是相机的问题」）
+       * ------------------------------------------------------------
+       * 实测 DOCK 态 `M._shipMesh === null` —— **机体 mesh 根本没建**。
+       *   原因：`_ensureShip()` 只在 `_commitFlight` / 起飞 / 登机里调，
+       *   而停放态走本分支直接 return，一次都没走到。
+       * 后果：玩家站在地上看不到飞行器，也不知道该走向哪里按 F 登机。
+       * ============================================================ */
+      _ensureShip();
+      /* ============================================================
        * v158.97：停放态也要有一个**地面位置**。
        * ------------------------------------------------------------
        * 上一版默认相位改成 dock 之后暴露出来的洞：pos 的初始化只写在
@@ -8915,6 +8924,16 @@ import './gltf.js';
        `fly.parkWant` 在这里按 FLY_PARK_RATE 缓慢转过去（老板「方向只能缓慢
        转动」）：停放中的机体会在地上慢慢摆正，而不是"啪"地转过去。 */
     if (fly.phase === 'landed' || fly.phase === 'boarded') {
+      /* v159.0：冻结态也要刷新**离地读数** —— `fly.agl` 原来只在 cruise 分支里赋值，
+         落地后 HUD 会一直显示"最后一个巡航高度"（实测停在 37m 不归零，
+         玩家读成"没落下来 / 开不进星球"）。 */
+      if (fly.pos) {
+        try {
+          var _rd1 = _flyVec(fly.pos).normalize();
+          var _fl1 = (M.camFloorAt ? M.camFloorAt([_rd1.x, _rd1.y, _rd1.z]) : 0);
+          if (_fl1 > 0) fly.agl = Math.max(0, _flyVec(fly.pos).length() - _fl1);
+        } catch (eAgl1) { }
+      }
       fly.v = 0; fly.vt = 0; fly.stopCmd = 0; fly.sink = 0; fly.turnRate = 0; fly.altRate = 0;
       fly.aim = null; fly.aimPitch = null;      /* v158.63：地面上不残留"目标航向" */
       fly.rateYaw = 0; fly.ratePitch = 0; fly.rateRoll = 0; fly.nx = 0; fly.ny = 0;
@@ -9063,10 +9082,15 @@ import './gltf.js';
         fly.thrN = 0;
       }
     }
-    /* v158.99：vt 是指令速度，只有 Q/E 与档位链会写它 ——
-       这是"重新配平高度"的唯一触发条件，转向/下坡/惯性滑翔都不算。 */
-    if (fly._vtSeen == null) fly._vtSeen = fly.vt;
-    else if (Math.abs(fly.vt - fly._vtSeen) > 0.05) { fly.altLock = null; fly._vtSeen = fly.vt; }
+    /* ============================================================
+     * v159.0（老板第 1 条「取消地面上速度与高度的绑定」）
+     * ------------------------------------------------------------
+     * v158.99 把"速度定高度"收成了 altLock 单出口，但**改油门仍会重新配平**
+     *   —— 本质还是绑定。现在彻底断：地面带高度**只**由 W/S（姿态通道）和
+     *   禁飞区下限决定，速度再怎么变都不碰高度。
+     *   altLock 只在"进入巡航的第一帧"配平一次（见下方 _curAgl < _aglCap 分支），
+     *   其它时候永远为已锁定的值。
+     * ============================================================ */
     var _vmax = M.FLY_MAX || 80, _vmin = -(M.FLY_BACK_MAX || 48);
     /* ============================================================
      * v158.74（第 6 条）：**物理伺服** —— 指令速度 → 实际速度
@@ -9264,7 +9288,18 @@ import './gltf.js';
      *     首版沿用 _bank，而近地面 _bank 与径向有横滚夹角，绕它转会把
      *     机头顺手抬高（实测松手 3.5 秒 pitch 自己从 5.7° 飘到 12°）。
      * ============================================================ */
-    var _yawAx = (fly.zone === 'space') ? _bank : radial;
+    /* ============================================================
+     * v159.0（老板第 3/7 条「控制是对飞行器本身的控制」「↑ 应该能前后
+     *   360 度翻滚」「有时候 ↑↓ 互换」）
+     * ------------------------------------------------------------
+     * 旧版：太空绕机体 up、**近地绕当地径向**。径向是"他物/空间"的量，
+     *   一旦机体有横滚，绕径向偏航就不等于绕机体 up 偏航 —— 于是同样按 A，
+     *   在赤道和在极地、正飞和倒飞，转出来的姿态不一样；抬头到某个角度
+     *   还会因为 head·radial 变号而"↑↓互换"。
+     * 现在：**永远绕机体 up**。姿态只用机体本地基积分，径向只出现在
+     *   "高度通道"（sin(pitch) 算爬升率）和禁飞区里，不参与任何转动。
+     * ============================================================ */
+    var _yawAx = _bank;
     if (Math.abs(fly.rateYaw) > 1e-5) {
       _qA.setFromAxisAngle(_yawAx, fly.rateYaw * dt);
       head.applyQuaternion(_qA); _bank.applyQuaternion(_qA);
@@ -9276,7 +9311,7 @@ import './gltf.js';
     _right.addScaledVector(head, -_right.dot(head));
     if (_right.lengthSq() < 1e-10) {
       _right.crossVectors(head, _bank);
-      if (_right.lengthSq() < 1e-10) _right.crossVectors(head, radial);
+      if (_right.lengthSq() < 1e-10) _right.crossVectors(head, new THREE.Vector3(0, 1, 0));
       if (_right.lengthSq() < 1e-10) _right.set(1, 0, 0);
     }
     _right.normalize();
@@ -9291,9 +9326,14 @@ import './gltf.js';
       _right.applyQuaternion(_qA);
     }
     head.normalize();
+    /* v159.0：机体 up **只做与 head 的正交化**，不再用径向兜底 ——
+       用径向重算 up 等于每帧把机体往"竖直"上掰一次，翻滚到一半就被掰回去，
+       这就是"翻不过去 / 翻一半弹回"的来源。退化时用任意垂直向量兜底。 */
     _bank.addScaledVector(head, -_bank.dot(head));
-    if (_bank.lengthSq() < 1e-8) _bank.copy(radial).addScaledVector(head, -radial.dot(head));
-    if (_bank.lengthSq() < 1e-8) _bank.copy(radial);
+    if (_bank.lengthSq() < 1e-8) {
+      _bank.crossVectors(head, new THREE.Vector3(0, 1, 0));
+      if (_bank.lengthSq() < 1e-8) _bank.crossVectors(head, new THREE.Vector3(1, 0, 0));
+    }
     _bank.normalize();
     /* 姿态角（HUD/探针）：pitch 抬头为正；rollAng = 机体 up 偏离径向多少 */
     fly.pitch = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
