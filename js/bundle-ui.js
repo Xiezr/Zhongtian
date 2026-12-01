@@ -1312,6 +1312,22 @@
     if (d) {
       var hi = (fbm3(d, 52.0, s + 733) - 0.5);
       var k = 1 + hi * 0.10 * (P.detail == null ? 0.7 : P.detail);
+      /* ============================================================
+       * v160.1（老板第 7.4 条 · 第四节「低频宏观色斑（30–100 m 的 fbm 叠进
+       *   顶点色）：空中看不出版块感」）
+       * ------------------------------------------------------------
+       * 病根：现在的色块是**按 5.6m 格上色**（`cellColorOf`），空中看就是
+       *   "方块地图"——相邻格之间只有 `_cellColorSoft` 的一点点过渡，
+       *   没有跨越几十格的大尺度明暗变化。
+       * 加法：两层低频 fbm（波长 ≈170m / 75m，按 R=300 换算 f=11 / 25），
+       *   只调明暗（±9% / ±5%），不改色相 —— 大尺度起伏负责"地景感"，
+       *   不负责"换生态"（换生态是 `sphBiome` 的 t 分支的事）。
+       * 为什么两层而不是一层：单层会被看成"一个大亮斑"；
+       *   两层不成整数倍（11 / 25）才不会叠出明显周期。
+       * ============================================================ */
+      var mac = (fbm3(d, 11.0, s + 991) - 0.5) * 0.18
+              + (fbm3(d, 25.0, s + 992) - 0.5) * 0.10;
+      k *= (1 + mac * (P.detail == null ? 0.7 : P.detail));
       m = [m[0] * k, m[1] * k, m[2] * k];
     }
     if (t === 'lake') {
@@ -2593,9 +2609,11 @@
       sh.uniforms.uSunDirP = { value: M._sunDir };
       sh.uniforms.uGlowP = _plantGlowU;
       sh.uniforms.uGlowOn = { value: isRock ? 0 : 1 };
-      sh.vertexShader = 'varying vec3 vScW;\n' + sh.vertexShader;
+      /* v160.1：根部 AO 需要**局部高度**（yuán 点起算），不是世界 y。 */
+      sh.vertexShader = 'varying vec3 vScW;\nvarying float vLY;\n' + sh.vertexShader;
       sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', [
         '#include <begin_vertex>',
+        '  vLY = position.y;',
         '#ifdef USE_INSTANCING',
         '  vScW = normalize(mat3(modelMatrix) * vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]));',
         '#else',
@@ -2615,7 +2633,7 @@
         '#include <project_vertex>\n  vHazD = length(mvPosition.xyz);');
       sh.fragmentShader = 'uniform vec3 uSunDirP;\nuniform float uGlowP;\nuniform float uGlowOn;'
         + '\nuniform float uHzNear;\nuniform float uHzFar;\nuniform float uHzK;\nuniform vec3 uHzCol;'
-        + '\nvarying vec3 vScW;\nvarying float vHazD;\n'
+        + '\nvarying vec3 vScW;\nvarying float vHazD;\nvarying float vLY;\n'
         + sh.fragmentShader;
       sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', [
         '#include <dithering_fragment>',
@@ -2629,6 +2647,19 @@
         '  gl_FragColor.rgb *= mix(1.0, 0.40, _pn);',
         '  gl_FragColor.rgb += vec3(0.18, 0.95, 0.72) * (uGlowOn * uGlowP * _pn * _pn * _pv * 0.62);',
         /* 雾必须是最后一步（在夜面压暗与荧光之后），否则远景景物的雾色又被乘暗 */
+        /* ============================================================
+         * v160.1（老板第 7.4 条 · 第三层「接地 AO：草/石/建筑根部压暗一圈，
+         *   物体才『咬』在地上」）
+         * ------------------------------------------------------------
+         * 现在草和石头是"贴在地上的贴纸"：根部与地面同亮，看起来是浮着的。
+         * 做法：按**局部高度** `position.y` 把底部压暗 34%，
+         *   0 → 0.45m 用 smoothstep 过渡（草高 0.3~0.6、树 2.6、岩石 0.8，
+         *   所以草的整根都被压、树的根部一圈被压、石头底部一圈被压）。
+         * 为什么按局部 y 而不是"到地形的距离"：实例是逐格撒的，
+         *   每个实例的地面高度都不一样，世界空间算反而更贵且更抖。
+         * 只压暗不提亮 —— 提亮会在阳光面出现一圈白边（假）。
+         * ============================================================ */
+        '  gl_FragColor.rgb *= mix(0.66, 1.0, smoothstep(0.0, 0.45, vLY));',
         '  gl_FragColor.rgb = mix(gl_FragColor.rgb, uHzCol, clamp(smoothstep(uHzNear, uHzFar, vHazD) * uHzK, 0.0, 1.0));'
       ].join('\n'));
     };
@@ -4402,7 +4433,26 @@
           + '  float _relN = (0.70 + 0.46 * _relV) / (0.70 + 0.46 * uPivot);\n'
           + '  gl_FragColor.rgb *= mix(1.0, _relN, uRelief);\n'
           + '  gl_FragColor.rgb *= mix(1.0, _shadeV, uRelief);\n'
-          + '  gl_FragColor.rgb *= 1.0 - uDetAmp * max(0.0, _relV - _relD) * uDetail;';
+          + '  gl_FragColor.rgb *= 1.0 - uDetAmp * max(0.0, _relV - _relD) * uDetail;'
+          /* ============================================================
+           * v160.1（老板第 7.4 条 · 第二层「坡度材质过渡：陡坡露岩、缓坡留草，
+           *   山体不再是整块色」）
+           * ------------------------------------------------------------
+           * 现在整座山的颜色只由生态（`sphBiome` 的 t）和明暗决定，
+           * 30° 的陡壁和 2° 的缓坡是**同一个颜色** —— 所以山体看着像一块塑料。
+           * 做法：坡度 = 1 − dot(法线, 径向)。
+           *   · < 16°（smoothstep 0.28）完全不混，草原/林地保持原色；
+           *   · > 39°（0.62）混 62% 的"岩色"—— 岩色 = **去饱和后压暗**，
+           *     不是另给一个固定灰（固定灰会把红土山染成水泥山）；
+           *   · 中间平滑过渡，所以坡面上是"草→裸岩"的渐变而不是一条线。
+           * 为什么用 `dot(N, radial)` 而不是 `N.y`：这颗星球没有"世界的上"，
+           *   只有"当地的上"（径向）。用 N.y 会让极地和赤道的坡完全不同色。
+           * ============================================================ */
+          + '  vec3 _rad99 = normalize(vWn);\n'
+          + '  float _slp99 = 1.0 - clamp(dot(normalize(_N0), _rad99), 0.0, 1.0);\n'
+          + '  float _rockW = smoothstep(0.28, 0.62, _slp99);\n'
+          + '  vec3 _rockC = vec3(dot(gl_FragColor.rgb, vec3(0.3333))) * vec3(0.94, 0.89, 0.80);\n'
+          + '  gl_FragColor.rgb = mix(gl_FragColor.rgb, _rockC, _rockW * 0.62);';
       }
       /* v158.93：近地大气雾 —— 必须是**最后一步**（在昼夜线/起伏/细节全部算完之后），
          否则雾色会再被那些系数乘一遍，混出来不是天空色，边缘依旧可见。 */
@@ -15342,16 +15392,20 @@
          要 dir == u（相机站在玩家的正上方方向）：
            yaw = atan2(u.x, u.z)、pitch = asin(u.y)
          （首版我按"视线 = −u"推的，结果相机跑到球的正对面，实测 634m。） */
-      var _u = pp.dir, _L = Math.sqrt(_u[0] * _u[0] + _u[1] * _u[1] + _u[2] * _u[2]) || 1;
-      camO.dir = [_u[0] / _L, _u[1] / _L, _u[2] / _L];
-      camO.yaw = Math.atan2(_u[0] / _L, _u[2] / _L);
-      camO.pitch = Math.asin(Math.max(-1, Math.min(1, _u[1] / _L)));
+      var _u1 = new THREE.Vector3(pp.dir[0], pp.dir[1], pp.dir[2]).normalize();
+      camO.dir = [_u1.x, _u1.y, _u1.z];
+      camO.yaw = Math.atan2(_u1.x, _u1.z);
+      camO.pitch = Math.asin(Math.max(-1, Math.min(1, _u1.y)));
       camO.dist = R + (M._groundAtUnit(pp.dir) || 0) + (M.SURF_EYE || 1.7);
       camO.quat = null; camO._euler = null;
       _syncZoom();
       M._surf = false;            /* 交给 placeCamera 按高度重新判定 → 进地表 */
       M._surfExitHold = 0;        /* 别让上一轮的距离滞回把人挡在外面 */
       M.surfaceMode(true);
+      /* v160.1：进图机位**后退 13m、抬高一点** —— 贴地 5.5m 时，城里的主楼/水塔
+         正好挡在正前方，占掉半个屏幕（实测截图：两根蓝柱把你和飞机都挡住）。
+         后退到 13m 仍在地表模式内（< SURF_EXIT_D），但视野里能看到人、飞机和城市轮廓。 */
+      M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 3.2, M.SURF_CAM_DIST * 0.38);
       M._homeViewAt = Date.now();
     } catch (eHV) { return false; }
     return true;
