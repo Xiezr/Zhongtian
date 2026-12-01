@@ -299,6 +299,16 @@ def needs_full(files):
 ASSERT_TEST = ('smoke-test.js', 'e2e-test.js', 'audit.js',
                'chain-audit.js', 'invariants-test.js')
 
+# v158.96：**构建产物不进判档**。`js/bundle-*.js` / `bundle.hash` / `ui-all.js`
+# 完全由源码生成 —— 只要改了 js 就会变，于是"未登记代码文件"这条兜底规则
+# 每次提交都成立 → 永远回全量（v158.94 只修了 index.html 的 ?v=，漏了这一层）。
+GEN_PATHS = ('js/bundle-core.js', 'js/bundle-war.js', 'js/bundle-ui.js',
+             'js/bundle.hash', 'js/ui-all.js')
+
+
+def _is_generated(path):
+    return path.replace('\\', '/') in GEN_PATHS
+
 
 def _diff_of(path, staged_only):
     args = ['diff', '--unified=0']
@@ -742,6 +752,10 @@ def main():
         _add_only = [f for f in files if _is_assert_only_add(f, staged)]
         files = [f for f in files if f not in _add_only]
 
+    _gen_only = []
+    if files:
+        _gen_only = [f for f in files if _is_generated(f)]
+        files = [f for f in files if not _is_generated(f)]
     _had_code_change = needs_full(files)
     if full:
         plan = list(TESTS) + [TABLES, DATASET, TROOPCHAIN, GOLDSINK]
