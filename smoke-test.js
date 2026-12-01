@@ -52151,8 +52151,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
              ① 手动俯仰积分（W/S）② 定高巡航 lockR ③ 近地带 altOf（封顶 FLY_LOW_ZONE）。 */
         && /var _aglCap = \(M\.FLY_LOW_ZONE == null \? 60 : M\.FLY_LOW_ZONE\);/.test(src)
         && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
-        && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
-        && /_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+        && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(src)
+        && /var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
         && /_holdR = _terr \+ _newAgl;/.test(src)
         && /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
         && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
@@ -52454,8 +52454,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /if \(M\._surf === false && _onShipNow && _onShipNow\(\)\) _spinPose\(_spinAng\);/.test(src)
         /* ② v158.72 规则变更：速度 → 高度只在**近地带**（≤FLY_LOW_ZONE）生效，
            且目标封顶 60m；速度稳定后转"定高定速巡航"。 */
-        && /_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
-        && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
+        && /var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+        && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(src)
         && !/var _thrAlt = /.test(src)
         /* ③ 自动着陆退役 + 提示位 + R 起降 */
         && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
@@ -52847,9 +52847,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        太空区的 ALT_MAX_RATE_SPACE 攀升整条退役（反向断言）。 */
     return /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
       && /var _aglCap = \(M\.FLY_LOW_ZONE == null \? 60 : M\.FLY_LOW_ZONE\);/.test(src)
-      && /_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+      && /var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
       && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
-      && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(src)
+      && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(src)
       && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
       /* v158.77：`_gearUse` —— 地形坡度只对 60m 以下生效 */
       && /var _tgtP = _gearUse \+ \(fly\.pitchMan \|\| 0\);/.test(src)
@@ -53215,7 +53215,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /var _pmaxAbs = Math\.max\(_pmax72, Math\.PI\) \* 64;/.test(m)
       && /M\.FLY_LOW_ZONE = 60;/.test(m)
       && /if \(fly\._vStill > 0\.9\) \{/.test(m)
-      && /fly\.lockR = _holdR; fly\.lockAgl = _curAgl;/.test(m)
+      && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(m)
       /* 反向：太空不再用速度推高度 */
       && !/_newAglS = _AT\s*\? _AT\.altSlew\(_curAglS, _wantAglS/.test(m);
   })(), 'PITCH_RATE/MAX/TAU · pitchMan · FLY_LOW_ZONE · cruiseLock');
@@ -54132,6 +54132,34 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /陡上坡（背后是坡）/.test(pr) && /unit\.up\.v > unit\.flat\.v \+ 1\.0/.test(pr)
       && /v15867-A-uphill\.png/.test(pr);
   })(), 'p_surf_v15867 · 14 项');
+
+  /* ============================================================
+   * §655 v158.99 转向不许改高度（老板「转向为什么会改变高度，中才是你要警惕的」）
+   * ------------------------------------------------------------
+   * 实测（p_v15898_turn_alt.js 三段分离，等高度稳定后再转向）：
+   *   改前 agl 39.5 → 60（+20.6m）；改后 agl / holdR 双双恒定，Δagl = 0。
+   * 根因两条：① 定高锁**绝对半径**，飞过谷地 agl 一路涨；
+   *           ② `_wantAgl = altOf(fly.v)` **每帧**算 —— 高度成了速度的函数。
+   * ============================================================ */
+  check('§655 高度是独立自由度：altLock 单出口 + 定高锁离地 + 三处重置', (function () {
+    var m = _m3d608;
+    var plant = /if \(fly\.altLock == null\) \{\s*var _plant = Math\.min\(_aglCap/.test(m)
+      && /fly\.altLock = Math\.max\(M\.FLY_MIN_AGL \|\| 4, _plant\);/.test(m)
+      && /M\.FLY_PLANT_RATE = 8\.0;/.test(m)
+      /* 定高：锁离地 + 不棘轮 + 限幅常量 */
+      && /if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(m)
+      && /M\.FLY_HOLD_RATE = 3\.0;/.test(m)
+      && /fly\.lockR = _terr \+ _newAgl;/.test(m)
+      /* 反向：不许把 altOf(fly.v) 直接当每帧目标 */
+      && !/_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\)/.test(m)
+      /* 三处重置：起飞 / 登机 / 玩家压杆；禁飞区同步 */
+      && (m.match(/f\.altLock = null; f\._vtSeen = null;/g) || []).length >= 2
+      && /fly\.altLock = null;/.test(m)
+      && /if \(fly\.altLock != null && fly\.altLock < _floorA\) fly\.altLock = _floorA;/.test(m);
+    var pr = _r608('.workbuddy/tools/probe/p_v15898_turn_alt.js');
+    var probe = /Δagl S1\(纯转向\)/.test(pr) && /等高度真正稳定/.test(pr);
+    return plant && probe;
+  })(), 'altLock 单出口 · 定高锁离地 · 三处重置 · p_v15898');
 
   /* ============================================================
    * §654 v158.97 飞行器不许"自己飞"（老板「屏幕上没有飞行器」的第二根）

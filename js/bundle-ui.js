@@ -8367,6 +8367,8 @@
    * ============================================================ */
   M.FLY_LOW_ALT = 90;      /* 近地面自动高度保持的离地高度上限（m） */
   M.FLY_THR_ALT = 2.2;     /* 油门 → 高度变化率（m/s）：加速爬升 / 减速下降 */
+  M.FLY_HOLD_RATE = 3.0;   /* v158.99：定高时地形补偿的最大速率（m/s），超过就不叫"定高" */
+  M.FLY_PLANT_RATE = 8.0;  /* v158.99：速度→高度的配平速率（m/s），1~2 秒到位后不再动 */
   M.FLY_ALT_HOLD_K = 2.4;  /* 竖直速率的一阶跟随（1/s）：入低空不硬停、换挡不突跳 */
   M.FLY_LAND_HINT_ALT = 45;/* 离地低于此值 → 左上角提示「按 R 进入着陆程序」 */
   M.FLY_LAND_SINK = 26;    /* 着陆程序的下降速率（m/s）—— 决定程序时长 */
@@ -8396,6 +8398,11 @@
              takeoffR0: null, parkWant: null, turnRate: 0, altRate: 0, lowOn: 0,
              /* v158.68：分区 / 加速档位 / 地形配平 / 进入大气层窗口 / 相机环绕 */
              zone: 'ground', thrT: 0, thrN: 0, approach: 0, pitchAbs: null, right: null,
+             /* v158.99（老板「转向为什么会改变高度」）：高度是**独立自由度**。
+                altLock = 锁定的目标离地高度（null = 需要重新配平）；
+                _vtSeen = 上一帧指令速度，用来识别"玩家主动改了油门"。
+                速度因转向/地形/滑翔漂移时不动高度。 */
+             altLock: null, _vtSeen: null,
              gearPitch: 0, levelMix: 1, levelAt: 0, wantAgl: 0,
              /* v158.71：capHit = 本帧被"第一宇宙速度"夹住（HUD 明说"到顶了"）；
                 capT 是"到顶后再无推进"的累计秒数（0.8s 后熄灭） */
@@ -9350,6 +9357,10 @@
         fly.thrN = 0;
       }
     }
+    /* v158.99：vt 是指令速度，只有 Q/E 与档位链会写它 ——
+       这是"重新配平高度"的唯一触发条件，转向/下坡/惯性滑翔都不算。 */
+    if (fly._vtSeen == null) fly._vtSeen = fly.vt;
+    else if (Math.abs(fly.vt - fly._vtSeen) > 0.05) { fly.altLock = null; fly._vtSeen = fly.vt; }
     var _vmax = M.FLY_MAX || 80, _vmin = -(M.FLY_BACK_MAX || 48);
     /* ============================================================
      * v158.74（第 6 条）：**物理伺服** —— 指令速度 → 实际速度
@@ -9724,21 +9735,53 @@
           fly.cruiseLock = 0;
           _newAgl = _curAgl + Math.abs(fly.v) * Math.sin(_pitchNow) * dt;
           _wantAgl = _newAgl;
+          fly.altLock = null;              /* v158.99：玩家自己压杆，松手后不被拉回旧高度 */
         } else if (fly._vStill > 0.9) {
           /* 定高 = **绝对半径**锁死（不是"离地高度"）：地形起伏时若按离地锁，
              飞过一道梁就会跟着抬 —— 实测 1.8s 漂了 1.9m，那不叫定高。
              lockR 记的是球心距，地形变了也不动；撞地的下限另有一道 clamp。 */
           if (!fly.cruiseLock) {
-            fly.cruiseLock = 1; fly.lockR = _holdR; fly.lockAgl = _curAgl;
+            fly.cruiseLock = 1; fly.lockR = _holdR;
+            /* ⛔ 不许无条件重设 lockAgl：速度抖一下就会掉出定高分支再回来，
+               每次回来都把"当前高度"锁成新目标 —— 高度只增不减的棘轮就是这么来的。 */
+            if (fly.lockAgl == null) fly.lockAgl = _curAgl;
           }
-          _wantAgl = _curAgl;
-          _newAgl = Math.max(M.FLY_MIN_AGL || 4, (fly.lockR || _holdR) - _terr);
+          /* ============================================================
+           * v158.99：定高改成锁**离地高度**。
+           * 旧口径锁绝对半径：飞过谷地 agl 会从 39 涨到 60
+           *   （实测 holdR 恒定 385.6、terr 342.9→325.3），玩家读 HUD 只当"高度被抬了"。
+           * 现在数字稳住，机身按 FLY_HOLD_RATE(3 m/s) 缓慢补偿地形，
+           *   既不是瞬跳（v158.72 当初担心的"飞过一道梁就跟着抬"），也不漂。
+           * ============================================================ */
+          if (fly.altLock == null) {
+            fly.altLock = Math.max(M.FLY_MIN_AGL || 4,
+              (fly.lockAgl == null) ? _curAgl : fly.lockAgl);
+          }
+          _wantAgl = Math.min(_aglCap, Math.max(M.FLY_MIN_AGL || 4, fly.altLock));
+          fly.lockAgl = _wantAgl;
+          var _holdRate99 = M.FLY_HOLD_RATE || 3;
+          _newAgl = _AT ? _AT.altSlew(_curAgl, _wantAgl, dt, _holdRate99)
+            : (_curAgl + (_wantAgl - _curAgl) * Math.min(1, dt * _holdRate99));
+          fly.lockR = _terr + _newAgl;
         } else if (_curAgl < _aglCap) {
+          /* ============================================================
+           * v158.99（老板「转向为什么会改变高度，中才是你要警惕的」）
+           * ------------------------------------------------------------
+           * 旧版每帧 `_wantAgl = altOf(fly.v)` —— 高度成了速度的函数：
+           *   转向时速度的微小漂移（38.5→41.1）都会把高度顶到封顶 60m，
+           *   加速后还要爬十几秒，这十几秒里一直在"往上飘"。
+           * 现在 altOf 只在**玩家主动改油门**（vt 变化）或**刚进巡航**时
+           *   配平一次写进 altLock，之后高度锁住；配平本身用 8 m/s 上限，
+           *   1~2 秒到位，不让玩家在"爬升中"做转向。
+           * ============================================================ */
           fly.cruiseLock = 0;
-          _wantAgl = Math.min(_aglCap, _AT ? _AT.altOf(fly.v) : 20);
-          _wantAgl = Math.max(M.FLY_MIN_AGL || 4, _wantAgl);
-          _newAgl = _AT ? _AT.altSlew(_curAgl, _wantAgl, dt)
-            : (_curAgl + (_wantAgl - _curAgl) * Math.min(1, 2 * dt));
+          if (fly.altLock == null) {
+            var _plant = Math.min(_aglCap, _AT ? _AT.altOf(fly.v) : 20);
+            fly.altLock = Math.max(M.FLY_MIN_AGL || 4, _plant);
+          }
+          _wantAgl = Math.min(_aglCap, Math.max(M.FLY_MIN_AGL || 4, fly.altLock));
+          _newAgl = _AT ? _AT.altSlew(_curAgl, _wantAgl, dt, M.FLY_PLANT_RATE || 8)
+            : (_curAgl + (_wantAgl - _curAgl) * Math.min(1, 3 * dt));
         } else {
           fly.cruiseLock = 0;
           _wantAgl = _curAgl; _newAgl = _curAgl;      /* 高空无输入 = 平飞绕星球 */
@@ -9811,6 +9854,7 @@
              22m，若拿它当目标，HUD 会出现「目标 40 / 定高 34 / 实际 22」三个数。
              统一抬到 floor：三处读数一致，且下一帧定高巡航也稳在 floor（不掉回旧值）。 */
           if (_wantAgl != null && _wantAgl < _floorA) _wantAgl = _floorA;
+          if (fly.altLock != null && fly.altLock < _floorA) fly.altLock = _floorA;   /* v158.99 */
           if (fly.lockAgl != null && fly.lockAgl < _floorA) fly.lockAgl = _floorA;
           if (fly.cruiseLock) fly.lockR = Math.max(fly.lockR == null ? 0 : fly.lockR, _terr + _floorA);
         }
@@ -10116,6 +10160,7 @@
          0 起步会让起飞程序末段的速度曲线从 0 拉满，落地观感是"按什么都没动，然后突然窜出去"。 */
       f.phase = 'takeoff'; f.phaseT = 0;
     f.pitchAbs = null; f.pitchMan = 0; f.right = null;   /* v158.77 */ f.v = (M.FLY_TAKEOFF_V || 5); f.vt = f.v; f.sink = 0;
+    f.altLock = null; f._vtSeen = null;    /* v158.99：起飞后重新配平一次高度 */
       f.pitchAbs = null; f.pitchMan = 0; f.right = null;   /* v158.77：起飞从水平重新开始计 */
       f.aim = null; f.aimPitch = null;
       f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
@@ -10312,6 +10357,7 @@
     }
     f.phase = 'boarded'; f.phaseT = 0;
     f.v = 0; f.vt = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
+    f.altLock = null; f._vtSeen = null;    /* v158.99 */
     f.rateYaw = 0; f.ratePitch = 0; f.rateRoll = 0; f.nx = 0; f.ny = 0;   /* v158.66 */
     f.parkWant = null;                      /* v158.63：登机即结束地面指引 */
     f.turnRate = 0; f.altRate = 0; f.lowOn = 0;
