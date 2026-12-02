@@ -96,3 +96,15 @@ _*.txt
 tools/_*.js
 .workbuddy/tools/git/__pycache__/
 *.bak
+
+# v160.5（2026-12-02）：源图/中间件不参与运行，移出跟踪（文件仍在本地）
+# 依据：docs/素材对照-源图vs落位.md「源图工作区（不参与运行）」+ 全仓引用扫描
+# 运行期只认 assets/icons/ui/ai_*.png、assets/mecha、assets/wonders/*.glb(.js)
+assets/icons/城内建筑/
+assets/icons/野地/
+assets/icons/装备部件/
+assets/icons/其他种族兵种/
+assets/icons/据点及城市/
+assets/icons/资源/
+assets/icons/装备散件/
+assets/mecha_raw/

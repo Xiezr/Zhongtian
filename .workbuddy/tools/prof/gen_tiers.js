@@ -18,8 +18,16 @@ var path = require('path');
 
 var ROOT = path.join(__dirname, '..', '..', '..');
 var SHOW = 20;
+var RENEW = null;
 var args = process.argv.slice(2);
-for (var i = 0; i < args.length; i++) if (args[i] === '--show') SHOW = Number(args[i + 1]) || 20;
+for (var i = 0; i < args.length; i++) {
+  if (args[i] === '--show') SHOW = Number(args[i + 1]) || 20;
+  if (args[i].indexOf('--renew=') === 0) RENEW = args[i].slice('--renew='.length);
+}
+if (RENEW != null && RENEW.length < 10) {
+  console.error('--renew 必须带理由（≥10 字）：--renew="谁、为什么、下次何时再判"');
+  process.exit(2);
+}
 
 /* ============================================================
  * 人工校正表：段号 → 强制分档
@@ -59,6 +67,22 @@ var TITLE_OVERRIDE = [
       函数签名加了个 mode 参数，它红了，却被算成"产品坏了"。
       凡标题里带「签名 / 在册 / 结构 / 接线」的，几乎都是查源码的实现类。 */
    { re: /签名|在册|接线|源码/, tier: 'impl' }
+];
+
+/* 反向校正：标题/断言明显在验**玩家可见行为**，但断言体里恰好出现 innerHTML /
+   classList 等实现证据，被自动判成 impl。逐条升级回 behavior（红了必须拦）。
+   只收「这条红了玩家真的坏了」的标题；不收 UI 像素/类名/文案形态。 */
+var TITLE_BEHAVIOR = [
+  /^10 个主面板全部可渲染/,
+  /^资源栏存量短写：1,234,567 → 123\.5万/,
+  /^未建载具研究所时伏击车不可训练/,
+  /^地图外的点返回 null/,
+  /^v89\.40：君主战败不掉忠/,
+  /^施工中地块不可拆毁/,
+  /^下城即清围攻档/,
+  /^存档含 g1\/g2 时新将顺延为 g3/,
+  /^急行军令：立即抵达/,
+  /^断粮吃粮的时代结束/
 ];
  var SRC = path.join(ROOT, 'smoke-test.js');
 var lines = fs.readFileSync(SRC, 'utf8').split('\n');
@@ -113,8 +137,9 @@ segs.forEach(function (s) {
      var tm = /check\(\s*'([^']{2,120})'/.exec(blk) || /check\(\s*"([^"]{2,120})"/.exec(blk);
      if (!tm) continue;
      var body = blk.split('\n').slice(1).join('\n');
-     var isImpl = IMPL.some(function (r) { return r.re.test(body); })
-       || TITLE_OVERRIDE.some(function (o) { return o.re.test(tm[1]); });
+     var forceBeh = TITLE_BEHAVIOR.some(function (o) { return o.test(tm[1]); });
+     var isImpl = !forceBeh && (IMPL.some(function (r) { return r.re.test(body); })
+       || TITLE_OVERRIDE.some(function (o) { return o.re.test(tm[1]); }));
      var k = djb2(tm[1]);
      if (perTitle[k] === undefined) perTitle[k] = isImpl ? 1 : 0;
      else if (isImpl) perTitle[k] = 1;   /* 同名断言只要有一条锁实现，就按实现类处理（保守） */
@@ -142,18 +167,23 @@ var outFile = path.join(ROOT, '.workbuddy/assert-tiers.json');
  * tier_audit 按 since 判到期 → 到期就要求升级回 ❌（要么修，要么改断言）。
  * 只保留**仍在表里**的旧 since，消失的自动丢弃（不留垃圾）。
  * ------------------------------------------------------------ */
-var oldSince = {};
+var oldSince = {}, oldRenewals = [];
 try {
   var prev = JSON.parse(fs.readFileSync(outFile, 'utf8'));
   oldSince = prev.since || {};
+  oldRenewals = prev.renewals || [];
 } catch (e) { /* 首跑没有旧表 */ }
 var today = new Date().toISOString().slice(0, 10);
 var since = {};
 Object.keys(perTitle).forEach(function (k) {
   if (perTitle[k] !== 1) return;
-  since[k] = oldSince[k] || today;
+  /* --renew 是**显式续期**：到期项由人/审核轮确认后，把 since 推到今天，
+     再给 30 天。理由强制写进表里；不是静默改日期。 */
+  since[k] = RENEW ? today : (oldSince[k] || today);
 });
 out.since = since;
+out.renewals = oldRenewals.slice(-19);
+if (RENEW) out.renewals.push({ at: today, reason: RENEW, count: Object.keys(since).length });
 
 fs.writeFileSync(outFile, JSON.stringify(out, null, 1));
 
@@ -161,6 +191,7 @@ console.log('段 ' + segs.length + ' 个（前置 ' + preludeEnd + ' 行）');
 console.log('  实现类段 ' + implSegs.length + ' 个 / 断言 ' + implChecks + ' 条');
 console.log('  行为类段 ' + behSegs.length + ' 个 / 断言 ' + behChecks + ' 条');
 console.log('  → ' + outFile);
+if (RENEW) console.log('  · 已显式续期 ' + Object.keys(since).length + ' 条实现类 → ' + today + '（理由已写入 renewals）');
 
 console.log('\n=== 被判成"实现类"的段（红了只警告） ===');
 implSegs.slice(0, SHOW).forEach(function (s) {
