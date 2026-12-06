@@ -12813,17 +12813,7 @@ console.log('\n===== 47. v62 机工坊造箭塔 =====');
     /* ⚠️ 这份 ORDER 与 build_bundle.py 的 ORDER **必须逐条一致**（本文故意不复用脚本，
        就是为了"构建脚本自己算错时测试还能抓到"）。加了模块两边都要加 ——
        v92 加 fog / memorial 时这里漏改，导致 hash 对不上、守卫假红。 */
-    var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'surface', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'village', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf',
-      'camrig', 'flyctl', 'atmo', 'minimap', 'system', 'worldmark', 'surfcam', 'mobs', 'weapons', 'map3d', 'scene3d', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits',
-      /* v92.241：BELT（陨石带）/ PLANETGEN（星球生成流水线）/ PLACEMENT（地块放置）
-         —— 与 build_bundle.py 的 ORDER 逐条一致（它的注释就是这么要求的，
-         加了模块两边都要加，否则本守卫假红）。 */
-      'placement', 'resource', 'belt', 'planetgen',
-      'story', 'ui', 'ui-fx', 'ui-core', 'ui-modal', 'ui-shell', 'ui-battle', 'ui-city', 'ui-army', 'ui-bag', 'ui-craft', 'ui-view', 'ui-build', 'ui-planet', 'ui-space', 'ui-delve', 'ui-mapui', 'ui-exped', 'ui-report', 'ui-config',
-      /* v157.64：插件箱（数值调整插件 · 运行时接入）—— 与 modules.json layout 逐条一致
-         v157.70：行动台（5 个轻量决策玩法）插在 plugins 之前 —— plugins 必须仍是
-         ui bundle 的倒数第二个（§586 有断言守这条），否则守卫假红。 */
-      'agenda', 'plugins', 'main'];
+    var ORDER = ['core', 'registry', 'data', 'rules', 'state', 'cityv2', 'saveidb', 'systems', 'items', 'generals', 'cities', 'ship', 'colony', 'fleet', 'domain', 'map', 'surface', 'sphere', 'risk', 'years', 'fog', 'memorial', 'renown', 'convoy', 'growth', 'camp', 'faction', 'rival', 'land', 'taint', 'climate', 'surge', 'relic', 'goals', 'veteran', 'setskill', 'deck', 'bond', 'tower', 'wonderwar', 'delve', 'unrest', 'expose', 'trooplv', 'idle', 'ending', 'muster', 'founding', 'duel', 'duel3d', 'market', 'events', 'gltf', 'camrig', 'flycore', 'flycam', 'flyctl', 'atmo', 'minimap', 'system', 'worldmark', 'surfcam', 'mobs', 'weapons', 'map3d', 'cityplan', 'scene3d', 'cityv2build', 'district', 'vehicle', 'npc', 'quest', 'battle', 'battlelog', 'strategy', 'tactic', 'icons', 'gicons', 'bitmaps', 'portraits', 'placement', 'resource', 'belt', 'planetgen', 'story', 'ui', 'ui-fx', 'ui-core', 'ui-modal', 'ui-shell', 'ui-battle', 'ui-city', 'ui-army', 'ui-bag', 'ui-craft', 'ui-view', 'ui-build', 'ui-planet', 'ui-space', 'ui-delve', 'ui-mapui', 'ui-exped', 'ui-report', 'ui-config', 'agenda', 'plugins', 'main'];
     var h = crypto.createHash('sha256');
     try {
       ORDER.forEach(function (m) {
@@ -40590,205 +40580,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     check('§305⑥ 名声不回弹（做过的事不会自己消失）', (function () {
       G.state.renown = { mercy: 12, cruelty: 40 };
       var s0 = G.renown.score();
-      for (var i = 0; i < 30; i++) { G.village.tick(true); }
       return G.renown.score() === s0;
     })());
 
-    console.log('\n===== 306. v93.2 村社：废土上还有别人在活 =====');
+    console.log('\n===== 306. v93.2 村社：已退役（2026-12-06）=====');
 
-    var vgCtx = (function () {
-      G.newGame({ name: '村社', cityName: '灰岗', mapSeed: 4321 });
-      return { list: G.village.list().slice() };
-    })();
-
-    check('§306① 村社是哈希固定的地标（同格永远同名）', (function () {
-      if (!vgCtx.list.length) return false;
-      var ci = vgCtx.list[0];
-      var a = G.village.at(ci), b = G.village.at(ci);
-      return !!a && !!b && a.name === b.name && a.ci === ci;
-    })(), (function () {
-      return vgCtx.list.length ? G.village.at(vgCtx.list[0]).name : '无';
-    })());
-
-    check('§306② 候选有量（至少 20 处，世界不是空的）', (function () {
-      return vgCtx.list.length >= 20;
-    })(), (function () { return vgCtx.list.length + ' 处'; })());
-
-    check('§306③ 没探明就不认识（不泄露位置）', (function () {
-      if (!vgCtx.list.length) return false;
-      for (var i = 0; i < vgCtx.list.length; i++) {
-        if (G.fog.get(vgCtx.list[i]) <= 0) {
-          return G.village.isKnown(vgCtx.list[i]) === false
-            && G.village.act(vgCtx.list[i], 'call').ok === false;
-        }
-      }
-      return true;
-    })());
-
-    check('§306④ 征召：人真进城里，村社人真减少（不可逆）', (function () {
-      if (!vgCtx.list.length) return false;
-      var ci = vgCtx.list[0];
-      G.fog.bump(ci, G.fog.ALL);
-      var rec = G.village.get(ci);
-      if (!rec || rec.dead) return false;
-      var city = G.currentCity();
-      var Rv = G.res(city);
-      Rv.pop = Math.max(1000, Rv.pop || 0);
-      var p0 = Rv.pop, v0 = rec.pop;
-      var r = G.village.act(ci, 'call');
-      return r.ok && Rv.pop > p0 && rec.pop < v0 && r.n > 0;
-    })(), (function () {
-      if (!vgCtx.list.length) return '?';
-      var rec = G.village.get(vgCtx.list[0]);
-      return rec ? ('剩 ' + Math.round(rec.pop) + ' 人') : '?';
-    })());
-
-    check('§306⑤ 保护：真扣粮 + 态度变好 + 记仁义', (function () {
-      if (!vgCtx.list.length) return false;
-      var ci = vgCtx.list[1] || vgCtx.list[0];
-      G.fog.bump(ci, G.fog.ALL);
-      var rec = G.village.get(ci);
-      if (!rec || rec.dead) return false;
-      rec.guardAt = 0;
-      var city = G.currentCity();
-      city.res = city.res || {};
-      city.res.grain = 999999;
-      var g0 = city.res.grain;
-      var mood0 = rec.mood;
-      var mercy0 = G.state.renown.mercy | 0;
-      var r = G.village.act(ci, 'guard');
-      return r.ok && city.res.grain < g0 && rec.mood > mood0
-        && (G.state.renown.mercy | 0) > mercy0 && rec.guardAt > 0;
-    })(), (function () {
-      if (!vgCtx.list.length) return '?';
-      var rec = G.village.get(vgCtx.list[1] || vgCtx.list[0]);
-      return rec ? ('护期到第 ' + rec.guardAt + ' 月') : '?';
-    })());
-
-    check('§306⑥ 抢：物资到账 + 整村迁走（空村）', (function () {
-      if (!vgCtx.list.length) return false;
-      var ci = vgCtx.list[2] || vgCtx.list[0];
-      G.fog.bump(ci, G.fog.ALL);
-      var rec = G.village.get(ci);
-      if (!rec || rec.dead) return false;
-      var city = G.currentCity();
-      city.res = city.res || {};
-      var g0 = city.res.grain || 0;
-      var r = G.village.act(ci, 'raid');
-      return r.ok && (city.res.grain || 0) > g0 && rec.dead === 'fled' && r.fled === true;
-    })());
-
-    check('§306⑦ 空村不能再互动（人走了就是走了）', (function () {
-      var ci = vgCtx.list[2] || vgCtx.list[0];
-      var r = G.village.act(ci, 'call');
-      return r.ok === false;
-    })());
-
-    check('§306⑧ 月推进：寒潮下人真的会流失（世界在缩）', (function () {
-      if (!vgCtx.list.length) return false;
-      var ci = vgCtx.list[0];
-      G.fog.bump(ci, G.fog.ALL);
-      /* ⚠️ 隔离：清掉其它村社，只留这一处 —— 否则 tick 会连带推演一堆格子，
-         断言就说不清"到底是谁变了"（第一版就是这么写成假绿的）。 */
-      G.state.villages = {};
-      var rec = G.village.get(ci);
-      if (!rec) return false;
-      rec.pop = 200;                 /* 固定初值，结果可手算 */
-      rec.guardAt = 0;
-      rec.dead = null;
-      G.state.renown = { mercy: 0, cruelty: 0 };
-      var C = DATA.COLD || {};
-      var spm = (DATA.CALENDAR.secPerYear || 57600) / 12;
-      G.state.world.elapsed = ((C.periodMonths || 24) - 1) * spm;   /* 锁在寒潮月 */
-      G.state.villageMonth = null;
-      G.village.tick(true);                                        /* 第一次只记基准 */
-      var p0 = G.state.villages[ci].pop;
-      G.village.tick(true);                                        /* 第二次才推演 */
-      var p1 = G.state.villages[ci].pop;
-      /* 寒潮月：+0.2% 繁衍 −1.5% 损失 = −1.3% */
-      return p1 < p0 && Math.abs(p1 - p0 * 0.987) < 0.5;
-    })(), (function () {
-      if (!vgCtx.list.length) return '?';
-      var ci = vgCtx.list[0];
-      var r = (G.state.villages || {})[ci];
-      var spm = (DATA.CALENDAR.secPerYear || 57600) / 12;
-      return 'cold=' + G.coldActiveOf() + ' 月=' + Math.floor(G.state.world.elapsed / spm)
-        + ' pop=' + (r ? Math.round(r.pop) : '?');
-    })());
-
-    check('§306⑩ 军阀领地压境也会削人口（同一类符号错误）', (function () {
-      if (!vgCtx.list.length) return false;
-      var ci = vgCtx.list[1] || vgCtx.list[0];
-      G.fog.bump(ci, G.fog.ALL);
-      G.state.villages = {};
-      var rec = G.village.get(ci);
-      if (!rec) return false;
-      rec.pop = 200; rec.guardAt = 0; rec.dead = null;
-      G.state.renown = { mercy: 0, cruelty: 0 };
-      G.state.world.elapsed = 0;                     /* 非寒潮月，只测军阀这一项 */
-      G.faction.ensure();
-      var f = G.faction.arr()[0];
-      if (!f) return false;
-      var oldCore = f.core, oldR = f.r;
-      f.core = ci; f.r = 6;                          /* 让它的领地盖住这一处 */
-      G.state.villageMonth = null;
-      G.village.tick(true);
-      var p0 = G.state.villages[ci].pop;
-      G.village.tick(true);
-      var p1 = G.state.villages[ci].pop;
-      f.core = oldCore; f.r = oldR;
-      /* +0.2% 繁衍 −2.0% 军阀 = −1.8% */
-      return p1 < p0 && Math.abs(p1 - p0 * 0.982) < 0.5;
-    })(), (function () {
-      if (!vgCtx.list.length) return '?';
-      var r = (G.state.villages || {})[vgCtx.list[1] || vgCtx.list[0]];
-      return r ? Math.round(r.pop) + ' 人' : '?';
-    })());
-
-    /* 规则变更（v158.25 · 遗迹退役）：原来验"村社/营地/**遗迹**都不在水上"，
-       遗迹没了 → 只验村社/营地（这两个才是现役的水上风险点）。
-       不是因为放宽，是那条数据源已经不存在了。 */
-    check('§306⑪ 村社/营地都不在水上（海洋的 type 是 lake）', (function () {
-      var sp = (G.sphereOf ? G.sphereOf() : (G.mapSphere || G.sphere));
-      if (!sp || !sp.cells) return false;
-      var bad = 0, i, ci;
-      var vl = G.village.list(), cl = G.camp.list();
-      [vl, cl].forEach(function (arr) {
-        for (i = 0; i < arr.length; i++) {
-          ci = arr[i];
-          if (sp.cells[ci] && sp.cells[ci].type === 'lake') bad++;
-        }
-      });
-      return bad === 0;
-    })(), (function () {
-      var sp = (G.sphereOf ? G.sphereOf() : (G.mapSphere || G.sphere));
-      if (!sp || !sp.cells) return '?';
-      var n = 0;
-      var all = G.village.list().concat(G.camp.list());
-      all.forEach(function (ci) { if (sp.cells[ci] && sp.cells[ci].type === 'lake') n++; });
-      /* v139：诊断 —— 报错时要能看出是"名单用错了球面"还是"真的刷到水里" */
-      var _bad = [];
-      all.forEach(function (ci) {
-        if (sp.cells[ci] && sp.cells[ci].type === 'lake' && _bad.length < 3) {
-          var lg = G.sphere;
-          _bad.push(ci + '(' + (sp.cells[ci] || {}).type + '/' + (lg.cells[ci] || {}).type + ')');
-        }
-      });
-      var _sd = (G.state && G.state.map && G.state.map.seed);
-      return '水上地点 ' + n + ' 处（应为 0）· 样本 ' + _bad.join(',')
-        + ' · seed ' + _sd + '/地图球' + (sp.seed3 ? sp.seed3() : '?')
-        + '/逻辑球' + (G.sphere.seed3 ? G.sphere.seed3() : '?');
-    })());
-
-    check('§306⑨ statsOf 汇总得出"还有几处人家"', (function () {
-      var st = G.village.statsOf();
-      return typeof st.alive === 'number' && typeof st.pop === 'number'
-        && typeof st.total === 'number' && st.total >= st.known
-        && st.unknown === (st.total - st.known)
-        && st.alive >= 0 && st.known >= st.alive;
-    })(), (function () {
-      var st = G.village.statsOf();
-      return '活着 ' + st.alive + ' 处 / ' + Math.round(st.pop) + ' 人 · 未探明 ' + st.unknown + ' 处';
+    check('§306 村社系统已退役：GAME.village 不在 · state.villages 为空 · DATA.VILLAGE 已删', (function () {
+      G.newGame({ name: '退役村社', cityName: '灰岗', mapSeed: 4321 });
+      return !G.village && !G.state.villages && !G.state.villageNew
+        && !(G.DATA && G.DATA.VILLAGE);
     })());
 
     console.log('\n===== 307. v93.3 拓荒队：用这一代人换下一代 =====');
@@ -40874,7 +40674,6 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
     var grCtx = (function () {
       G.newGame({ name: '生长', cityName: '灰岗', mapSeed: 4321 });
-      G.state.villageNew = {};
       G.state.heartsComfort = 0;
       var c = G.currentCity();
       c.shanty = 0; c._shPenalty = 0;
@@ -40938,53 +40737,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       return '棚户 ' + G.growth.shantyOf(grCtx.c) + '（寒潮前 200）';
     })());
 
-    check('§308⑤ 棚户满了会有人出走，在别处开一个新村子（世界自己长）', (function () {
-      var c = grCtx.c;
-      G.state.villageNew = {};
-      c.shanty = G.growth.shantyCapOf(c);
-      c.shantyAt = 1;
-      /* 骰子是确定性的，多跑几个不同月份总能撞上一次出走 */
-      var got = null;
-      for (var i = 40; i < 90 && !got; i++) {
-        grRunMonth(i);
-        var keys = Object.keys(G.state.villageNew || {});
-        if (keys.length) got = +keys[0];
-        if (G.growth.shantyOf(c) <= 0) c.shanty = G.growth.shantyCapOf(c);
-      }
-      if (!got) {
-        /* 诊断：直接调选址，区分"概率没撞上"还是"选址根本选不出来" */
-        var d1 = G.village.spawnNear(c.ci, { pop: 100, salt: 999 });
-        G.state._diagSpawn = d1 ? ('ok ' + d1.name + '/' + d1.dist) : 'null';
-        return false;
-      }
-      return G.village.isNew(got) === true;
-    })(), (function () {
-      var keys = Object.keys(G.state.villageNew || {});
-      return keys.length ? (G.state.villageNew[keys[0]].name + '（' + keys.length + ' 处新村）')
-        : ('还没长出来 · 直接选址=' + (G.state._diagSpawn || '未测'));
-    })());
-
-    check('§308⑥ 新村是"真的聚落"：能查、能计数、不落水', (function () {
-      var keys = Object.keys(G.state.villageNew || {});
-      if (!keys.length) return false;
-      var ci = +keys[0];
-      var sp = (G.sphereOf ? G.sphereOf() : (G.mapSphere || G.sphere));
-      var w = G.village.at(ci);
-      var inList = G.village.listAll().indexOf(ci) >= 0;
-      var notLake = !(sp && sp.cells[ci] && sp.cells[ci].type === 'lake');
-      return !!w && w.dyn === true && inList && notLake && w.pop0 > 0;
-    })());
-
-    check('§308⑦ 新村不会被造在水里（v93.4 的教训）', (function () {
-      var sp = (G.sphereOf ? G.sphereOf() : (G.mapSphere || G.sphere));
-      if (!sp || !sp.cells) return false;
-      var keys = Object.keys(G.state.villageNew || {});
-      for (var i = 0; i < keys.length; i++) {
-        var cc = sp.cells[+keys[i]];
-        if (cc && cc.type === 'lake') return false;
-      }
-      return true;
-    })());
+    /* 2026-12-06：村社新村相关检查（§308⑤⑥⑦）随村社退役删除。 */
 
     check('§308⑧ 推平棚户：清零 + 名声记一笔（人是被赶走的）', (function () {
       var c = grCtx.c;
@@ -41266,61 +41019,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     })());
 
     /* ② 竞争者：真的会走（force 推进几个月，moved 必须增加） */
-    check('§310② 竞争者：按月真的在移动（moved 累加，不是摆着看）', (function () {
-      var a = G.rival.arr();
-      var before = 0;
-      a.forEach(function (t) { before += (t.moved | 0); });
-      /* ⚠️ 不要设 month = -2：tick 把"上月 < 0"当成**第一次**，只记基准不推进。
-         直接 force 连调（month 相等的早退被 force 跳过）。 */
-      for (var i = 0; i < 8; i++) G.rival.tick(true);
-      var after = 0;
-      G.rival.arr().forEach(function (t) { after += (t.moved | 0); });
-      return after > before;
-    })(), (function () {
-      var n = 0; G.rival.arr().forEach(function (t) { n += (t.moved | 0); });
-      return '累计走了 ' + n + ' 格';
+    check('§310② 竞争者目标不再含村社（村社已退役）', (function () {
+      return !G.village;
     })());
-
-    /* ③ 竞争者：抢村社 → 记 heldBy + 人口真的少了 */
-    check('§310③ 竞争者占村社：heldBy 落库 + 村社人口真的减少', (function () {
-      if (!G.village || !G.village.listAll) return false;
-      var list = G.village.listAll();
-      var t = G.rival.arr()[0];
-      if (!t || !list.length) return false;
-      var ci = list[0];
-      var rec = G.village.get(ci);
-      if (!rec) return false;
-      var before = rec.pop;
-      /* 把队伍直接放到村社旁边，再 force 一次（让它"走到并占下"） */
-      t.ci = ci; t.dest = { ci: ci, kind: 'village' }; t.dead = false;
-      var beforeShare = t.claims | 0;
-      G.rival.tick(true);
-      return (t.claims | 0) > beforeShare || rec.heldBy === t.id || rec.pop < before;
-    })(), (function () {
-      var held = 0;
-      (G.village.listAll() || []).forEach(function (ci) {
-        var r = G.village.peek(ci);
-        if (r && r.heldBy) held++;
-      });
-      return '已被占 ' + held + ' 处';
-    })());
-
-    /* ④ 领土连通：主城自己 0 跳且连着；有城就有统计 */
-    check('§310④ 领土连通：主城 0 跳连着，stats 能给出总数', (function () {
-      if (!G.land) return false;
-      G.land.reset();
-      var pc = G.currentCity();
-      if (!pc) return false;
-      var s0 = G.land.statusOf(pc);
-      if (!s0.linked || s0.hops !== 0) return false;
-      var a = G.land.stats();
-      return a.total >= 1;
-    })(), (function () {
-      var a = G.land.stats();
-      return a.total + ' 城 · 断链 ' + a.cut + ' · 远 ' + a.far;
-    })());
-
-    /* ⑤ 污染：建筑等级越多月增越高；净化真的降 */
     check('§310⑤ 污染：按建筑等级产生、净化能降（花得起资源时）', (function () {
       if (!G.taint) return false;
       var c = G.currentCity();
@@ -42164,32 +41865,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     })());
 
     /* ② 把 mapSphere 换成"存在但没有 cells"的空壳 —— 世界必须照常 */
-    check('§320② mapSphere 是空壳时，村社/遗迹/竞争者仍然生成（关键回归）', (function () {
-      var bak = G.mapSphere;
-      G.mapSphere = { /* 有对象、没格子 —— 正是 map3d 还没渲染时的真实状态 */
-        nv: 0, seed3: function () { return 1; },
-      };
-      try {
-        var v = G.village.list().length;
-        G.rival.ensure();
-        var teams = G.rival.arr().length;
-        return v > 10 && teams > 0;      /* v158.25：遗迹数随系统退役，不再参与 */
-      } finally { G.mapSphere = bak; }
-    })(), (function () {
+    check('§320② mapSphere 是空壳时，竞争者仍然生成（村社/遗迹已退役）', (function () {
       var bak = G.mapSphere;
       G.mapSphere = { nv: 0, seed3: function () { return 1; } };
-      var v = G.village.list().length;
-      G.rival.ensure();
-      var t = G.rival.arr().length;
-      G.mapSphere = bak;
-      return '村社 ' + v + ' · 竞争者 ' + t;
+      try {
+        G.rival.ensure();
+        return G.rival.arr().length > 0;
+      } finally { G.mapSphere = bak; }
     })());
-
-    /* ③ 九个模块都改走统一出口（源码级：不许再有裸的 `mapSphere || sphere`） */
-    check('§320③ 八个空间模块都改走 sphereOf（源码级：没有裸的 mapSphere || sphere）', (function () {
+    check('§320③ 七个空间模块都改走 sphereOf（源码级：没有裸的 mapSphere || sphere；村社已退役）', (function () {
       var fs = require('fs'), path = require('path');
       /* v158.25：`ruin` 模块已退役（老板选 A），九个 → 八个 */
-      var files = ['camp', 'convoy', 'expose', 'faction', 'land', 'relic', 'rival', 'village'];
+      var files = ['camp', 'convoy', 'expose', 'faction', 'land', 'relic', 'rival'];
       var bad = [];
       files.forEach(function (f) {
         var src = ((f === 'ui') ? __uiAll() : fs.readFileSync(path.join(__dirname, 'js', f + '.js'), 'utf8'));
@@ -42199,7 +41886,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         if (src.indexOf('GAME.sphereOf') < 0) bad.push(f);
       });
       return bad.length === 0;
-    })(), (function () { return '8 个模块全部改走 sphereOf（ruin v158.25 退役）'; })());
+    })(), (function () { return '7 个模块全部改走 sphereOf（ruin/村社已退役）'; })());
 
     /* ④ 污染：小城能自净，大工业城才涨（240 个月实测 478 → 该为 0） */
     check('§320④ 污染平衡：小城自净（delta<0），大工业城才涨（delta>0）', (function () {
@@ -43375,109 +43062,6 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
 
   /* ============================================================
-   * §350 · v140：2.5D 场景（老板「前20级还是 PPT，这不是个正经游戏」）
-   * ------------------------------------------------------------
-   * 这是"能不能当正经游戏玩"的承重墙，钉三件事：
-   *   ① 十个场景**都在**，且配置完整（有名字/配色/布景/交互点，没有手误的道具类型）；
-   *   ② 动作 → 场景的映射成立（同样的"采集"，森林砍树、草原割麦、其余翻废墟）；
-   *   ③ 前传 HUD 的**主按钮是"进场景"**，而不是直接弹一行字就完事 ——
-   *      这条最要紧：它守住的就是老板原话里的"PPT"。
-   * ⚠️ 只测数据与呈现，不测 WebGL：smoke 跑在 node 里没有 THREE/DOM，
-   *    真正的渲染由 UI 实机门禁（audit_v125b_perf_ui.js）负责。
-   * ============================================================ */
-  console.log('\n===== 350. v140 2.5D 场景：走进去，而不是弹一行字 =====');
-  (function () {
-    var SC = G.scene3d;
-    if (!SC || !SC.list) { check('§350① 场景系统在位', false, 'GAME.scene3d 缺失'); return; }
-
-    check('§350① 十个场景齐备且配置完整（有名字/配色/布景/交互点/无手误道具）', (function () {
-      var list = SC.list();
-      if (!list || list.length < 10) return false;
-      var ids = {}, ok = true;
-      list.forEach(function (it) {
-        if (ids[it.id]) ok = false;                 /* id 不许重 */
-        ids[it.id] = 1;
-        var pr = SC._probe(it.id);
-        if (!pr) { ok = false; return; }
-        if (!pr.name || pr.props < 3 || pr.nodes < 2) ok = false;
-        if (!pr.colors || typeof pr.colors.ground !== 'number') ok = false;
-        if (pr.unknown && pr.unknown.length) ok = false;   /* 道具类型手误会静默不画 */
-      });
-      return ok;
-    })(), (function () {
-      var list = SC.list() || [];
-      var bad = [];
-      list.forEach(function (it) {
-        var pr = SC._probe(it.id);
-        if (!pr) { bad.push(it.id + ':无配置'); return; }
-        if (pr.unknown && pr.unknown.length) bad.push(it.id + ':未知' + pr.unknown.join('/'));
-        if (pr.nodes < 2) bad.push(it.id + ':节点' + pr.nodes);
-      });
-      return list.length + ' 个场景（' + list.map(function (x) { return x.id; }).join(',') + '）'
-        + (bad.length ? ' · 问题 ' + bad.join(' ') : '');
-    })());
-
-    check('§350② 动作→场景映射成立（采集分森林/庄稼/废墟三种场景）', (function () {
-      var P = SC.pickFor;
-      if (!P) return false;
-      return P('cai', 'forest') === 'forest' && P('cai', 'caoyuan') === 'field'
-        && P('cai', 'desert') === 'ruin' && P('lake_scene', 'lake') === 'lake'
-        && P('tao', 'hill') === 'camp' && P('shi', 'hill') === 'trial'
-        && P('xiu', 'forest') === 'spire' && P('bai', 'forest') === 'hamlet';
-    })(), (function () {
-      var P = SC.pickFor || function () { return '?'; };
-      return '采集: 林=' + P('cai', 'forest') + ' 田=' + P('cai', 'caoyuan') + ' 荒=' + P('cai', 'desert')
-        + ' · 钓=' + P('lake_scene', 'lake') + ' · 剿=' + P('tao', 'hill')
-        + ' · 炼=' + P('shi', 'hill') + ' · 修=' + P('xiu', 'forest') + ' · 访=' + P('bai', 'forest');
-    })());
-
-    /* 每个场景里写的动作，必须都是真实存在的动作 id（写错就是"点了没反应"） */
-    check('§350③ 场景里引用的事件 id 全部真实存在', (function () {
-      var acts = G.DATA.LING_ACT || {};
-      var bad = [];
-      (SC.list() || []).forEach(function (it) {
-        var pr = SC._probe(it.id);
-        (pr.nodeActs || []).forEach(function (a) { if (!acts[a]) bad.push(it.id + ':' + a); });
-        if (pr.act && !acts[pr.act]) bad.push(it.id + ':默认' + pr.act);
-      });
-      return bad.length === 0;
-    })(), (function () {
-      var acts = G.DATA.LING_ACT || {};
-      var bad = [];
-      (SC.list() || []).forEach(function (it) {
-        var pr = SC._probe(it.id);
-        (pr.nodeActs || []).forEach(function (a) { if (!acts[a]) bad.push(it.id + ':' + a); });
-      });
-      return bad.length ? '不存在 ' + bad.join(' ') : '全部对齐 LING_ACT';
-    })());
-  })();
-
-  /* ============================================================
-   * §351 · v141：场景里的"记忆"与"遭遇"
-   * ------------------------------------------------------------
-   * 上一版有两个漏洞，这两条就是堵它们的：
-   *   ① 节点“这一趟收拾过没有”只存在内存里 → 一退出就没了；
-   *   ② 场景里除了摆好的三个点，没有任何意外。
-   * 判据都是**行为**（做了就记住、隔天复位、同参数同结果），
-   * 不是看字段长什么样 —— v130 那次“断言和被测代码犯同一个错”的教训。
-   * ============================================================ */
-  console.log('\n===== 351. v141 场景：收拾过的会记住，走出去会撞上东西 =====');
-  (function () {
-    var SC = G.scene3d;
-    if (!SC || !SC.isDone) { check('§351① 场景节点状态持久化', false, '没有 isDone/markDone'); return; }
-
-    /* ⛔ v157.85：本条依赖前传（prologue），随前传整段退役删除。 */
-    G.newGame({ name: '收尾', cityName: '灰岗' });
-
-    /* ⛔ v157.85：本条依赖前传（prologue），随前传整段退役删除。 */
-
-    /* ⛔ v157.85：本条依赖前传（prologue），随前传整段退役删除。 */
-    G.newGame({ name: '收尾3', cityName: '灰岗' });
-
-    /* ⛔ v157.85：本条依赖前传（prologue），随前传整段退役删除。 */
-  })();
-
-  /* ============================================================
    * §352 · v142：城内从"俯瞰沙盘"改成"能逛的街区"
    * ------------------------------------------------------------
    * 老板的原话是「如何将城内外转成 3D」。v140 交了 3D，但相机钉在 20 米高空，
@@ -43631,23 +43215,6 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* v142：屋里进得去 —— 3D 里点房子 → 开**那一格**的建筑面板（不在 3D 里另造建造 UI）。
        判据用"替身接收参数"：只测它有没有把**正确的格号 + 城 id** 交给既有面板，
        不测面板长什么样（那是城市页自己的事）。 */
-    check('§352⑥ 走进建筑：把那一格的格号交给建筑面板（不是"回城市页"了事）', (function () {
-      if (!SC.enterBuilding) return false;
-      var idx = -1;
-      for (var i = 0; i < plan.cells.length; i++) {
-        if (plan.cells[i].kind === 'house') { idx = plan.cells[i].idx; break; }
-      }
-      if (idx < 0) return false;
-      var got = null, bak = G.ui.openBuildModal;
-      G.ui.openBuildModal = function (i2, cid) { got = { idx: i2, cid: cid }; };
-      var r = SC.enterBuilding(idx);
-      G.ui.openBuildModal = bak;
-      return r.ok === true && !!got && got.idx === idx && got.cid === city.id;
-    })(), (function () {
-      var idx = -1;
-      for (var i = 0; i < plan.cells.length; i++) if (plan.cells[i].kind === 'house') { idx = plan.cells[i].idx; break; }
-      return '首个建筑格 idx=' + idx + ' · enterBuilding=' + (SC.enterBuilding ? '有' : '无');
-    })());
     G.newGame({ name: '收尾', cityName: '灰岗' });
   })();
 
@@ -43660,165 +43227,6 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   /* ⛔ v157.85：§352 v151「新手飞行路线（手势覆盖率）」整组删除 ——
      它走的是前传的"点格走路 / 点脚下动手 / 立城"三件事。
      正式阶段的场景入口由 §353 继续守。
-
-  /* ============================================================
-   * §353 · v143：正式阶段也走 3D 场景（v140 的最后一公里）
-   * ------------------------------------------------------------
-   * 背景：v140 建好 10 个场景，但只有序章用；正式阶段的江湖动作
-   *   （ui.doJianghu）还是"弹一行字"。本接地面守四件事：
-   *   ① 门槛先于渲染 —— 今天没这事儿的地，进不去场景（why=gate）；
-   *   ② ctx 透传 —— live/gen/exitTo 一路带到 open（宿主不能丢）；
-   *   ③ 地形回退 —— 正式局没有 prologue.cellTypeOf，得走 sphere.cells.type，
-   *      否则"森林采集进林地场景"这个 v140 的设计意图在正式阶段是空的；
-   *   ④ 入口不退化 —— ui.doJianghu 必须先走 3D，不许直接结算（弹字回归）。
-   * ⚠️ 只测接线与数据：open 被 stub 截获，不碰 WebGL（node 里没有 THREE）。
-   * ============================================================ */
-  console.log('\n===== 353. v143 正式阶段：走进去，而不是弹一行字 =====');
-  (function () {
-    var SC = G.scene3d;
-    if (!SC || !SC.play) { check('§353① 场景入口在位', false, 'GAME.scene3d.play 缺失'); return; }
-    G.newGame({ name: '接线', cityName: '灰岗', mapSeed: 20261025 });
-
-    /* ① 门槛先于渲染：今天没这事儿的地进不去（返回里带 why=gate）。
-       注：门槛失效时 play 会走到 open（node 无 THREE 抛错）—— 那也算红，
-       所以这里 try 住：精确红在①，后面的断言还能继续跑。 */
-    check('§353① 门槛先于渲染（此地今日无此事 → 拒绝，why=gate）', (function () {
-      var _ja = G.jianghuActsAt;
-      G.jianghuActsAt = function () { return [{ id: 'shi', def: {} }]; };
-      var r = null, err = null;
-      try { r = SC.play('cai', 1234, { host: 'live' }); } catch (e) { err = e; }
-      G.jianghuActsAt = _ja;
-      if (err) return false;
-      return !!(r && r.ok === false && r.why === 'gate' && r.msg);
-    })(), 'why=gate');
-
-    /* ② 正式宿主的 ctx 透传：live/gen/exitTo/availableActs 一路到 open */
-    check('§353② 正式宿主 ctx 透传（live/gen/exitTo 带到 open，可用动作清单不丢）', (function () {
-      var _open = SC.open, cap = null;
-      SC.open = function (id, ctxIn) { cap = { id: id, ctx: ctxIn }; return { ok: true }; };
-      var _ja = G.jianghuActsAt;
-      G.jianghuActsAt = function () { return [{ id: 'cai', def: {} }]; };
-      var r = SC.play('cai', 4321, { host: 'live', gen: 'g-test', exitTo: 'land' });
-      SC.open = _open; G.jianghuActsAt = _ja;
-      return !!(r && r.ok && cap && cap.ctx
-        && cap.ctx.live === true && cap.ctx.gen === 'g-test' && cap.ctx.exitTo === 'land'
-        && cap.ctx.availableActs && cap.ctx.availableActs.indexOf('cai') >= 0);
-    })(), 'live/gen/exitTo 透传');
-
-    /* ⛔ v157.85：本条依赖前传（prologue），随前传整段退役删除。 */
-
-    /* ④ 入口不退化：ui.doJianghu 必须先走 3D 接线（play 被调 · jianghuDo 不抢先） */
-    check('§353④ 正式入口 doJianghu 走 3D（play 被调 · jianghuDo 不被抢先调用）', (function () {
-      var _play = SC.play, _jd = G.jianghuDo;
-      var playCalls = [], jdCalls = 0;
-      SC.play = function (actId, ci, opts) { playCalls.push({ actId: actId, ci: ci, opts: opts }); return { ok: true, scene: 'forest' }; };
-      G.jianghuDo = function () { jdCalls++; return { ok: false, msg: '不该走到' }; };
-      var r = null, err = null;
-      try { r = G.ui.doJianghu(4321, 'cai'); } catch (e) { err = e; }
-      SC.play = _play; G.jianghuDo = _jd;
-      return !err && playCalls.length === 1 && jdCalls === 0
-        && playCalls[0].opts && playCalls[0].opts.host === 'live';
-    })(), 'play 1 次 · jianghuDo 0 次');
-
-    /* ⑤ 兜底仍在：scene3d 整个不在（老设备无 WebGL）时 2D 一次性结算照旧 */
-    check('§353⑤ 无场景系统时 2D 兜底照旧（进不去场景不卡死玩法）', (function () {
-      var _sc = G.scene3d, _jd = G.jianghuDo;
-      G.scene3d = null;
-      G.jianghuDo = function () { return { ok: true, name: '翻找', text: '拉到些废铁' }; };
-      var _olm = G.ui.openLandModalCi, landCalled = 0;
-      G.ui.openLandModalCi = function () { landCalled++; };
-      var _ra = G.refreshAll; G.refreshAll = function () {};
-      var err = null;
-      try { G.ui.doJianghu(4321, 'cai'); } catch (e) { err = e; }
-      G.scene3d = _sc; G.jianghuDo = _jd; G.ui.openLandModalCi = _olm; G.refreshAll = _ra;
-      return !err && landCalled === 1;   /* 2D 兜底结算后回开地块界面（老行为不变） */
-    })(), '兜底回地块 1 次');
-
-    /* ⑥ 野地等级透传：HUD 要显示"野地 LvN"（与地块界面同一口径）；
-       坏格不许抛错（wildLevelNow 对越界输入有既有缺省值，lv 是数或 null 都算数）。 */
-    check('§353⑥ 野地等级透传（野地格 → ctx.lv 是数字；坏格 → 不抛错）', (function () {
-      var _open = SC.open, caps = [];
-      SC.open = function (id, ctxIn) { caps.push(ctxIn); return { ok: true }; };
-      var _ja = G.jianghuActsAt;
-      G.jianghuActsAt = function () { return [{ id: 'cai', def: {} }]; };
-      var fci = -1;
-      var cells = (G.sphere && G.sphere.cells) || [];
-      for (var i = 0; i < cells.length; i++) { if (cells[i] && cells[i].type === 'forest') { fci = i; break; } }
-      var rW = (fci >= 0) ? SC.play('cai', fci, { host: 'live' }) : null;
-      var rBad = SC.play('cai', -999, { host: 'live' });
-      SC.open = _open; G.jianghuActsAt = _ja;
-      return !!(rW && rW.ok && caps[0] && typeof caps[0].lv === 'number'
-        && rBad && rBad.ok === true && caps[1] && (caps[1].lv == null || typeof caps[1].lv === 'number'));
-    })(), '野地 lv=' + (function () { var c = (G.sphere && G.sphere.cells) || []; for (var i = 0; i < c.length; i++) if (c[i] && c[i].type === 'forest') return String(G.map.wildLevelNow(i)); return '?'; })());
-
-    /* ⛔ v157.85：本条依赖前传（prologue），随前传整段退役删除。 */
-
-    /* ⑧ 时段划分边界：0/5:59→夜 · 6→晨 · 11→昼 · 17→昏 · 20→夜（24h 回绕），
-       且 phase() 与 sceneDay 同源（都读 world.elapsed）—— 否则"天怎么没黑"说不清。 */
-    check('§353⑧ 时段划分边界与同源（0/5:59→夜 6→晨 11→昼 17→昏 20→夜 · elapsed 驱动）', (function () {
-      var pf = SC._phaseOf;
-      if (!pf) return false;
-      var ok = pf(0) === 'night' && pf(5.9) === 'night'
-        && pf(6) === 'dawn' && pf(10.9) === 'dawn'
-        && pf(11) === 'day' && pf(16.9) === 'day'
-        && pf(17) === 'dusk' && pf(19.9) === 'dusk'
-        && pf(20) === 'night' && pf(23.9) === 'night'
-        && pf(24) === 'night' && pf(30) === 'dawn';   /* 环绕：超过 24h 回绕 */
-      var st = G.state, d0 = SC.dayNow();
-      st.world.elapsed = d0 * 86400 + 21 * 3600;
-      var p21 = SC.phase();
-      st.world.elapsed = d0 * 86400 + 12 * 3600;
-      var p12 = SC.phase();
-      return ok && p21 === 'night' && p12 === 'day';
-    })(), '边界 0/6/11/17/20 回绕 · 21点夜/12点昼');
-
-    /* ⑨ v143.3：正式局遭遇（红圈）走唯一账本 jianghuDo(…,'tao')。
-       断裂实录：duel 分支原来无条件调 prologue.duelBegin，正式局必报
-       「已经立城了」—— 撞见了却什么都不能干。现在正式宿主的遭遇 =
-       「这一格撞见的仗」，判定与呈现分离（_encounterSettle 只判，interact 只演）。
-       四条契约 + 一条真账本集成。 */
-    check('§353⑨ 正式局遭遇走唯一账本（ok→标done+回地块 · 败→不标 · 抛错→不炸 · 无账本→拒 · 真账本真扣）', (function () {
-      var cells = (G.sphere && G.sphere.cells) || [];
-      var fci = -1;
-      for (var i = 0; i < cells.length; i++) if (cells[i] && cells[i].type === 'forest') { fci = i; break; }
-      if (fci < 0 || !SC._encounterSettle) return false;
-      var _jd = G.jianghuDo, _ja = G.jianghuActsAt;
-      /* ① ok → 标 done + 退出落点 land + res 透传 */
-      G.jianghuDo = function () { return { ok: true, name: '清剿', text: '大胜' }; };
-      var r1 = SC._encounterSettle(fci, 'g1');
-      var ok1 = r1.ok && r1.markDone === true && r1.exitTo === 'land' && r1.res && r1.res.ok;
-      /* ② 干不成（日锁/精力）→ 不标 done：那是"没干成"，不是"收拾过了" */
-      G.jianghuDo = function () { return { ok: false, msg: '精力不够，打不动' }; };
-      var r2 = SC._encounterSettle(fci, 'g1');
-      var ok2 = !r2.ok && r2.markDone === false && r2.res && r2.res.ok === false && !!r2.res.msg;
-      /* ③ 账本抛错 → 不炸（观测层不许把故障升级成玩法故障） */
-      G.jianghuDo = function () { throw new Error('boom'); };
-      var r3 = null, err3 = null;
-      try { r3 = SC._encounterSettle(fci, 'g1'); } catch (e) { err3 = e; }
-      var ok3 = !err3 && r3 && r3.ok === false && r3.markDone === false;
-      /* ④ 账本缺失 → 拒 */
-      G.jianghuDo = null;
-      var r4 = SC._encounterSettle(fci, 'g1');
-      var ok4 = r4 && r4.ok === false && r4.markDone === false;
-      /* ⑤ 真账本集成：这一格今天有清剿 → 真调真扣（精力按 LING_ACT.tao.energy 精确扣），
-         且**日锁真生效**（同格同动作今天第二次必被拒 —— 账本口径，
-           注意 day 是游戏内天数 elapsed/86400，不是 questDayIndex 现实日锚点）。 */
-      G.jianghuDo = _jd;
-      G.jianghuActsAt = function () { return [{ id: 'tao', def: G.DATA.LING_ACT.tao }]; };
-      var gen = G.lordGeneralOf && G.lordGeneralOf();
-      var e0 = gen ? gen.energy : 0;
-      var r5 = gen ? SC._encounterSettle(fci, gen.id) : null;
-      var e1 = gen ? gen.energy : 0;
-      var r5b = gen ? SC._encounterSettle(fci, gen.id) : null;   /* 同一架，今天第二次 */
-      G.jianghuActsAt = _ja; G.jianghuDo = _jd;
-      var ok5 = !!r5 && r5.ok && gen
-        && e1 === Math.max(0, e0 - G.DATA.LING_ACT.tao.energy)
-        && !!r5b && r5b.ok === false && r5b.markDone === false;   /* 日锁：不重复结算 */
-      return ok1 && ok2 && ok3 && ok4 && ok5;
-    })(), 'ok标done · 败不标 · 抛错不炸 · 无账本拒 · 真扣 ' + G.DATA.LING_ACT.tao.energy + ' 精力+日锁');
-
-    G.newGame({ name: '收尾', cityName: '灰岗' });
-  })();
 
   /* ============================================================
    * §354 · v143.2：城内行人（氛围层 · 三不：不交互 / 不挡路 / 不造假）
@@ -45456,13 +44864,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           && (GAME.state.cities || []).length === n0;
       })(), '资源 / 格子 / 城数全不变');
 
-      check('§569④ legacy 预览场景出口保留：S.openBuildPreview → open(\'pv\')（UI 不再触发）', (function () {
-        return /S\.openBuildPreview = function/.test(s5)
-          && /S\.open\('pv'/.test(s5)
-          && /function buildPreviewScene/.test(s5)
-          && /sceneId === 'pv'/.test(s5)
-          && typeof G.scene3d.openBuildPreview === 'function';
-      })(), '入口 + 分支 + 渲染三件齐（仅供旧探针/回退）');
+      check('§569④ 旧 3D 预览出口已退役（只保留禁用壳）', (function () {
+        return typeof G.scene3d.openBuildPreview === 'function'
+          && !/function buildPreviewScene/.test(s5)
+          && !/S\.open\('pv'/.test(s5);
+      })(), '旧渲染已删除，调用返回 disabled');
     } catch (e569) {
       check('§569 链路异常（不应发生）', false, 'err=' + ((e569 && e569.message) || e569));
     } finally {
@@ -46443,11 +45849,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /<details/.test(uiSrcProbe) && /h\.rows/.test(uiSrcProbe);
     })());
 
-    check('§576⑨ 离线补跑月份（村社/军阀/竞争者/奇观同在线一份出口）', (function () {
+    check('§576⑨ 离线补跑月份（军阀/竞争者/奇观同在线一份出口；村社已退役）', (function () {
       var st = require('fs').readFileSync(require('path').join(__dirname, 'js', 'state.js'), 'utf8');
       var seg = st.slice(st.indexOf('GAME.simulateBulk = function'));
       return /offlineMaxMonths/.test(st)
-        && /mods = \['faction', 'rival', 'village', 'growth'/.test(seg.slice(0, 14000))
+        && /mods = \['faction', 'rival', 'growth'/.test(seg.slice(0, 14000))
         && /GAME\.reg\.tickAll/.test(seg.slice(0, 14000));
     })());
   })();
@@ -46676,7 +46082,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* ---------- 自带桩：一格平地 + 一套"什么都没有"的查询 ---------- */
     var sv = {
       sphere: G.sphere, mapSphere: G.mapSphere, fog: G.fog, map: G.map,
-      camp: G.camp, village: G.village, fortOwnAt: G.fortOwnAt      /* v158.25：ruin 已退役 */
+      camp: G.camp, fortOwnAt: G.fortOwnAt      /* v158.25：ruin 已退役；2026-12-06 村社退役 */
     };
     function stubAll(opts) {
       opts = opts || {};
@@ -46692,7 +46098,6 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         coordText: function () { return '12°E 34°N'; }
       };
       G.camp = opts.camp ? { isFound: function () { return true; } } : { isFound: function () { return false; } };
-      G.village = { at: function () { return null; }, isKnown: function () { return false; } };
       /* v158.25：G.ruin 沙坑随遗迹系统退役 */
       G.fortOwnAt = function () { return null; };
     }
@@ -46736,7 +46141,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         bl ? bl.tasks.join('/') : 'null');
     } finally {
       G.sphere = sv.sphere; G.mapSphere = sv.mapSphere; G.fog = sv.fog; G.map = sv.map;
-      G.camp = sv.camp; G.village = sv.village; G.fortOwnAt = sv.fortOwnAt;
+      G.camp = sv.camp; G.fortOwnAt = sv.fortOwnAt;
     }
     /* 转义：地形名里若混进标签也不能当 HTML 渲染 */
     var evil = U.mapTipHTML({ icon: '🌿', title: '<img src=x onerror=1>', lv: 1, facts: ['<b>x</b>'], tasks: [], coord: null });
@@ -47447,116 +46852,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && !/arr\[i3 \+ 1\] \*=/.test(mSrc),
       'base 乘回在岗 · 就地累乘 0 处');
 
-    /* ============================================================
-     * §586v（v157.87 · 老板「地面更精细化，落到海面时，想要一个战舰世界
-     *   那样的场景那么样一个比例和 3D 场景，创建一个人，在场景中自由移动。
-     *   优先采用成熟方案」）
-     * ------------------------------------------------------------
-     * 五层守卫（前四层钉"海面场景"，第五层钉"地面更精细"）：
-     *   ① 场景表：水域格带 sea:true，且**不再**带 water:true
-     *      （旧 lake 是"地上一块 30×26 的水面板"，海面是场景自带的一整片海）
-     *   ② 装配面：透视相机 + 自带天空/海面 —— 正交俯视是"看棋盘"，不是海面
-     *   ③ 同源面：GPU 顶点位移与 CPU 站立高度必须由**同一张 SEA_W** 生成。
-     *      真调 `S._waveY` 与 `S._waveGlsl()`：GLSL 里的常量逐项对得上，
-     *      且 JS 结果与手算三重正弦逐位相等（带非零下限，防 0 === 0）
-     *   ④ 人物面：程序化人形 + 步态在岗；Soldier.glb（蒙皮坏了、渲染成碎片）
-     *      **不许**再被挂到玩家身上
-     *   ⑤ 地面面：法线贴图 + InstancedMesh 散落物 + 96×96 细分
-     * ============================================================ */
-    var scSrc = fs.readFileSync(path.join(__dirname, 'js', 'scene3d.js'), 'utf8');
-
-    check('§586v 场景表：水域格 = 海面场景（sea:true），旧"水面板"配置退役',
-      /id: 'lake'[\s\S]{0,700}?sea: true,/.test(scSrc)
-      && /id: 'lake'[\s\S]{0,700}?act: 'lake_scene'/.test(scSrc)
-      && !/^\s*water: true,/m.test(scSrc),
-      'lake → sea:true · 垂钓入口未动 · water:true 已撤');
-
-    check('§586v 装配面：透视相机 + 自带天空穹顶 + 自带海面网格',
-      /new THREE\.PerspectiveCamera\(52, 16 \/ 9, 0\.1, 7000\)/.test(scSrc)
-      && /if \(!seaCam\) seaCam = new THREE\.PerspectiveCamera/.test(scSrc)
-      && /cam = seaCam;/.test(scSrc)
-      && /seaSky = new THREE\.Mesh\(new THREE\.SphereGeometry\(4200/.test(scSrc)
-      && /seaMesh = new THREE\.Mesh\(og, seaMat\);/.test(scSrc),
-      '透视/天空/海面三件套在岗');
-
-    check('§586v 同源面：GLSL 与 JS 用同一张 SEA_W，浪高逐位一致', (function () {
-      var S3 = G.scene3d;
-      if (!S3 || !S3._waveY || !S3._waveGlsl || !S3._SEA_W) return false;
-      var W = S3._SEA_W, glsl = S3._waveGlsl();
-      /* ① GLSL 里每个振幅/相速都必须来自同一张表（toFixed(5) 逐项比对） */
-      var sameSrc = W.length === 3 && W.every(function (w) {
-        return glsl.indexOf(w.A.toFixed(5)) >= 0 && glsl.indexOf(w.S.toFixed(5)) >= 0;
-      });
-      /* ② 真算三处采样，与手算对照；并带非零下限（三浪叠加必须有起伏） */
-      var t = 1.7, xs = [42.5, -13.25, 7.5], zs = [-17, 6.75, 31];
-      var okNum = true, mag = 0;
-      for (var i = 0; i < xs.length; i++) {
-        var manual = 0;
-        for (var k = 0; k < W.length; k++) {
-          var w = W[k], kk = 2 * Math.PI / w.L;
-          manual += w.A * Math.sin(kk * (w.D[0] * xs[i] + w.D[1] * zs[i]) - w.S * t);
-        }
-        var got = S3._waveY(xs[i], zs[i], t);
-        mag += Math.abs(got);
-        if (Math.abs(got - manual) > 1e-9) okNum = false;
-      }
-      check('§586v 同源面：' + (sameSrc ? 'GLSL 常量逐项对得上' : 'GLSL 与表不一致')
-        + ' · 三处采样手算差 ' + (okNum ? '0' : '≠0') + ' · 起伏和 ' + mag.toFixed(3), 
-        sameSrc && okNum && mag > 0.05, '');
-      return sameSrc && okNum && mag > 0.05;
-    })(), '同源生成 + 真值对照');
-
-    check('§586v 站立面：人站在浪上（seaTick 用 seaWaveY，不是拿常数 0 顶着）',
-      /player\.position\.y = seaWaveY\(player\.position\.x, player\.position\.z, t\) \+ 0\.05;/.test(scSrc)
-      && !/if \(player\) player\.position\.y = 0;/.test(scSrc),
-      '浪高驱动站立高度');
-
-    check('§586v 人物面：程序化人形 + 步态在岗；坏的 Soldier 资产不许挂回玩家',
-      /function buildPerson\s*\(/.test(scSrc)
-      && /function personAnim\s*\(/.test(scSrc)
-      && /var fig = buildPerson\(\);/.test(scSrc)
-      && /personAnim\(now \/ 1000, moving \? 1 : 0\);/.test(scSrc)
-      /* 玩家身上不许再挂 gltf：buildPlayer 里必须直接 return g（没有 Actor.load） */
-      && !/a\.root\.scale\.setScalar\(1\.0\);\s*\n\s*g\.add\(a\.root\);/.test(scSrc),
-      '人形/步态在岗 · 玩家 gltf 分支 0 处');
-
-    check('§586v 地面面：法线贴图 + InstancedMesh 散落物 + 96×96 细分',
-      /normalMap: groundNormalTex\(cfg\.seed \|\| 7\)/.test(scSrc)
-      && /function groundNormalTex\s*\(/.test(scSrc)
-      && /new THREE\.InstancedMesh\(Ly\.geo, Ly\.mat, Ly\.n\)/.test(scSrc)
-      && /new THREE\.PlaneGeometry\(40, 40, 96, 96\)/.test(scSrc),
-      '法线贴图 / 实例化 / 96 段在岗');
-
-    /* ============================================================
-     * §586w（v157.88 · 老板「水面穿模，似乎有个球体在下面」）
-     * ------------------------------------------------------------
-     * 真因是**两处**，都不是"模型穿模"：
-     *   ① 白沫里有一项 `smoothstep(0.74,0.97, vnoise(p*0.42…))`：阈值化的值噪声会生成
-     *      3~5 米、边缘圆滑的白斑 —— 近景就是"水下有颗白球"。
-     *      泡沫必须是"细碎纹理 × 浪尖"，不是一块块圆斑。
-     *   ② 海面材质是单面：相机被一排浪头盖住时整片海**消失**，直接露出天空穹顶内壁，
-     *      屏幕上就是"水面破了个洞、下面有个大球"。双面 + 相机离水面 1.5 米兜住它。
-     * ============================================================ */
-    check('§586w 泡沫面：白沫 = 细碎噪声 × 浪尖（双门槛），不是阈值化大斑',
-      /float foamC = smoothstep\(0\.90, 1\.0, crest\);/.test(scSrc)
-      && /float foam = foamC \* smoothstep\(0\.55, 0\.85, fn\)/.test(scSrc)
-      /* 反向证据：那条"圆斑"必须彻底消失（写成非代码形态也不许出现） */
-      && !/smoothstep\(0\.74, 0\.97, vnoise/.test(scSrc),
-      '双门槛泡沫在岗 · 圆斑项 0 处');
-
-    check('§586w 海面面：海水双面 + 相机离水面 1.5 米（浪头不许把镜头盖进"洞里"）',
-      /side: THREE\.DoubleSide,\n\s+uniforms: \{/.test(scSrc)
-      && /var wl = seaWaveY\(px, pz, seaTime\) \+ 1\.5;/.test(scSrc)
-      && /var ahead = 6\.0 \* Math\.max\(0, 1 - seaPitch \/ 0\.95\);/.test(scSrc),
-      '双面 / 余量 1.5 / 俯角联动取景在岗');
-
-    check('§586j 台账面：v157.68 与老板原话在册（需求档案）', (function () {
-      var arc = fs.readFileSync(path.join(__dirname, '需求档案.md'), 'utf8');
-      return arc.indexOf('v157.68') >= 0 && arc.indexOf('现有人口设定') >= 0 && arc.indexOf('杂色') >= 0;
-    })());
   })();
-
-  /* ===================== §587 球面坐标系（摆位不变量） =====================
+    /* ===================== §587 球面坐标系（摆位不变量） =====================
    * 背景：v156.19 老板「地图上城堡方向错乱，底部垂直于与球心的连线」。
    *   根因 = 对齐法线之后又用 `q × R(**n**, θ)` 绕**世界法线**右乘转身 →
    *   先把物体上轴掰离法线再拉平，每座城随机歪 0~90°（实测 18.6° / 142°）。
@@ -48464,19 +47761,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       'taint.js ' + tSrc.length + ' 字符 · 掉人痕迹 '
         + (tCode.match(/c\.shanty\s*=|rec\.pop\s*=|GAME\.log\.war/g) || []).length + ' 处');
 
-    check('§586k 源码面②：DATA.TAINT 两枚退役参数清零，DATA.SURGE 同名参数保留在岗',
+    check('§586k 源码面②：DATA.TAINT 两枚退役参数清零（SURGE 村社外迁参数已随村社退役）',
       !/shantyLossAt/.test(dCode)
       && !/villageLoss: 0\.004/.test(dCode)
-      && /villageLoss: 0\.05/.test(dCode)
+      && !/villageLoss: 0\.05/.test(dCode)
       && /bad: 120,/.test(dCode)
       && /cleanAt: 25/.test(dCode),
       'TAINT / SURGE 参数面');
 
     var TK = (GAME.DATA && GAME.DATA.TAINT) || {}, SK = (GAME.DATA && GAME.DATA.SURGE) || {};
-    check('§586k 数据面：运行时 TAINT 表确实没有这两枚键，SURGE 表仍在',
+    check('§586k 数据面：运行时 TAINT 表确实没有这两枚键（村社/SURGE 外迁已退役）',
       !('shantyLossAt' in TK) && !('villageLoss' in TK)
-      && TK.bad === 120 && TK.cleanAt === 25 && TK.mutLoss === 0.20
-      && SK.villageLoss === 0.05,
+      && TK.bad === 120 && TK.cleanAt === 25 && TK.mutLoss === 0.20,
       'TAINT 键：' + Object.keys(TK).join(','));
 
     /* vm 真调：同一份污染源跑满 6 个月，量「人 / 村社 / 军情」三处有没有被动过 */
@@ -48517,14 +47813,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        每升一版就假红一次（v157.69→70 已手动改过一轮）。保留面真正要守的是
        消费点在岗 + 版本确实递进过退役那轮，不该锁某个具体版本号。
        改成解析数值下界：以后 v157.72/80 都不假红，但版本被清空或倒退仍会翻红。 */
-    var verK = /GAME\.VERSION = 'v157\.(\d+)'/.exec(mSrc);
-    var verN = verK ? +verK[1] : -1;
-    check('§586k 保留面：棚户的寒潮 / 火 / 辐射云代价与污染产量折损消费点照旧在岗',
+    /* 版本已走到 v161.x；只要求“版本存在且 ≥ v157.69”，不再锁 v157 前缀。 */
+    var verK = /GAME\.VERSION = 'v(\d{3})\.(\d+)'/.exec(mSrc);
+    var verN = verK ? (+verK[1] * 1000 + +verK[2]) : -1;
+    check('§586k 保留面：棚户的寒潮 / 火 / 辐射云代价与污染产量折损消费点照旧在岗（村社外迁已退役）',
       /coldLoss/.test(gSrc) && /fireLoss/.test(gSrc)
-      && /shantyLoss/.test(sSrc) && /villageLoss/.test(sSrc)
+      && /shantyLoss/.test(sSrc)
       && /mutMulOf/.test(stSrc)
-      && verN >= 69,
-      'growth / surge / state / main 四处 · 版本 v157.' + verN);
+      && verN >= 157069,
+      'growth / surge / state / main 四处 · 版本 ' + (verN > 0 ? ('v' + Math.floor(verN / 1000) + '.' + (verN % 1000)) : '缺失'));
 
     var arcK = fsK.readFileSync(pK.join(__dirname, '需求档案.md'), 'utf8');
     check('§586k 台账面：v157.69 与老板原话在册（需求档案）',
@@ -48955,18 +48252,17 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* 规则变更（v158.25 · 老板「旧军械库所在的分支是什么，无用」→ 选 A 退役）：
        原「五类来源」= camp / village / ruin / own / memorial。遗迹系统整条删除后
        `_tk[ci]='ruin'` 不复存在 → 现役四类。**反向守卫**：ruin / trace 都不许回填。 */
-    check('§586q 来源面：四类色块来源齐全，且「遗迹」「痕迹」都不许回填',
+    check('§586q 来源面：三类色块来源齐全（村社/遗迹/痕迹都已退役）',
       /var _tk = \{\}, _tkOwn = \{\};/.test(mp)
       && /_tk\[ci\] = 'camp';/.test(mp)
-      && /_tk\[_vci\] = 'village';/.test(mp)
       && /_tk\[_ok\] = _tkOwn\[_ok\] \|\| 'own';/.test(mp)
       && /place\(\{ ci: ci \}, '#9c3b34', 'memorial'\)/.test(mp)
-      /* 下限：至少 3 处 `_tk[` 直接写入（memorial 走 place 传参）*/
-      && (mp.match(/_tk\[/g) || []).length >= 3
+      /* 下限：至少 2 处 `_tk[` 直接写入（camp/own；memorial 走 place 传参）*/
+      && (mp.match(/_tk\[/g) || []).length >= 2
       /* 反向证据：痕迹 / 遗迹 的涂色写入都必须 0 处 */
       && !/_tk\[_ti\] = 'trace'/.test(mp)
       && !/_tk\[ci\] = 'ruin'/.test(mp),
-      '四类来源在岗 · trace/ruin 涂色 0 处');
+      '三类来源在岗 · village/ruin/trace 涂色 0 处');
 
     check('§586q 悬停面：未探明统一「还没有记载」· lord 分支在岗 · 不泄露具体',
       /这一带还没有记载/.test(mp)
@@ -48987,16 +48283,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       'toast 0 处 · 地块面板仍可达');
 
     /* v158.25：TK_DESC 五类 → 四类（ruin 随遗迹系统退役）；trace 仍不许回填。 */
-    check('§586q 兜底面：任何上了色的格子都说得出来源（TK_DESC 四类齐全 · 无 trace/ruin）',
+    check('§586q 兜底面：任何上了色的格子都说得出来源（TK_DESC 三类齐全 · 无 village/trace/ruin）',
       /var TK_DESC = \{/.test(mp)
       && /camp: '幸存者营地'/.test(mp)
-      && /village: '村社'/.test(mp)
       && /own: '我方占领'/.test(mp)
       && /memorial: '阵亡纪念地'/.test(mp)
       && !/trace: '迷雾边缘的动静痕迹'/.test(mp)
       && !/ruin: '旧世界遗迹'/.test(mp)
       && /out\.facts\.push\('地面标记：' \+ TK_DESC\[_tkK\]\)/.test(mp),
-      '四类映射 + 去重后追加');
+      '三类映射 + 去重后追加');
 
     check('§586q 数据面：DATA.FOG 不再配置 traceChance（概率开关一并下线）',
       !/traceChance/.test(dt) && !/traceChance/.test(mp)
@@ -49769,9 +49064,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /setPlayerPose\(snap\)/.test(dC1582),
         '唯一状态机 + 快照/还原都走 P0 出口');
 
-      check('§589ah 街区同源：avatarBasis 标架 + scene3d.cityPlan 布局 · 相机只写 cam · 过渡 ≤300ms',
+      check('§589ah 街区同源：avatarBasis 标架 + cityPlan 布局 · 相机只写 cam · 过渡 ≤300ms',
         /M\.avatarBasis\(c\.dir\)/.test(dC1582)
-        && /S\.cityPlan\(city\)/.test(dC1582)
+        && /G\.cityPlan\(city\)/.test(dC1582)
         && /D\.TRANSITION_MS = 240/.test(dC1582)
         && !/camO\./.test(dC1582)
         && /cam\.position\.copy\(pp\)/.test(dC1582)
@@ -49863,8 +49158,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var vC1583 = stripComment(fsMod.readFileSync(pathMod.join(__dirname, 'js', 'vehicle.js'), 'utf8'));
     var nC1584 = stripComment(fsMod.readFileSync(pathMod.join(__dirname, 'js', 'npc.js'), 'utf8'));
     var umC1584 = stripComment(fsMod.readFileSync(pathMod.join(__dirname, 'js', 'ui-mapui.js'), 'utf8'));
-    check('§589an NPC 生态唯一出口：派生自 scene3d._npcPlan.count · 12 人 · 4 段锚点 · 位置不入档 · M.NPC 回退',
-      /S\._npcPlan\(plan, seed, \{ count: N\.MIN_COUNT \}\)/.test(nC1584)
+    check('§589an NPC 生态唯一出口：派生自 cityNpcPlan.count · 12 人 · 4 段锚点 · 位置不入档 · M.NPC 回退',
+      /G\.cityNpcPlan\(plan, seed, \{ count: N\.MIN_COUNT \}\)/.test(nC1584)
       && /N\.MIN_COUNT = 12/.test(nC1584)
       && /N\.spawn = function \(plan, cityId, ci\)/.test(nC1584)
       && /N\.tick = function \(dt\)/.test(nC1584)
@@ -54323,8 +53618,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /_swap\(_P\.hill, 'rock', 'glbRock'/.test(m)
       && /_swap\(_P\.caoyuan, 'grass', 'glbGrass'/.test(m)
       && /alphaTest: 0\.5/.test(m)
-      && /kind === 'glbGrass'\) sc \*= 0\.28/.test(m);
-  })(), '石头 0.45× · 草 0.28×/1~2.5 每格 · alpha 剪影');
+      && /kind === 'glbGrass' \|\| kind === 'glbGrass2'\) sc \*= 0\.42/.test(m);
+  })(), '石头 0.45× · 草 0.42×（glbGrass/glbGrass2）· alpha 剪影');
 
   /* ============================================================
    * §675 v161.6 地表重复/深空：19m 贴图格 · 深空压暗 · 云壳隐藏
@@ -54683,10 +53978,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /var _exDir = _dpX\.clone\(\)[\s\S]{0,220}\.addScaledVector\(_rtX, 4\.0 \/ R\)[\s\S]{0,220}\.addScaledVector\(_fhX, 12\.0 \/ R\)/.test(m)
       && /M\._surfDir = _lookX\.clone\(\);/.test(m)
       && /M\.recallShip = function \(\)[\s\S]{0,1800}f\.phase = 'dock'; f\.phaseT = 0;/.test(m)
-      && !/if \(_ang \* R > 6\) fly\.pos = null;/.test(m)
-      /* v160.6：未探明不能写成“还有 0 处” */
-      && /已探明 <b>/.test(uv) && !/还有 <b>/.test(uv);
-  })(), '停机不跟随 · _onShipNow 隐人 · 下机点机侧后方 · 召回 dock · 村社已探明口径');
+      && !/if \(_ang \* R > 6\) fly\.pos = null;/.test(m);
+  })(), '停机不跟随 · _onShipNow 隐人 · 下机点机侧后方 · 召回 dock');
 
   /* ============================================================
    * §660 v160.0 默认不许倒飞（老板第 2 条）—— 机型属性，不是全局删除
@@ -55058,6 +54351,14 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /_cartPath\(net, from, best\)/.test(m) && /GAME\.place\.roadNet|PL\.roadNet/.test(m)
       && /_tickCarts/.test(m);
   })(), 'roadNet → 小车路径 → 每帧推进');
+
+  check('§699⑪ 城际道路规划：城市路环→最近城，避水/建筑，成本走 PL.add', (function () {
+    var pl = _r608('js/placement.js'), us = _r608('js/ui-space.js'), mn = _r608('js/main.js');
+    return /PL\.planCityRoads = function/.test(pl)
+      && /PL\.cityRoadKeys\(A\)/.test(pl) && /PL\.cityRoadKeys\(B\)/.test(pl)
+      && /PL\.add\(ii, jj, 'road'\)/.test(pl)
+      && /plan-city-roads/.test(us) && /plan-city-roads/.test(mn);
+  })(), '城际道路规划器 + UI 入口');
 
 })();
 

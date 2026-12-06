@@ -35,7 +35,6 @@
     ship:    { shape: 'triangle', color: '#8fe3ff', label: '飞行器' },
     ownCity: { shape: 'square', color: '#6fe3ff', label: '己方城' },
     foeCity: { shape: 'square', color: '#ff6b6b', label: '敌方城' },
-    village: { shape: 'dot', color: '#8dffb0', label: '村社' },
     camp:    { shape: 'diamond', color: '#ffc46b', label: '营地' },
     wonder:  { shape: 'star', color: '#ffd479', label: '奇观' },
     planet:  { shape: 'orb', color: '#7fc4ff', label: '星球' },
@@ -86,7 +85,7 @@
    * 这样"一串绿点"会变成"3 个绿点 ×5"，信息量反而更高。
    * ============================================================ */
   MM.KIND_CAP = { ownCity: 99, foeCity: 99, wonder: 99, quest: 99,
-    village: 6, camp: 4, plant: 6, march: 9, ship: 1, self: 1, planet: 99 };
+    camp: 4, plant: 6, march: 9, ship: 1, self: 1, planet: 99 };
   MM.CLUSTER_DEG = 9;
   MM.CLUSTER_FRAC = 0.06;
   MM.BLIP_MIN_PX = 8;      /* 贴身目标也不许压在中心：至少离圆心 8px */
@@ -166,17 +165,6 @@
         });
       }
     } catch (e1) { }
-    /* ② 村社 */
-    try {
-      var vs = (GAME.state && GAME.state.villages) || {};
-      for (var k2 in vs) {
-        var d2 = dirOfCi(k2);
-        if (d2) {
-          var _vr = (GAME.village && GAME.village.peek) ? GAME.village.peek(+k2) : null;
-          if (!(_vr && _vr.dead)) out.push({ kind: 'village', dir: d2, label: '村社', ci: +k2 });
-        }
-      }
-    } catch (e2) { }
     /* ③ 营地 */
     try {
       var cf = (GAME.camp && GAME.camp.found) ? GAME.camp.found() : {};

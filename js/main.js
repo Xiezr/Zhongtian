@@ -1552,8 +1552,7 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       case 'faction-incite': GAME.doFactionIncite(el.getAttribute('data-fid')); break;
       /* v144.5（B2「打」）：宣战 —— 之后按月来犯（真战斗）。 */
       case 'faction-war': GAME.doFactionWar(el.getAttribute('data-fid')); break;
-      /* v93.2 / v93.3：村社互动 · 拓荒队出发 */
-      case 'village-act': GAME.doVillageAct(el.getAttribute('data-ci'), el.getAttribute('data-vm')); break;
+      /* v93.3：拓荒队出发（村社互动随村社退役删除） */
       case 'convoy-send': GAME.doConvoySend(el.getAttribute('data-ck'), el.getAttribute('data-n')); break;
       case 'open-convoy': ui.openConvoyModal(); break;
       /* v93.5：推平城外棚户（把人赶走 —— 民心回来点，名声记一笔 cruelty） */
@@ -1790,6 +1789,14 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       /* v92.240k：地块放置物 —— 物品栏 / 拿在手上 / 收工 / 旋转 / 拆除。
          落位本身在 M.pickAt（map3d.js）：手上拿着东西时点格 = 放下。 */
       case 'place-open': ui.openPlacePanel(); break;
+      case 'plan-city-roads': {
+        var _pcr = GAME.place && GAME.place.planCityRoads ? GAME.place.planCityRoads(4) : null;
+        if (ui.toast) ui.toast(_pcr && _pcr.msg ? ('🛣 ' + _pcr.msg) : '城际道路规划失败');
+        if (GAME.refreshAll) GAME.refreshAll();
+        ui.closeModal();
+        if (ui.renderMapCanvas) ui.renderMapCanvas();
+        break;
+      }
       case 'place-pick': {
         var _pid2 = el.getAttribute('data-item');
         if (!GAME.place || !GAME.place.item(_pid2)) { ui.toast('没有这种东西可放'); break; }
@@ -2736,16 +2743,7 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
     if (r.ok) { GAME.log(r.msg, 'sys', 'wild'); GAME.refreshAll(); }
     else GAME.refreshView();
   };
-  GAME.doVillageAct = function (ci, mode) {
-    var r = GAME.village && GAME.village.act ? GAME.village.act(+ci, mode) : null;
-    if (!r) { ui.toast('村社不可用'); return; }
-    ui.toast((r.ok ? '✅ ' : '⏸ ') + r.msg);
-    if (r.ok) {
-      GAME.log(r.msg, 'sys', 'wild');
-      GAME.refreshAll();
-      ui.openVillageModal(+ci);          /* 结果就在原地重绘 —— 别让玩家再点一次 */
-    } else GAME.refreshView();
-  };
+  /* 2026-12-06：村社互动随村社退役删除。 */
   /* v93.3：拓荒队出发 —— 走的是人，可能回不来 */
   GAME.doConvoySend = function (kind, n) {
     var r = GAME.convoy && GAME.convoy.send ? GAME.convoy.send(kind, Math.round(+n || 100)) : null;

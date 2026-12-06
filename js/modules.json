@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "52c12770ed5cfd51",
+ "sourceHash": "9dca2ddccf2d65ca",
  "layout": {
   "order": [
    "core",
@@ -29,7 +29,6 @@
    "fog",
    "memorial",
    "renown",
-   "village",
    "convoy",
    "growth",
    "camp",
@@ -72,6 +71,7 @@
    "mobs",
    "weapons",
    "map3d",
+   "cityplan",
    "scene3d",
    "cityv2build",
    "district",
@@ -172,7 +172,6 @@
   "fog",
   "memorial",
   "renown",
-  "village",
   "convoy",
   "growth",
   "camp",
@@ -215,6 +214,7 @@
   "mobs",
   "weapons",
   "map3d",
+  "cityplan",
   "scene3d",
   "cityv2build",
   "district",
@@ -282,7 +282,6 @@
    "fog",
    "memorial",
    "renown",
-   "village",
    "convoy",
    "growth",
    "camp",
@@ -322,6 +321,7 @@
    "surfcam",
    "mobs",
    "weapons",
+   "cityplan",
    "cityv2build",
    "district",
    "vehicle",
@@ -525,9 +525,17 @@
    ]
   },
   {
+   "name": "cityplan",
+   "file": "js/cityplan.js",
+   "lines": 167,
+   "bundle": "core",
+   "duty": "cityplan.js —— 城内几何/行人计划（纯数据，无 THREE / DOM）",
+   "deps": []
+  },
+  {
    "name": "cityv2",
    "file": "js/cityv2.js",
-   "lines": 313,
+   "lines": 334,
    "bundle": "core",
    "duty": "js/cityv2.js —— 城市 v2 数据层（3D 空间为准，3m 只是施工量子）",
    "deps": [
@@ -545,15 +553,13 @@
   {
    "name": "climate",
    "file": "js/climate.js",
-   "lines": 192,
+   "lines": 176,
    "bundle": "core",
    "duty": "climate.js — 生存三命的第三条：温度（v94.1 · 构想 B4）",
    "deps": [
     "state",
-    "village",
     "data",
     "cities",
-    "sphere",
     "relic",
     "growth"
    ]
@@ -600,7 +606,7 @@
   {
    "name": "data",
    "file": "js/data.js",
-   "lines": 7585,
+   "lines": 7544,
    "bundle": "core",
    "duty": "data.js  静态配置数据 —— 真实我在废土有座城数值版（v2）",
    "deps": [
@@ -648,7 +654,7 @@
   {
    "name": "district",
    "file": "js/district.js",
-   "lines": 490,
+   "lines": 489,
    "bundle": "core",
    "duty": "district.js — v158.2（P2 · 城市街区 L1）运行时街区层",
    "deps": [
@@ -895,14 +901,13 @@
   {
    "name": "growth",
    "file": "js/growth.js",
-   "lines": 242,
+   "lines": 220,
    "bundle": "core",
    "duty": "growth.js — 城会自己长",
    "deps": [
     "state",
     "data",
     "relic",
-    "village",
     "cities",
     "renown"
    ]
@@ -954,7 +959,7 @@
   {
    "name": "main",
    "file": "js/main.js",
-   "lines": 4960,
+   "lines": 4958,
    "bundle": "ui",
    "duty": "main.js  启动入口、事件委托、动作分发、游戏主循环（真实数值版）",
    "deps": [
@@ -965,8 +970,8 @@
     "state",
     "ui-modal",
     "ui-view",
-    "ui-craft",
     "ui-space",
+    "ui-craft",
     "ui-exped",
     "ui-planet",
     "ui-mapui",
@@ -985,8 +990,8 @@
     "ui-army",
     "resource",
     "ui-bag",
-    "faction",
     "placement",
+    "faction",
     "weapons",
     "colony",
     "fog",
@@ -999,7 +1004,6 @@
     "registry",
     "camp",
     "growth",
-    "village",
     "convoy",
     "climate",
     "taint",
@@ -1032,7 +1036,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 21631,
+   "lines": 21808,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -1051,7 +1055,6 @@
     "weapons",
     "fog",
     "atmo",
-    "village",
     "camp",
     "resource",
     "faction",
@@ -1061,7 +1064,6 @@
     "surface",
     "flyctl",
     "flycore",
-    "ui-delve",
     "ui-view",
     "ui-shell",
     "memorial",
@@ -1070,6 +1072,7 @@
     "worldmark",
     "flycam",
     "ui-exped",
+    "ui-delve",
     "ui-config"
    ]
   },
@@ -1103,12 +1106,11 @@
   {
    "name": "minimap",
    "file": "js/minimap.js",
-   "lines": 425,
+   "lines": 413,
    "bundle": "core",
    "duty": "js/minimap.js —— 小地图 / 仪表盘的数据层（纯计算，可单测）",
    "deps": [
     "state",
-    "village",
     "camp",
     "sphere",
     "resource",
@@ -1146,7 +1148,7 @@
   {
    "name": "npc",
    "file": "js/npc.js",
-   "lines": 356,
+   "lines": 355,
    "bundle": "core",
    "duty": "npc.js — v158.4（P4 · NPC 生态与事件）运行时居民层",
    "deps": [
@@ -1159,7 +1161,7 @@
   {
    "name": "placement",
    "file": "js/placement.js",
-   "lines": 1006,
+   "lines": 1065,
    "bundle": "core",
    "duty": "placement.js — 地块放置物引擎（P1：纯放置，组件接口预留）",
    "deps": [
@@ -1277,7 +1279,7 @@
   {
    "name": "rival",
    "file": "js/rival.js",
-   "lines": 534,
+   "lines": 511,
    "bundle": "core",
    "duty": "rival.js — 你不是唯一在重建的人（v94.1 · 世界层最小可运行）",
    "deps": [
@@ -1308,20 +1310,10 @@
   {
    "name": "scene3d",
    "file": "js/scene3d.js",
-   "lines": 4869,
+   "lines": 33,
    "bundle": "ui",
-   "duty": "scene3d.js — 2.5D 场景运行时（v140 · 老板 2026-10-24）",
-   "deps": [
-    "state",
-    "ui-build",
-    "gltf",
-    "ui-fx",
-    "data",
-    "ui-view",
-    "ui-mapui",
-    "ui-craft",
-    "ui-space"
-   ]
+   "duty": "scene3d.js —— 旧 2.5D 城内场景已退役（2026-12-06）",
+   "deps": []
   },
   {
    "name": "setskill",
@@ -1400,7 +1392,6 @@
     "ui-modal",
     "planetgen",
     "camp",
-    "village",
     "rival",
     "surge",
     "colony",
@@ -1467,17 +1458,14 @@
   {
    "name": "surge",
    "file": "js/surge.js",
-   "lines": 204,
+   "lines": 180,
    "bundle": "core",
    "duty": "surge.js — 会收缩的圈（v94.1 · 构想 E「大逃杀收缩圈」）",
    "deps": [
     "state",
-    "village",
-    "sphere",
     "cities",
     "data",
-    "growth",
-    "map"
+    "growth"
    ]
   },
   {
@@ -1763,23 +1751,20 @@
   {
    "name": "ui-delve",
    "file": "js/ui-delve.js",
-   "lines": 574,
+   "lines": 516,
    "bundle": "ui",
    "duty": "ui-delve.js　废土 · 营地 / 遗迹 / 斗将 / 村社 / 拓荒队 / 三条线",
    "deps": [
     "battle",
     "ui-modal",
     "faction",
-    "village",
-    "ui-fx",
-    "data",
     "state",
     "main",
     "camp",
     "ui-core",
-    "convoy",
+    "data",
     "ui",
-    "renown"
+    "ui-fx"
    ]
   },
   {
@@ -1959,7 +1944,7 @@
   {
    "name": "ui-space",
    "file": "js/ui-space.js",
-   "lines": 1688,
+   "lines": 1691,
    "bundle": "ui",
    "duty": "ui-space.js　星空 · 星系 / 空间站 / 殖民 / 深空远征 / 3D 预览",
    "deps": [
@@ -1969,8 +1954,8 @@
     "ui-fx",
     "ship",
     "data",
-    "map",
     "placement",
+    "map",
     "state",
     "ui-view",
     "ui-planet",
@@ -1989,7 +1974,7 @@
   {
    "name": "ui-view",
    "file": "js/ui-view.js",
-   "lines": 1636,
+   "lines": 1626,
    "bundle": "ui",
    "duty": "ui-view.js　视图与枢纽 · setView / 交易站 / 英雄枢纽 / 节钺 / 行政 / 世界账本",
    "deps": [
@@ -2030,7 +2015,6 @@
     "veteran",
     "unrest",
     "tower",
-    "village",
     "events",
     "ui-mapui",
     "ui-core",
@@ -2072,23 +2056,6 @@
     "cities",
     "data",
     "battle"
-   ]
-  },
-  {
-   "name": "village",
-   "file": "js/village.js",
-   "lines": 486,
-   "bundle": "core",
-   "duty": "village.js — 村社：**废土上还有别人在活**",
-   "deps": [
-    "state",
-    "domain",
-    "data",
-    "convoy",
-    "relic",
-    "faction",
-    "cities",
-    "fog"
    ]
   },
   {

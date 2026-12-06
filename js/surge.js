@@ -159,31 +159,7 @@
       }
     });
 
-    /* ② 云里的村社整村迁走 */
-    if (GAME.village && GAME.village.listAll && GAME.sphere) {
-      var list = GAME.village.listAll();
-      for (var i = 0; i < list.length; i++) {
-        var vci = list[i];
-        var pos = null;
-        if (GAME.map && GAME.map.cellPos) pos = GAME.map.cellPos(vci);
-        if (!pos) {
-          /* 没有坐标出口就用球面经纬度换算（村社本来就有 ci） */
-          var cell = GAME.sphere.cellOf ? GAME.sphere.cellOf(vci) : null;
-          if (cell && cell.lon != null && GAME.sphere.xyOfLonLat) {
-            var xy = GAME.sphere.xyOfLonLat(cell.lon, cell.lat);
-            pos = xy ? { x: xy.x, y: xy.y } : null;
-          }
-        }
-        if (!pos) continue;
-        if (!SG.inCloud(pos.x, pos.y)) continue;
-        var rec = GAME.village.peek ? GAME.village.peek(vci) : null;
-        if (!rec || rec.dead || rec.heldBy) continue;
-        var n = Math.max(1, Math.round((rec.pop || 0) * (d.villageLoss == null ? 0.05 : d.villageLoss)));
-        rec.pop = Math.max(0, (rec.pop || 0) - n);
-        if (rec.pop <= 0) rec.dead = 'surge';
-        out.fled += n;
-      }
-    }
+    /* 2026-12-06：村社迁徙随村社退役删除。 */
     return out;
   };
 

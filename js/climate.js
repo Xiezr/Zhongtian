@@ -150,23 +150,7 @@
           }
         }
       }
-      /* ② 附近的村社往暖处走 */
-      if (GAME.village && GAME.village.listAll && GAME.sphere && GAME.sphere.distOf) {
-        var list = GAME.village.listAll();
-        for (var i = 0; i < list.length; i++) {
-          var vci = list[i];
-          if (c.ci == null) continue;
-          var dd = GAME.sphere.roughDistOf ? GAME.sphere.roughDistOf({ ci: c.ci }, { ci: vci })
-            : GAME.sphere.distOf({ ci: c.ci }, { ci: vci });
-          if (dd > 6) continue;
-          var rec = GAME.village.peek ? GAME.village.peek(vci) : null;
-          if (!rec || rec.dead || rec.heldBy) continue;
-          var n = Math.max(1, Math.round((rec.pop || 0) * (d.coldVillageLoss == null ? 0.02 : d.coldVillageLoss) * resist));
-          rec.pop = Math.max(0, (rec.pop || 0) - n);
-          if (rec.pop <= 0) rec.dead = 'cold';
-          out.moved += n;
-        }
-      }
+      /* 2026-12-06：村社寒潮迁徙随村社退役删除。 */
     });
     return out;
   };

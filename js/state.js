@@ -3548,7 +3548,7 @@ import './data.js';
       var _capM = (_C.offlineMaxMonths == null) ? 24 : _C.offlineMaxMonths;
       if (_months > _capM) _months = _capM;
       var _tickOneMonth = function (mIdx) {
-        var mods = ['faction', 'rival', 'village', 'growth', 'taint', 'climate', 'surge',
+        var mods = ['faction', 'rival', 'growth', 'taint', 'climate', 'surge',
           'veteran', 'unrest', 'wonderwar', 'expose', 'wonderwar'];
         for (var mi = 0; mi < mods.length; mi++) {
           var mod = GAME[mods[mi]];
@@ -3758,6 +3758,9 @@ import './data.js';
     /* v157.85：旧前传档就地转正（补城 + 关标记）。放在这里而不是 saveShapeChk 之前：
        `makeCity` 要读全局 state 发号，那时 `GAME.state` 还没换上本档。 */
     try { GAME.migratePrologueCity(st); } catch (eMP) { /* 转正失败不挡住读档 */ }
+    /* 2026-12-06：村社退役 —— 旧档里的村社数据直接丢掉（不再生成/交互）。
+       留住其他一切；下次保存即不再写这些字段。 */
+    try { delete st.villages; delete st.villageNew; } catch (eVV) { }
     try {
       /* ============================================================
        * v60 迁移：全境共享库存 → **各城独立库存**
@@ -4644,9 +4647,6 @@ import './data.js';
     /* ⛔ v158.25：遗迹扫描随遗迹系统退役（老板选 A）。 */
     /* v92.10（A3）：远方的记忆会淡（每 decayHours 现实小时一次 · 城/前哨不受影响） */
     if (GAME.fog && GAME.fog.decay) GAME.fog.decay();
-    /* v93.2：村社月推进 —— **世界会自己流失人**（寒潮/军阀/名声都在削它）。
-       玩家什么都不做，这个数会变小；这就是"重建"值得做的理由。 */
-    if (GAME.village && GAME.village.tick) GAME.village.tick();
     /* v93.5：城会自己长（棚户 / 出走开垦）——
        按月推演：按秒会让它变成"数值在跳"，按月才会让玩家某天抬头发现
        "城墙外怎么多了一片棚子"。

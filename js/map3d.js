@@ -21,7 +21,7 @@ import './gltf.js';
    * 为什么提出来：本文件在 jsdom（无 THREE）下第 18 行就整块 `return`，
    * 于是"点哪一格该给什么面板 / 该不该给手势条"这段**纯数据逻辑**在 smoke 里根本不存在，
    * 只能靠正则扫源码（等于没测）。
-   * 这两个函数只碰 GAME.map / GAME.camp / GAME.village / GAME.fortOwnAt（v158.25 起不含 ruin）
+   * 这两个函数只碰 GAME.map / GAME.camp / GAME.fortOwnAt（v158.25 起不含 ruin；2026-12-06 村社退役）
    * 和 `GAME.map3d.cellRef|cellKind`，**一行 THREE 都不需要** → 提到守卫之前，
    * 两种环境都挂上同一份实现（不许在无 THREE 分支里另写一份）。
    * ============================================================ */
@@ -102,11 +102,7 @@ import './gltf.js';
       else if (GAME.camp && GAME.camp.isFound && GAME.camp.isFound(ci)) {
         out.facts.push('营地');
         out.tasks.push('⚔️ 可清剿（走到跟前动手，给经验与物资）');
-      } else if (GAME.village && GAME.village.at && GAME.village.at(ci)
-        && (!GAME.village.isKnown || GAME.village.isKnown(ci))) {
-        out.facts.push('村社');
-        out.tasks.push('🏘️ 可交涉（关系长期变化）');
-      /* ⛔ v158.25：遗迹情报分支随遗迹系统退役（老板选 A）。 */
+      /* ⛔ 2026-12-06：村社情报分支随村社退役删除。 */
       } else {
         var w = null;
         try { w = GAME.map.wildAt ? GAME.map.wildAt(ci) : null; } catch (e4) { w = null; }
@@ -133,7 +129,6 @@ import './gltf.js';
     try { _tkK = (GAME.map3d && GAME.map3d._tintKind) ? GAME.map3d._tintKind[ci] : null; } catch (e6) { _tkK = null; }
     var TK_DESC = {
       camp: '幸存者营地',
-      village: '村社',
       /* v158.25：ruin 随遗迹系统退役 */
       own: '我方占领',
       memorial: '阵亡纪念地'
@@ -141,8 +136,7 @@ import './gltf.js';
     if (_tkK && TK_DESC[_tkK]) {
       var _hit = out.facts.join('').indexOf(TK_DESC[_tkK]) >= 0
         || (_tkK === 'own' && out.facts.join('').indexOf('前哨') >= 0)
-        || (_tkK === 'camp' && out.facts.join('').indexOf('营地') >= 0)
-        || (_tkK === 'village' && out.facts.join('').indexOf('村社') >= 0);
+        || (_tkK === 'camp' && out.facts.join('').indexOf('营地') >= 0);
       if (!_hit) out.facts.push('地面标记：' + TK_DESC[_tkK]);
     }
     return out;
@@ -198,7 +192,6 @@ import './gltf.js';
       else if (ui.openLandModalCi) { GAME.map._terrOverride = cell ? cell.type : null; GAME.map._regionOverride = reg; ui.openLandModalCi(ci); }
     }
     else if (GAME.camp && GAME.camp.isFound(ci) && ui.openCampModal) ui.openCampModal(ci);
-    else if (GAME.village && GAME.village.at && GAME.village.at(ci) && GAME.village.isKnown(ci) && ui.openVillageModal) ui.openVillageModal(ci);
     /* ⛔ v158.25：`ui.openRuinModal` 随遗迹系统退役。 */
     else if (ui.openLandModalCi) {
       GAME.map._terrOverride = cell ? cell.type : null;
@@ -462,44 +455,6 @@ import './gltf.js';
       if (Math.acos(Math.min(1, dot)) < fps[i].ang) return true;
     }
     return false;
-  }
-
-  var _cityTerrCache = [], _cityTerrKey = '';
-  function _cityTerraces() {
-    var cities = (GAME.state && GAME.state.cities) || [];
-    var key = cities.length + '|' + (GAME.state && GAME.state.map ? (GAME.state.map.seed | 0) : 0);
-    for (var q = 0; q < cities.length; q++) {
-      var c0 = cities[q];
-      key += '|' + (c0 && c0.id) + ':' + (c0 && c0.ci) + ':' + (c0 && c0.col) + 'x' + (c0 && c0.row);
-    }
-    if (_cityTerrKey === key) return _cityTerrCache;
-    _cityTerrKey = key; _cityTerrCache = [];
-    var RR = R || 300, pitch = (M.BUILD_CELL || 2) * 2;
-    for (var i = 0; i < cities.length; i++) {
-      var c = cities[i];
-      if (!c || c.ci == null || !SP.cells || !SP.cells[c.ci] || !SP.cells[c.ci].dir) continue;
-      var d = SP.cells[c.ci].dir;
-      var colN = c.col || 8, rowN = c.row || 6;
-      var half = ((Math.max(colN, rowN) - 1) / 2) * pitch + 4.0;   /* 含城墙 */
-      var wl = 0;
-      try {
-        /* 湿城判定要扫描**整个城址**（6 跳），不能只看城心：
-           湖边城的城心可能是陆地，城址内却有水 → 纯地形后整座城沉到湖床。 */
-        var cand = (SP.hopsWithin ? SP.hopsWithin(c.ci, 3) : [c.ci]);
-        for (var hi = 0; hi < cand.length; hi++) {
-          var hci = cand[hi] | 0;
-          var w = SP.waterAt ? SP.waterAt(hci) : null;
-          var cel = SP.cells[hci];
-          var lv2 = w ? (+w.lvl || 0)
-            : ((cel && cel.type === 'lake' && (+cel.e || 0) <= 0.002) ? (M.WATERLEVEL || 0.038) : 0);
-          if (lv2 > wl) wl = lv2;
-        }
-      } catch (eWl) { wl = 0; }
-      if (!(wl > 0)) continue;                                     /* 旱城：完全用原地形 */
-      _cityTerrCache.push({ dir: d, inner: half / RR, outer: (half + 14) / RR,
-        target: wl + 0.045 });                                     /* 水位 + ~1.2m */
-    }
-    return _cityTerrCache;
   }
 
   var sphElev = function (d) {
@@ -2677,6 +2632,13 @@ import './gltf.js';
     var _nt = _natureParts('CommonTree_1');          /* v161.5：CC0 树；失败 null */
     var _nr = _natureParts('Rock_Medium_1');        /* 石头 */
     var _ng = _natureParts('Grass_Common_Tall', { alphaTest: 0.5, doubleSide: true });  /* 草（alpha 剪影） */
+    var _nt2 = _natureParts('CommonTree_2');
+    var _nt3 = _natureParts('CommonTree_3');
+    var _nt4 = _natureParts('CommonTree_4');
+    var _ng2 = _natureParts('Grass_Common_Tall_2', { alphaTest: 0.5, doubleSide: true });
+    var _ns = _natureParts('Shrub_1');
+    var _nf = _natureParts('Flower_1');
+    var _nf2 = _natureParts('Flower_2');
     /* 顶点色：按高度从底到顶由暗到亮，制造"球体感"（unlit 材质唯一的明暗手段） */
     function paint(g, cBot, cTop) {
       var p = g.attributes.position, n = p.count;
@@ -2960,12 +2922,12 @@ import './gltf.js';
     /* 几何跨次重建共享 → 打标记，避免 destroySurf 反复 dispose */
     [trunk, crown, grass, reed, rock, rock2, flower, tuft, pebble, soil, rut, tuft2, pebble2, grass2, kelp, waterRock, deadTree, sporeTree, scrapTree, thorn, fern, sporeGrass, fungus, vine, bonePile].forEach(function (g) { g._shared = true; });
     var _P = {
-      forest:  { trunk: 2.2, grass: 2.6, tuft: 2.4, pebble: 0.8, flower: 3, rock: 0.2, soil: 0.16, rut: 0.06, deadTree: 0.55, sporeTree: 0.34, scrapTree: 0.16, thorn: 0.65, fern: 1.15, sporeGrass: 0.45, fungus: 0.55, vine: 0.50, bonePile: 0.10 },
-      caoyuan: { grass: 4.2, tuft: 2.8, pebble: 0.6, flower: 7, trunk: 0.25, soil: 0.22, rut: 0.10, thorn: 0.9, sporeGrass: 0.7, fern: 0.8, fungus: 0.28, bonePile: 0.07 },
-      plain:   { grass: 2.6, tuft: 2.0, pebble: 1.2, flower: 2.5, rock: 0.4, soil: 0.40, rut: 0.20, deadTree: 0.10, thorn: 0.45, fungus: 0.3, bonePile: 0.10, scrapTree: 0.05 },
-      desert:  { rock: 1.0, pebble: 2.2, soil: 0.55, rut: 0.30, deadTree: 0.14, thorn: 0.28, bonePile: 0.22, scrapTree: 0.10 },
-      hill:    { rock: 1.8, grass: 2.2, tuft: 1.6, pebble: 1.8, flower: 2, soil: 0.20, rut: 0.10, deadTree: 0.22, scrapTree: 0.15, thorn: 0.55, fungus: 0.24, bonePile: 0.12 },
-      zhaoze:  { reed: 3, grass: 2.0, tuft: 1.8, pebble: 0.6, flower: 1, soil: 0.32, rut: 0.06, sporeTree: 0.32, fern: 1.35, fungus: 0.95, vine: 0.85, sporeGrass: 0.8 },
+      forest:  { trunk: 2.2, grass: 2.6, tuft: 2.4, pebble: 0.8, flower: 3, rock: 0.2, soil: 0.16, rut: 0.06 },
+      caoyuan: { grass: 4.2, tuft: 2.8, pebble: 0.6, flower: 7, trunk: 0.25, soil: 0.22, rut: 0.10 },
+      plain:   { grass: 2.6, tuft: 2.0, pebble: 1.2, flower: 2.5, rock: 0.4, soil: 0.40, rut: 0.20 },
+      desert:  { rock: 1.0, pebble: 2.2, soil: 0.55, rut: 0.30 },
+      hill:    { rock: 1.8, grass: 2.2, tuft: 1.6, pebble: 1.8, flower: 2, soil: 0.20, rut: 0.10 },
+      zhaoze:  { reed: 3, grass: 2.0, tuft: 1.8, pebble: 0.6, flower: 1, soil: 0.32, rut: 0.06 },
       lake:    { kelp: 2.6, waterRock: 0.9 },
       ocean:   { kelp: 3.0, waterRock: 1.2 }
     };
@@ -2987,6 +2949,13 @@ import './gltf.js';
     _swap(_P.plain, 'grass', 'glbGrass', _ng, 0.65);
     _swap(_P.hill, 'grass', 'glbGrass', _ng, 0.7);
     _swap(_P.zhaoze, 'grass', 'glbGrass', _ng, 0.7);
+    if (_nt2) { _P.forest.glbTree2 = 0.45; _P.caoyuan.glbTree2 = 0.05; _P.plain.glbTree2 = 0.05; }
+    if (_nt3) { _P.forest.glbTree3 = 0.22; _P.zhaoze.glbTree3 = 0.22; }
+    if (_nt4) { _P.hill.glbTree4 = 0.18; _P.desert.glbTree4 = 0.18; _P.forest.glbTree4 = 0.08; }
+    if (_ng2) { _P.forest.glbGrass2 = 0.5; _P.caoyuan.glbGrass2 = 0.7; _P.plain.glbGrass2 = 0.3; _P.hill.glbGrass2 = 0.35; _P.zhaoze.glbGrass2 = 0.35; }
+    if (_ns) { _P.forest.glbShrub = 0.38; _P.plain.glbShrub = 0.25; _P.hill.glbShrub = 0.30; _P.zhaoze.glbShrub = 0.20; _P.desert.glbShrub = 0.12; }
+    if (_nf) { _P.forest.glbFlower = 0.40; _P.caoyuan.glbFlower = 0.55; _P.plain.glbFlower = 0.35; _P.hill.glbFlower = 0.25; _P.zhaoze.glbFlower = 0.30; }
+    if (_nf2) { _P.forest.glbFlower2 = 0.20; _P.caoyuan.glbFlower2 = 0.28; _P.plain.glbFlower2 = 0.18; _P.desert.glbFlower2 = 0.12; }
     _swap(_P.forest, 'rock', 'glbRock', _nr, 0.2);
     _swap(_P.plain, 'rock', 'glbRock', _nr, 0.4);
     _swap(_P.desert, 'rock', 'glbRock', _nr, 1.0);
@@ -2999,6 +2968,13 @@ import './gltf.js';
       natureTree: _nt,
       natureRock: _nr,
       natureGrass: _ng,
+      natureTree2: _nt2,
+      natureTree3: _nt3,
+      natureTree4: _nt4,
+      natureGrass2: _ng2,
+      natureShrub: _ns,
+      natureFlower: _nf,
+      natureFlower2: _nf2,
       trunkH: trunkH
     };
     return _SCATTER_DEF;
@@ -3035,7 +3011,7 @@ import './gltf.js';
         return _nrmT;
       } catch (e) { return _nrmT.copy(upv); }
     }
-    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [], deadTree: [], sporeTree: [], scrapTree: [], thorn: [], fern: [], sporeGrass: [], fungus: [], vine: [], bonePile: [] };
+    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], glbTree2: [], glbTree3: [], glbTree4: [], glbGrass2: [], glbShrub: [], glbFlower: [], glbFlower2: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [], deadTree: [], sporeTree: [], scrapTree: [], thorn: [], fern: [], sporeGrass: [], fungus: [], vine: [], bonePile: [] };
     var total = 0;
 
     /* ============================================================
@@ -3139,7 +3115,7 @@ import './gltf.js';
           if (kind === 'bonePile' || kind === 'thorn') sc *= 0.72;
           if (kind === 'fern' || kind === 'sporeGrass' || kind === 'fungus' || kind === 'vine') sc *= 0.86;      /* CC0 树 7m → 3.0~5.1m，与原树同量级 */
           if (kind === 'glbRock') sc *= 0.45;      /* CC0 石 3m 宽 → 1.0~1.7m */
-          if (kind === 'glbGrass') sc *= 0.28;     /* CC0 草 1.8m → 0.6~1.1m */
+          if (kind === 'glbGrass' || kind === 'glbGrass2') sc *= 0.42;     /* CC0 草 1.8m → 0.6~1.1m */
           var _isRock = (kind === 'rock' || kind === 'glbRock' || kind === 'pebble' || kind === 'waterRock');
           if (_isRock) {
             /* P2：单款石头靠"非均匀缩放 + 小倾角"出多种剪影，不再一坡同款 */
@@ -3205,10 +3181,17 @@ import './gltf.js';
     for (var key in bags) {
       var arr = bags[key];
       if (!arr.length) continue;
-      if (key === 'glbTree' || key === 'glbRock' || key === 'glbGrass') {
+      if (key === 'glbTree' || key === 'glbRock' || key === 'glbGrass' || key === 'glbTree2' || key === 'glbTree3' || key === 'glbTree4' || key === 'glbGrass2' || key === 'glbShrub' || key === 'glbFlower' || key === 'glbFlower2') {
         /* v161.5：CC0 资产可能有多个 part（树=干/冠），共用同一批实例矩阵。 */
         var _ntp = (key === 'glbTree') ? D.natureTree
-                 : (key === 'glbRock') ? D.natureRock : D.natureGrass;
+                 : (key === 'glbTree2') ? D.natureTree2
+                 : (key === 'glbTree3') ? D.natureTree3
+                 : (key === 'glbTree4') ? D.natureTree4
+                 : (key === 'glbShrub') ? D.natureShrub
+                 : (key === 'glbFlower') ? D.natureFlower
+                 : (key === 'glbFlower2') ? D.natureFlower2
+                 : (key === 'glbRock') ? D.natureRock
+                 : (key === 'glbGrass2') ? D.natureGrass2 : D.natureGrass;
         if (!_ntp || !_ntp.length) continue;
         for (var _pi = 0; _pi < _ntp.length; _pi++) {
           var _imN = new THREE.InstancedMesh(_ntp[_pi].geo, _ntp[_pi].mat, arr.length);
@@ -3222,7 +3205,7 @@ import './gltf.js';
             var _hv = (arr[_ni].h != null) ? arr[_ni].h
               : ((((arr[_ni].ci | 0) * 2654435761) >>> 0) % 100) / 100;
             var _bio = arr[_ni].b || (SP.cells[arr[_ni].ci | 0] || {}).type || '';
-            if (key === 'glbTree' || key === 'glbGrass' || key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'reed' || key === 'kelp') {
+            if (key === 'glbTree' || key === 'glbTree2' || key === 'glbTree3' || key === 'glbTree4' || key === 'glbGrass' || key === 'glbGrass2' || key === 'glbShrub' || key === 'glbFlower' || key === 'glbFlower2' || key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'reed' || key === 'kelp') {
               var _gg = 0.64 + (_bio === 'zhaoze' ? 0.10 : 0) + (_hv - 0.5) * 0.14;
               var _rr = 0.76 + (_bio === 'caoyuan' ? 0.05 : 0) + (_hv - 0.5) * 0.12;
               try { _imN.setColorAt(_ni, _tmpC.setRGB(_rr, _gg, 0.48 + (_hv - 0.5) * 0.10)); } catch (eTC) { }
@@ -4917,14 +4900,7 @@ import './gltf.js';
   M._pverOf = function () { return (SP.seed3 ? SP.seed3() : 0) + '|' + (SP.sub || 0) + '|' + (SP.PLANET ? JSON.stringify(SP.PLANET) : ''); };
   M._mkVerOf = function () { return (((GAME.mapSliceOf && GAME.mapSliceOf()) || {}).cities || []).map(function (c) { return c.id + ':' + c.x + ',' + c.y; }).join('|') + '#' + _tileSub;   /* v157.85：`#pl<pos>`（前传君主站位）随前传退役删除 */ };
   M._flVerOf = function () { var sl = (GAME.mapSliceOf && GAME.mapSliceOf()) || {}; var fp = Object.keys(sl.forts || {}).sort().join(','); var wp = (sl.wilds || []).map(function (w) { return w.ci; }).sort(function (a, b) { return a - b; }).join('|'); var _ck = ''; if (GAME.camp && GAME.camp.found) { var cf = GAME.camp.found(); var n = 0, dm = 0; Object.keys(cf).forEach(function (k) { n++; if (cf[k].mode) dm++; }); _ck = '#c' + n + '/' + dm; } /* v158.25：ruin 段随遗迹系统退役 */
-      /* v93.2：村社——活着几处、护着几处、空了几处（任一变化都要重建标记） */
-      if (GAME.state && GAME.state.villages) {
-        var _vva = GAME.state.villages, _vn = 0, _vg = 0, _vd = 0;
-        Object.keys(_vva).forEach(function (k) { _vn++; if (_vva[k].guardAt > 0) _vg++; if (_vva[k].dead) _vd++; });
-        _ck += '#v' + _vn + '/' + _vg + '/' + _vd;
-        /* 世界新开垦的聚落也要进指纹，否则"长出来了"但地图不重画 */
-        _ck += '#n' + Object.keys((GAME.state && GAME.state.villageNew) || {}).length;
-      } return fp + '#' + wp + '#' + _tileSub + '#' + (GAME.memorial ? GAME.memorial.total() : 0) + _ck; };
+      return fp + '#' + wp + '#' + _tileSub + '#' + (GAME.memorial ? GAME.memorial.total() : 0) + _ck; };
   M._arVerOf = function () { var sl = (GAME.mapSliceOf && GAME.mapSliceOf()) || {}; return (sl.marches || []).map(function (m) { return m.id + ':' + m.cityId + '>' + m.tci; }).join('|') + '#' + _tileSub; };
   /* v91.33：**后台预建**全场景（进游戏后调用）—— 含**全部版本戳**（否则首次 M.render 会全量重建）。
      v91.35：拆成**可分段**的步骤（`preloadSteps`）—— 每段之间让出事件循环，避免一次性同步阻塞主线程。
@@ -8702,24 +8678,7 @@ import './gltf.js';
         _tint[ci] = col; _tk[ci] = 'camp';
       });
     }
-    /* v93.2：**村社** —— 废土上还有别人在活。
-       与营地/遗迹不同：它们不需要"发现"动作，探明就看得见（人住在那里是明显的）。
-       暖白＝有人 · 亮绿＝你护着 · 暗灰＝空村（他们走了）。 */
-    if (GAME.village && GAME.village.list) {
-      /* ⚠️ 必须用 listAll：list() 只是哈希候选，**世界自己开垦出来的新村不在里面**
-         （v93.5）。用 list() 会出现"行政页说有 25 处，地图上只画 24 处"。 */
-      var _vl = (GAME.village.listAll || GAME.village.list)();
-      for (var _vi = 0; _vi < _vl.length; _vi++) {
-        var _vci = _vl[_vi];
-        var _vc = _tileCells[_vci];
-        if (!_vc || !_vc.pos) continue;
-        if (GAME.fog && GAME.fog.get(_vci) <= 0) continue;
-        var _vr = GAME.village.peek(_vci);
-        _tint[_vci] = (_vr && _vr.dead) ? [74, 74, 74]
-          : ((_vr && _vr.guardAt > 0) ? [155, 227, 106] : [217, 201, 138]);
-        _tk[_vci] = 'village';
-      }
-    }
+    /* 2026-12-06：村社涂色随村社退役删除。 */
     /* ⛔ v158.25：遗迹青珠涂色随遗迹系统退役（老板选 A）。 */
     /* v157s：占领类涂色**最后写入** —— 同一格既是营地又是我的前哨时，以"已占领"为准。 */
     var _ownN = 0;
@@ -16881,7 +16840,7 @@ import './gltf.js';
     if (!city) return null;
     var c = _tileCells && _tileCells[city.ci]; if (!c || !c.dir) return null;
     var plan = null;
-    try { plan = (GAME.scene3d && GAME.scene3d.cityPlan) ? GAME.scene3d.cityPlan(city) : null; } catch (eSP) { }
+    try { plan = GAME.cityPlan ? GAME.cityPlan(city) : null; } catch (eSP) { }
     var sp = plan && plan.spawn ? plan.spawn : { x: 0, z: plan ? (plan.hd - 1.75) : 9.45 };
     /* 用城台自己的 t1/t2（buildCity3D 的 east/south），别用 avatarBasis：
        两套切平面基可能反向，旧写法会把出生点放到墙里/门外。 */
@@ -17705,7 +17664,7 @@ import './gltf.js';
   var INTERACT_INFO = {
     own: ['己方城市', '进入'], npc: ['名城', '查看'], adm: ['行政城', '查看'],
     fort: ['据点', '查看'], lord: ['君主所在', '进入'],
-    village: ['村社', '交涉'], camp: ['营地', '清剿'],   /* v158.25：ruin 已退役 */
+    camp: ['营地', '清剿'],   /* v158.25：ruin 已退役；2026-12-06 村社退役 */
     prop: ['放置物', '查看'],
     /* v158.12（S3）：资源地块 —— 只对「有工业价值」的三地形提示勘探，见 _interactKindOf */
     res: ['资源地块', '勘探'],
@@ -17746,8 +17705,6 @@ import './gltf.js';
     /* ⛔ v158.25：'ruin' 这一 kind 随遗迹系统退役。 */
     try { if (GAME.camp && GAME.camp.isFound && GAME.camp.isFound(ci)) return 'camp'; } catch (e2) { }
     try {
-      if (GAME.village && GAME.village.at && GAME.village.at(ci)
-        && (!GAME.village.isKnown || GAME.village.isKnown(ci))) return 'village';
     } catch (e3) { }
     if (_propAtCi(ci)) return 'prop';
     /* v158.12（S3）：未勘探的资源地块 → 提示可勘探。
@@ -19146,7 +19103,9 @@ import './gltf.js';
     /* 自己的城近景走实体 3D —— towns 的整城替身收起（否则城堡压在城中央） */
     for (var _ti = 0; _ti < (M._towns || []).length; _ti++) {
       var _tm = M._towns[_ti];
-      if (_tm && _tm.userData && _tm.userData.settleGroup === 'own') { _tm.visible = !sk; break; }
+      /* 旧城替身（整城 InstancedMesh）一律收起：己方城只走 buildCity3D。
+         以前只收第一个、且依赖 sk，远处/边缘城会留下"旧城叠新城"的双层。 */
+      if (_tm && _tm.userData && _tm.userData.settleGroup === 'own') _tm.visible = false;
     }
     if (!force && sk === _citySig && cityRoot) return;
     _citySig = sk;
@@ -19253,7 +19212,8 @@ import './gltf.js';
       _cityPlates.push({ cityId: city.id, ci: city.ci,
         dir: [cdir.x, cdir.y, cdir.z], east: [t1.x, t1.y, t1.z], south: [t2.x, t2.y, t2.z],
         halfX: _halfX, halfZ: _halfZ, topR: _baseR + _flatTop + 0.04, baseR: _baseR });
-      Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.3, 4.2, _halfZ * 2 + 1.3), m: _cityM(0, _flatTop - 2.1, 0), c: C.dirtDD });
+      /* 城基不再是 4.2m 黑箱：城是坐在台地上的聚落，不是浮在黑盒子上的切片。 */
+      Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.3, 0.5, _halfZ * 2 + 1.3), m: _cityM(0, _flatTop - 0.25, 0), c: C.dirt });
       Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.35, 0.12, _halfZ * 2 + 1.35), m: _cityM(0, _flatTop - 0.06, 0), c: C.gravel });
       for (var k = 0; k < cells.length; k++) cellTop[k] = _flatTop;
       /* 街道：主街 2.6m、巷 1.2m；按格分段贴地形；主街在中心广场处断开 */
@@ -19781,7 +19741,6 @@ import './gltf.js';
   function lmSig() {
     var n1 = 0, n2 = 0, n3 = 0;
     /* v158.25：n1（遗迹数）随遗迹系统退役，恒 0 */
-    try { n2 = Object.keys((GAME.state && GAME.state.villages) || {}).length; } catch (e2) { }
     try { n3 = Object.keys((GAME.camp && GAME.camp.found) ? GAME.camp.found() : {}).length; } catch (e3) { }
     return (M._surf ? 's' : 'o') + n1 + '/' + n2 + '/' + n3;
   }
@@ -19797,14 +19756,8 @@ import './gltf.js';
       return m;
     };
     /* ⛔ v158.25：'ruin' 造型（断柱+斜梁）随遗迹系统退役。 */
-    if (kind === 'village') {
-      /* 草屋：圆墙 + 锥顶，和玩家的"木屋"区分开（那道是方屋） */
-      mk(new THREE.CylinderGeometry(0.86, 0.96, 0.86, 8), 0x8d6e4b, 0, 0.43, 0);
-      mk(new THREE.ConeGeometry(1.12, 0.95, 8), 0xa8845c, 0, 1.13, 0);
-    } else {
-      /* 营地：帐篷 */
-      mk(new THREE.ConeGeometry(0.92, 1.5, 5), 0x7a6a55, 0, 0.75, 0);
-    }
+    /* 营地：帐篷（村社草屋随村社退役删除） */
+    mk(new THREE.ConeGeometry(0.92, 1.5, 5), 0x7a6a55, 0, 0.75, 0);
     return g;
   }
   function buildLandmarks(force) {
@@ -19820,7 +19773,6 @@ import './gltf.js';
       cand.push({ ci: ci, kind: kind });
     };
     /* ⛔ v158.25：遗迹地标随遗迹系统退役。 */
-    try { var vs = (GAME.state && GAME.state.villages) || {}; for (var k2 in vs) push(k2, 'village'); } catch (e2) { }
     try { var cf = (GAME.camp && GAME.camp.found) ? GAME.camp.found() : {}; for (var k3 in cf) push(k3, 'camp'); } catch (e3) { }
     if (!cand.length) return 0;
     /* 先按"离相机中心多远"排一遍：地表只有 ±44 米，远处那些算了也放不下 */

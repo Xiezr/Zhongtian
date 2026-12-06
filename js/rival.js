@@ -34,7 +34,6 @@
       默认当前星球 → 返回有 cells 的 GAME.sphere）。
       原来的 `GAME.mapSphere || GAME.sphere` 在玩家**还没打开地图**时是致命的：
       mapSphere 对象存在但没 build，`||` 不生效 → 拿到空球 → 村社/遗迹/势力/竞争者全空。 */; }
-  function VD() { return GAME.village; }
 
   function monthNow() {
     var C = (GAME.DATA && GAME.DATA.CALENDAR) || {};
@@ -127,17 +126,7 @@
     if (!s || !s.cells) return null;
     var best = null, bestD = 1e9, bestKind = null;
     var d0 = D();
-    var list = (VD() && VD().listAll) ? VD().listAll() : [];
-    for (var i = 0; i < list.length; i++) {
-      var ci = list[i];
-      /* ⚠️ **不要求已探明**：竞争者不是你的侦察兵，他们是本地人 ——
-         "玩家还没点亮的地方他们也知道"，正是"你慢一步东西就没了"的前提。
-         （第一版要求 isKnown，结果新开局他们一个目标都挑不到，六个月一步没走。） */
-      var rec = (VD().peek ? VD().peek(ci) : null);
-      if (rec && (rec.dead || rec.heldBy)) continue;
-      var d = (s.roughDistOf ? s.roughDistOf({ ci: t.ci }, { ci: ci }) : s.distOf({ ci: t.ci }, { ci: ci }));
-      if (d < bestD) { bestD = d; best = ci; bestKind = 'village'; }
-    }
+    /* 2026-12-06：村社目标随村社退役删除。 */
     var ru = ((GAME.state || {}).ruins) || {};
     for (var k in ru) {
       var rci = +k, rr = ru[k];
@@ -411,19 +400,7 @@
     }
     var st = GAME.state;
     if (!st) return null;
-    if (kind === 'village') {
-      var rec = (VD() && VD().get) ? VD().get(ci) : null;
-      if (!rec || rec.dead || rec.heldBy) return null;
-      var take = Math.max(20, Math.round((rec.pop || 0) * (D().villageGain || 0.55)));
-      rec.pop = Math.max(0, (rec.pop || 0) - take);
-      rec.heldBy = t.id;
-      if (rec.pop <= 0) rec.dead = 'rival';
-      t.pop = (t.pop | 0) + take;
-      t.claims = (t.claims | 0) + 1;
-      var nm = (VD().at ? (VD().at(ci) || {}).name : null) || '一处村社';
-      return { kind: kind, ci: ci, n: take,
-        msg: '🏴 ' + t.name + '进了' + nm + '，带走了 ' + U.numText(take, 0) + ' 个人 —— 这座村子从此不听你的了。' };
-    }
+    /* 2026-12-06：村社占领随村社退役删除。 */
     /* ⛔ v158.25：`kind === 'ruin'`（竞争者抢遗迹）随遗迹系统退役 —— 没有遗迹可抢。 */
     return null;
   }

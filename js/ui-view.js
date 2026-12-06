@@ -904,8 +904,6 @@ import './ui.js';
         if (t.dest && t.dest.kind === 'city') {
           var tc = (GAME.city && GAME.city.byId) ? GAME.city.byId(t.dest.ci) : null;
           if (tc) aim = '<span style="color:var(--red-light);">　⚠ 正朝 ' + U.escape(tc.name) + ' 来</span>';
-        } else if (t.dest && t.dest.kind === 'village') {
-          aim = '<span style="color:var(--text-dim);">　→ 一处村社</span>';
         } else if (t.dest && t.dest.kind === 'ruin') {
           aim = '<span style="color:var(--text-dim);">　→ 一处遗迹</span>';
         }
@@ -914,7 +912,7 @@ import './ui.js';
           + '<button class="btn" style="font-size:var(--fs-cap);padding:0 6px;"'
           + ' data-action="world-drive" data-rid="' + U.escape(t.id) + '">驱赶</button></div>';
       }).join('') : '<div class="ui-sub">暂时没有他们的消息（都被赶散了）。</div>';
-      h += sec('🏴 竞争者', '你之外，还有人在做同一件事：他们抢村子的人，抢遗迹里的东西。',
+      h += sec('🏴 竞争者', '你之外，还有人在做同一件事：他们抢城、抢物资。',
         teamH + '<div class="ui-sub" style="margin-top:3px;">驱赶要 300 兵、要在 8 格内 —— 赢了他们散掉，'
         + '人回附近的村子；输了折兵。他们不会灭，只会再拉一支。'
         + '人口过 ' + U.numText((GAME.DATA.RIVAL || {}).cityAtPop || 1200, 0)
@@ -1182,18 +1180,10 @@ import './ui.js';
      * 玩家做的每个决定（抢/护/征召/派人出去）都在改这三个数。
      * ============================================================ */
     (function () {
-      var vs = (GAME.village && GAME.village.statsOf) ? GAME.village.statsOf() : null;
       var rn = GAME.renown ? GAME.renown.tier() : null;
-      if (!vs && !rn) return;
+      if (!rn) return;
       h += '<div style="font-size:var(--fs-cap);line-height:1.7;margin-bottom:6px;'
         + 'padding-bottom:6px;border-bottom:1px dashed var(--wood-light);">';
-      if (vs) {
-        h += '<span style="color:var(--gold-light);">🏘 已探明 <b>' + vs.alive + '</b> 处村社 · 约 '
-          + U.numText(vs.pop, 0) + ' 人活着</span>'
-          + (vs.dead ? ('　<span style="color:var(--text-dim);">已空 ' + vs.dead + ' 处</span>') : '')
-          + (vs.unknown ? ('　<span style="color:var(--text-dim);">另有 ' + vs.unknown + ' 处未探明</span>') : '')
-          + '<br>';
-      }
       if (rn) {
         h += '<span style="color:var(--text-dim);">👤 外面怎么看你：<b>' + U.escape(rn.name) + '</b>　'
           + U.escape(rn.note) + '</span>';

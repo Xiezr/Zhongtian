@@ -134,31 +134,9 @@
           }
         }
       }
-
-      /* ---------- B2. 有人不愿意再挤 → 走远一点，自己搭个新村 ----------
-         v93.5：这是"世界自己开垦"的**唯一来源**（village.spawnNear 的另一头）。
-         为什么接在棚户上而不是凭空刷新：凭空长出来的村子没有原因；
-         从这里走的人有原因 —— 城里挤不下，他们不想再挤。
-         人数不够（<60）就走不了：走不了多远的人只会死在路上。 */
-      if (sh > 0 && sh >= capSh * 0.75 && GAME.village && GAME.village.spawnNear) {
-        var leaveP = d.leaveChance == null ? 0.35 : d.leaveChance;
-        var roll2 = GAME.invasionRoll ? GAME.invasionRoll('leave|' + c.id + '|' + m) : 1;
-        if (roll2 < leaveP) {
-          var movers = Math.max(20, Math.round(sh * (d.leavePct == null ? 0.35 : d.leavePct)));
-          var nv = GAME.village.spawnNear(c.ci, { pop: movers, salt: m });
-          if (nv) {
-            c.shanty = Math.max(0, sh - movers);
-            c.shantyAt = 0;
-            moved++;
-            if (GAME.log && GAME.log.war) {
-              GAME.log.war('🏘 ' + U.numText(movers, 0) + ' 人离开' + c.name
-                + '城外的棚户区，在 ' + nv.dist + ' 格外的' + nv.name + '自己安了家。');
-            }
-          }
-        }
-      }
-
     });
+
+      /* 2026-12-06：B2「出走开新村」随村社退役删除（老板：退役村社及其相关）。 */
 
     return { spawned: spawned, burned: burned, moved: moved, month: m };
   };
