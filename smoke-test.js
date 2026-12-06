@@ -55044,6 +55044,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /parts\.forEach/.test(m) && /GTF\.buildMaterial\(THREE, pt/.test(m);
   })(), '整艘模型 + 材质贴图');
 
+  check('§699⑤ 自动走路路线可视化（剩余路径贴地线 + 停止/到达清除）', (function () {
+    var m = _r608('js/map3d.js');
+    return /_walkRoutePaint/.test(m) && /name = 'walkRoute'/.test(m)
+      && /M\.walkRouteVisible = function/.test(m)
+      && /_walkRouteClear\(\);/.test(m);
+  })(), 'walkRoute 线随路径刷新');
+
+  check('§699⑥ A* 沿路网打折（土路/城内路网优先，不另建第二套路网）', (function () {
+    var m = _r608('js/map3d.js');
+    return /_wpRoadSet/.test(m) && /GAME\.place\.keyOf/.test(m) && /k \*= 0\.72/.test(m);
+  })(), 'roadNet 权重 0.72');
+
 })();
 
 console.log('结果：' + PASS + ' 通过 / ' + FAIL + ' 失败'

@@ -10548,7 +10548,9 @@ import './gltf.js';
     }
     /* v161.29：只要还在操纵飞行器（起飞/巡航），步行/地表状态必须让位；
        否则 _tickFlight 直接走 dock 分支 → 镜头跟随步行、飞行器消失。 */
-    if (fly.active && fly.phase !== 'dock' && fly.phase !== 'landed') {
+    /* 2026-12-06（老板「一上飞机周围全黑了」）：boarded = 已登机但还停在地面，
+       不能把地表层拆掉——拆了只剩远景球面，夜里就是全黑。只有真正起飞/巡航才让位。 */
+    if (fly.active && fly.phase !== 'dock' && fly.phase !== 'landed' && fly.phase !== 'boarded') {
       M.FOLLOW = false;
       if (M._surf) { try { M.surfaceMode(false); } catch (eFlyExit) { } }
     }
@@ -17950,8 +17952,14 @@ import './gltf.js';
     if (!t) return false;
     return !(t.type === 'lake' || t.type === 'ocean' || t.type === 'water');
   }
+  var _wpRoadSet = null;
   function _wpCost(i, j, diag) {
     var t = _wpCell(i, j), k = t ? ((M.WALK_TERRAIN_COST[t.type] || 1)) : 1;
+    /* 有路优先：A* 代价打折，路线会自然沿土路/城内路网走。
+       路网来自 placement 的唯一出口，不在这里另建第二套。 */
+    try {
+      if (_wpRoadSet && GAME.place && GAME.place.keyOf && _wpRoadSet[GAME.place.keyOf(i, j)]) k *= 0.72;
+    } catch (eRoad) { }
     return k * (diag ? 1.4142 : 1);
   }
   function _wpHeapPush(h, n) {
@@ -17979,6 +17987,8 @@ import './gltf.js';
     if (!tc0 || !p || !p.dir || !M.gridCellOf) return null;
     var s0 = M.gridCellOf(p.dir), g0 = M.gridCellOf(tc0.dir);
     if (!s0 || !g0) return null;
+    try { _wpRoadSet = (GAME.place && GAME.place.roadNet) ? GAME.place.roadNet().net : null; }
+    catch (eRp) { _wpRoadSet = null; }
     var goalKey = (g0.i + 512) * 1024 + (g0.j + 512);
     var open = [], best = new Map(), closed = new Set(), nodes = 0;
     var start = { i: s0.i, j: s0.j, g: 0, f: 0, p: null };
@@ -18051,13 +18061,58 @@ import './gltf.js';
     M._walkPath = (_wp && _wp.length > 1) ? _wp : null;
     M._walkIdx = 0;
     M._walkTo = ci;
+    _walkRoutePaint();
     var _wpShow = M.walkPath ? M.walkPath() : [];
     if (_wpShow.length > 1 && GAME.ui && GAME.ui.toast) {
       try { GAME.ui.toast('🧭 已规划 ' + _wpShow.length + ' 格路线'); } catch (eWT) { }
     }
     return true;
   };
-  M.walkStop = function () { M._walkTo = -1; M._walkPath = null; M._walkIdx = 0; return true; };
+  /* 路线可视化：A* 只返回 ci，玩家看不到"它准备怎么走"。
+     用一条贴地线把剩余路径画出来（每格 2~5m 曲线），走路/到达时刷新或清除。 */
+  var _walkRouteRoot = null, _walkRouteSig = '';
+  function _walkRouteClear() {
+    _walkRouteSig = '';
+    if (!_walkRouteRoot) return;
+    try {
+      if (scene) scene.remove(_walkRouteRoot);
+      _walkRouteRoot.traverse(function (o) {
+        try { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); } catch (eWD) { }
+      });
+    } catch (eWR) { }
+    _walkRouteRoot = null;
+  }
+  function _walkRoutePaint() {
+    if (!M._walkPath || M._walkPath.length < 2) { _walkRouteClear(); return; }
+    var pts = [];
+    for (var i = M._walkIdx || 0; i < M._walkPath.length; i++) {
+      var ci = M._walkPath[i] | 0;
+      var tc = _tileCells && _tileCells[ci];
+      if (!tc || !tc.dir) continue;
+      var d = tc.dir;
+      var rr = M.surfTopAt ? (M.surfTopAt(d) || 0) : (R + (M._groundAtUnit ? (M._groundAtUnit(d) || 0) : 0));
+      rr += 0.18;
+      pts.push(new THREE.Vector3(d[0] * rr, d[1] * rr, d[2] * rr));
+    }
+    if (pts.length < 2) { _walkRouteClear(); return; }
+    var sig = pts.length + ':' + (M._walkIdx || 0) + ':' + pts[0].x.toFixed(1) + ':' + pts[pts.length - 1].x.toFixed(1);
+    if (sig === _walkRouteSig && _walkRouteRoot) return;
+    _walkRouteSig = sig;
+    _walkRouteClear();
+    _walkRouteSig = sig;
+    try {
+      if (!scene) return;
+      var geo = new THREE.BufferGeometry().setFromPoints(pts);
+      var mat = new THREE.LineBasicMaterial({ color: 0x8fe3ff, transparent: true, opacity: 0.88, depthWrite: false });
+      var line = new THREE.Line(geo, mat);
+      line.renderOrder = 6; line.frustumCulled = false;
+      _walkRouteRoot = new THREE.Group(); _walkRouteRoot.name = 'walkRoute';
+      _walkRouteRoot.add(line);
+      scene.add(_walkRouteRoot);
+    } catch (eWPaint) { _walkRouteRoot = null; }
+  }
+  M.walkRouteVisible = function () { return !!(_walkRouteRoot && _walkRouteRoot.parent); };
+  M.walkStop = function () { M._walkTo = -1; M._walkPath = null; M._walkIdx = 0; _walkRouteClear(); return true; };
   M.walkTarget = function () { return M._walkTo; };
   /** 每帧推进（仅战略视角）：返回 {moved} / {arrived:ci} / null。FOLLOW 态交给 followAvatar。 */
   M.stepWalkTo = function (dt) {
@@ -18077,12 +18132,14 @@ import './gltf.js';
       /* v161.9：还有下一路径点 → 只落到当前格心，继续走；最后一点才算到达。 */
       if (_path && _pi < _path.length - 1) {
         M._walkIdx = _pi + 1;
+        _walkRoutePaint();
         M.setPlayerPose({ dir: [td[0], td[1], td[2]], h: M._groundAtUnit(td),
           yaw: (p.yaw || 0), v: [0, 0, 0], ci: _targetCi });
         M._standVer = '';
         return { moved: 0, waypoint: true, ci: _targetCi, left: _path.length - M._walkIdx };
       }
       var hitCi = M._walkTo; M._walkTo = -1; M._walkPath = null; M._walkIdx = 0;
+      _walkRouteClear();
       M.setPlayerPose({ dir: [td[0], td[1], td[2]], h: M._groundAtUnit(td),
         yaw: (p.yaw || 0), v: [0, 0, 0], ci: hitCi });
       M._standVer = '';
