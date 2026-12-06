@@ -31316,10 +31316,14 @@ window.GAME = window.GAME || {};
             if (ok2) sel2.push(k3 | 0);
           }
           if (sel2.length < 3) continue;
-          /* 海面高度 = seaLevel（不是内湖 WATERLEVEL）：岛必须抬到海面之上 */
-          var _sea = (SP.seaLevel ? SP.seaLevel() : 0.562);
+          /* 2026-12-06（老板「如此异常高于周围的哎」）：海岛的 lvl 曾经用
+             seaLevel(0.562≈14.6m)——那是海陆判定的**高程阈值**，不是水面；
+             海面在 WATERLEVEL(0.038≈1m)。结果岛缘被抬到 14m，形成一圈垂直崖壁。
+             现在岛基=水面，隆起 0.3~0.8m，边缘缓坡入水。 */
+          var _sea = (GAME.map3d && GAME.map3d.WATERLEVEL != null)
+            ? GAME.map3d.WATERLEVEL : 0.038;
           SP.islands.push({ ci: ctr2, dir: SP.cells[ctr2].dir, ang: (r2 + 0.4) * 0.0175,
-            lvl: _sea, h: 0.020 + rnd2() * 0.018, cells: sel2, ocean: true });
+            lvl: _sea, h: 0.012 + rnd2() * 0.012, cells: sel2, ocean: true });
           nMade++;
         }
       }
