@@ -25,6 +25,8 @@
   function _id(city, gx, gz) { return 'p:' + city.id + ':' + gx + ':' + gz; }
   function _key(gx, gz) { return gx + ',' + gz; }
   function _buildingId(city, n) { return 'b:' + city.id + ':' + n; }
+  V.xOf = function (city, gx) { var cols = city.col || 8; return (gx - (cols - 1) / 2) * V.Q; };
+  V.zOf = function (city, gz) { var rows = city.row || 6; return (gz - (rows - 1) / 2) * V.Q; };
 
   V.ensure = function (city) {
     if (!city) return null;
@@ -46,7 +48,7 @@
     } catch (e) { }
     for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
       var idx = r * cols + c;
-      var gx = c, gz = r, wx = (c - cx) * V.Q, wz = (r - cz) * V.Q;
+      var gx = c, gz = r, wx = V.xOf(city, c), wz = V.zOf(city, r);
       var p = {
         id: _id(city, gx, gz), gx: gx, gz: gz, x: wx, z: wz,
         w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
@@ -126,6 +128,11 @@
     return f;
   };
   /* 落建筑：footprint 与建筑体量分开；bodyScale 由外观决定 */
+  function _legacyCell(city, gx, gz) {
+    var cols = city.col || 8, rows = city.row || 6;
+    if (gx < 0 || gz < 0 || gx >= cols || gz >= rows || !city.cells) return null;
+    return city.cells[gz * cols + gx] || null;
+  }
   V.build = function (city, f, bid, lvl, bodyScale, style) {
     var v = V.ensure(city); if (!v || !f) return null;
     f.parcelIds.forEach(function (id) {
@@ -137,6 +144,10 @@
       bodyScale: bodyScale == null ? 1 : bodyScale, style: style || v.styles.era, status: 'built' };
     f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) p.buildingId = b.id; });
     v.buildings.push(b); v.footprints.push(f);
+    try {
+      var lc = _legacyCell(city, f.gx, f.gz);
+      if (lc) { lc.build = { id: bid, lvl: b.lvl }; lc.pending = null; }
+    } catch (eLC) { }
     var rec = { gx: f.gx, gz: f.gz, w: f.w, h: f.h, bid: bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
     (v.delta = v.delta || { builds: [], added: [], removed: [] }).builds.push(rec);
     V.save(city);
@@ -155,7 +166,7 @@
       for (var gz = minz - 1; gz <= maxz + 1; gz++) for (var gx = minx - 1; gx <= maxx + 1; gx++) {
         if (gx > minx && gx < maxx && gz > minz && gz < maxz) continue;
         if (v.region.byKey[_key(gx, gz)]) continue;
-        var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: gx * V.Q, z: gz * V.Q,
+        var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: V.xOf(city, gx), z: V.zOf(city, gz),
           w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
           terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
         add.push(p);
@@ -195,7 +206,7 @@
     var v = V.ensure(city); if (!v || !d) return v;
     (d.added || []).forEach(function (a) {
       if (!v.region.byKey[_key(a.gx, a.gz)]) {
-        var p = { id: _id(city, a.gx, a.gz), gx: a.gx, gz: a.gz, x: 0, z: 0,
+        var p = { id: _id(city, a.gx, a.gz), gx: a.gx, gz: a.gz, x: V.xOf(city, a.gx), z: V.zOf(city, a.gz),
           w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
           terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
         v.region.parcels.push(p); v.region.byKey[_key(a.gx, a.gz)] = p;
@@ -210,19 +221,28 @@
       v.footprints = v.footprints.filter(function (x) { return x !== fp; });
     });
     (d.builds || []).forEach(function (r) {
-      if (!V.canReserve(city, r.gx, r.gz, r.w || 1, r.h || 1)) {
-        for (var dz = 0; dz < (r.h || 1); dz++) for (var dx = 0; dx < (r.w || 1); dx++) {
-          var gx = r.gx + dx, gz = r.gz + dz;
-          if (!v.region.byKey[_key(gx, gz)]) {
-            var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: 0, z: 0, w: 1, h: 1,
-              status: 'empty', buildingId: null, footprintId: null,
-              terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
-            v.region.parcels.push(p); v.region.byKey[_key(gx, gz)] = p;
-          }
+      var w = r.w || 1, h = r.h || 1;
+      /* 存档里旧 cells 已把锚点写成 1×1；v2 增量以 footprint 为准，先移除同锚点的旧建筑 */
+      var ex = v.buildings.find(function (x) { return x.anchor && x.anchor.gx === r.gx && x.anchor.gz === r.gz; });
+      if (ex) {
+        var efp = v.footprints.find(function (x) { return x.id === ex.footprintId; });
+        (efp ? efp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+        v.buildings = v.buildings.filter(function (x) { return x !== ex; });
+        v.footprints = v.footprints.filter(function (x) { return x !== efp; });
+      }
+      for (var dz = 0; dz < h; dz++) for (var dx = 0; dx < w; dx++) {
+        var gx = r.gx + dx, gz = r.gz + dz;
+        if (!v.region.byKey[_key(gx, gz)]) {
+          var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: V.xOf(city, gx), z: V.zOf(city, gz), w: 1, h: 1,
+            status: 'empty', buildingId: null, footprintId: null,
+            terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
+          v.region.parcels.push(p); v.region.byKey[_key(gx, gz)] = p;
         }
       }
-      var f = V.canReserve(city, r.gx, r.gz, r.w || 1, r.h || 1); if (!f) return;
-      f.id = 'f:' + city.id + ':' + r.gx + ':' + r.gz + ':' + (r.w || 1) + 'x' + (r.h || 1);
+      var f = { id: 'f:' + city.id + ':' + r.gx + ':' + r.gz + ':' + w + 'x' + h, gx: r.gx, gz: r.gz, w: w, h: h, parcelIds: [] };
+      for (var dz2 = 0; dz2 < h; dz2++) for (var dx2 = 0; dx2 < w; dx2++) {
+        var pp = v.region.byKey[_key(r.gx + dx2, r.gz + dz2)]; if (pp) f.parcelIds.push(pp.id);
+      }
       V._placeRecord(city, f, r);
     });
     v.delta = { builds: [], added: (d.added || []).slice(), removed: (d.removed || []).slice() };
@@ -280,6 +300,7 @@
     var v = V.ensure(city); if (!v) return false;
     var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
     var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
+    try { var lc0 = _legacyCell(city, b.anchor.gx, b.anchor.gz); if (lc0) { lc0.build = null; lc0.pending = null; } } catch (eLC0) { }
     (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
     v.buildings = v.buildings.filter(function (x) { return x !== b; });
     v.footprints = v.footprints.filter(function (x) { return x !== fp; });

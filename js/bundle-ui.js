@@ -722,8 +722,80 @@
   /* v90.97（双球面）：球面内核别名**调用时解引用 SP** —— 地图切星球后地形/噪声须随地图球面走；
      若像旧版冻结 `SP.sphElev` 的绑定，切球后地形色/高仍按**逻辑球面**算（双球面错配）。
      地形/噪声一律走 sphere.js，别在此重算。*/
-  /* 2026-12-06：湖中岛 —— SP.islands 记录隆起，地形高度在这里叠加。
-     保证 ensureWater 先建（它只读 cell.e/adj，不会回头调 sphElev，无递归）。 */
+  /* ============================================================
+   * 2026-12-06 · 纯地形城市：城址地形台（唯一实现，不再有独立城台网格）
+   * ------------------------------------------------------------
+   * 城市直接坐在 `sphElev` 高度场上：城址内圈平、外圈 14m 缓坡过渡。
+   * 只有**湿城**（城中心在水下）才抬到水位 + 1.2m；旱城不动，完全依赖原地形。
+   * 建筑/街道/行走/水面遮罩全部读同一个 sphElev → 不再有“城市飞在空中”。
+   * ============================================================ */
+  /* 城址范围（所有城市，含旱城）：用于**忽略城内的旧自动整平层号**。
+     纯地形城市直接读自然地形 + 湿城缓坡台；城内旧层号不再铺成深色平台。 */
+  var _cityFootCache = [], _cityFootKey = '';
+  function _cityFootprints() {
+    var cities = (GAME.state && GAME.state.cities) || [];
+    var key = cities.length + '|';
+    for (var q = 0; q < cities.length; q++) key += '|' + (cities[q] && cities[q].id) + ':' + (cities[q] && cities[q].ci);
+    if (_cityFootKey === key) return _cityFootCache;
+    _cityFootKey = key; _cityFootCache = [];
+    var RR = R || 300, pitch = (M.BUILD_CELL || 2) * 2;
+    for (var i = 0; i < cities.length; i++) {
+      var c = cities[i];
+      if (!c || c.ci == null || !SP.cells || !SP.cells[c.ci] || !SP.cells[c.ci].dir) continue;
+      var colN = c.col || 8, rowN = c.row || 6;
+      var half = ((Math.max(colN, rowN) - 1) / 2) * pitch + 4.0;
+      _cityFootCache.push({ dir: SP.cells[c.ci].dir, ang: (half + 3) / RR });
+    }
+    return _cityFootCache;
+  }
+  function _inCityFootprint(d) {
+    var fps = _cityFootprints();
+    for (var i = 0; i < fps.length; i++) {
+      var dot = d[0] * fps[i].dir[0] + d[1] * fps[i].dir[1] + d[2] * fps[i].dir[2];
+      if (dot <= 0) continue;
+      if (Math.acos(Math.min(1, dot)) < fps[i].ang) return true;
+    }
+    return false;
+  }
+
+  var _cityTerrCache = [], _cityTerrKey = '';
+  function _cityTerraces() {
+    var cities = (GAME.state && GAME.state.cities) || [];
+    var key = cities.length + '|' + (GAME.state && GAME.state.map ? (GAME.state.map.seed | 0) : 0);
+    for (var q = 0; q < cities.length; q++) {
+      var c0 = cities[q];
+      key += '|' + (c0 && c0.id) + ':' + (c0 && c0.ci) + ':' + (c0 && c0.col) + 'x' + (c0 && c0.row);
+    }
+    if (_cityTerrKey === key) return _cityTerrCache;
+    _cityTerrKey = key; _cityTerrCache = [];
+    var RR = R || 300, pitch = (M.BUILD_CELL || 2) * 2;
+    for (var i = 0; i < cities.length; i++) {
+      var c = cities[i];
+      if (!c || c.ci == null || !SP.cells || !SP.cells[c.ci] || !SP.cells[c.ci].dir) continue;
+      var d = SP.cells[c.ci].dir;
+      var colN = c.col || 8, rowN = c.row || 6;
+      var half = ((Math.max(colN, rowN) - 1) / 2) * pitch + 4.0;   /* 含城墙 */
+      var wl = 0;
+      try {
+        /* 湿城判定要扫描**整个城址**（6 跳），不能只看城心：
+           湖边城的城心可能是陆地，城址内却有水 → 纯地形后整座城沉到湖床。 */
+        var cand = (SP.hopsWithin ? SP.hopsWithin(c.ci, 3) : [c.ci]);
+        for (var hi = 0; hi < cand.length; hi++) {
+          var hci = cand[hi] | 0;
+          var w = SP.waterAt ? SP.waterAt(hci) : null;
+          var cel = SP.cells[hci];
+          var lv2 = w ? (+w.lvl || 0)
+            : ((cel && cel.type === 'lake' && (+cel.e || 0) <= 0.002) ? (M.WATERLEVEL || 0.038) : 0);
+          if (lv2 > wl) wl = lv2;
+        }
+      } catch (eWl) { wl = 0; }
+      if (!(wl > 0)) continue;                                     /* 旱城：完全用原地形 */
+      _cityTerrCache.push({ dir: d, inner: half / RR, outer: (half + 14) / RR,
+        target: wl + 0.045 });                                     /* 水位 + ~1.2m */
+    }
+    return _cityTerrCache;
+  }
+
   var sphElev = function (d) {
     var e = SP.sphElev(d);
     try {
@@ -2439,6 +2511,7 @@
       var c = SP.cells[ci];
       if (!c || !c.dir) continue;
       if (dryOf(c, w)) continue;                 /* 地形高于水位 → 干格不画水 */
+      if (_inCityFootprint(c.dir)) continue;     /* 城址按陆地：水面在城界切开 */
       var dn = (w.down == null) ? -1 : (w.down | 0);
       if (dn < 0 && SP.adj && SP.adj[ci]) {
         var _an = SP.adj[ci], _be = +c.e || 0;
@@ -2487,6 +2560,7 @@
       c = SP.cells[ci];
       if (!c || !c.rim || !c.dir) continue;
       if (dryOf(c, w)) continue;                 /* 城市台地/高地不铺水 */
+      if (_inCityFootprint(c.dir)) continue;     /* 城址按陆地：湖/海在城界切开 */
       addHex(c, wyOf(c, w), 1.02, Math.max(0, (+w.lvl || 0) - (+c.e || 0)) * HSC);
     }
     if (!pos.length) return null;
@@ -3036,6 +3110,122 @@
     })();
     paint(waterRock, [28, 44, 44], [86, 108, 98]);
 
+    /* ============================================================
+     * v161.87 · 废土「畸形繁荣」植被扩展
+     * ------------------------------------------------------------
+     * 之前森林只有 1 棵 CC0 树 + 1 片草，草地只有两种草簇；远景复制感强。
+     * 这里增加 9 类单几何资产（每类仍 1 个 InstancedMesh）：
+     *   枯树 / 孢子树 / 废铁树 / 荆棘 / 蕨 / 孢子草 / 菌 / 藤 / 骨堆。
+     * 采用低多边形合并几何 + 顶点色 + 实例色，保持 draw call 可控。
+     * ============================================================ */
+    function _mergeGeo(gs) {
+      var pos = [], col = [], idx = [], off = 0;
+      for (var gi = 0; gi < gs.length; gi++) {
+        var g = gs[gi], pa = g.attributes.position, ca = g.attributes.color;
+        var cnt = pa.count;
+        for (var i = 0; i < cnt; i++) {
+          pos.push(pa.getX(i), pa.getY(i), pa.getZ(i));
+          if (ca) col.push(ca.getX(i), ca.getY(i), ca.getZ(i)); else col.push(1, 1, 1);
+        }
+        if (g.index) { var ia = g.index.array; for (var ii = 0; ii < ia.length; ii++) idx.push(ia[ii] + off); }
+        else { for (var kk = 0; kk < cnt; kk++) idx.push(kk + off); }
+        off += cnt;
+      }
+      var out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      out.setIndex(idx); out.computeVertexNormals(); return out;
+    }
+    function _cyl(a, b, r0, r1, seg) {
+      var dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2], len = Math.sqrt(dx*dx+dy*dy+dz*dz) || .001;
+      var g = new THREE.CylinderGeometry(r0, r1, len, seg || 4, 1);
+      g.translate(0, len/2, 0);
+      var q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), new THREE.Vector3(dx,dy,dz).normalize());
+      g.applyQuaternion(q); g.translate(a[0],a[1],a[2]); return g;
+    }
+    /* 枯树：主干歪斜 + 三根断枝 + 小枯冠 */
+    var deadTree = (function () {
+      var g1 = _cyl([0,0,0],[0.18,2.25,0.05],0.10,0.045,5);
+      var g2 = _cyl([0.07,1.25,0.02],[-0.75,1.95,0.20],0.045,0.012,4);
+      var g3 = _cyl([0.10,1.55,0.03],[0.88,2.28,-0.30],0.040,0.010,4);
+      var g4 = _cyl([0.13,1.9,0.04],[0.22,2.85,-0.52],0.035,0.008,4);
+      var crown = new THREE.ConeGeometry(0.48, 1.15, 5, 1); crown.translate(0.1, 2.15, 0);
+      return _mergeGeo([g1,g2,g3,g4,crown]);
+    })();
+    paint(deadTree, [46, 38, 30], [112, 86, 54]);
+    /* 孢子树：黑褐主干 + 三层伞盖/发光孢子球 */
+    var sporeTree = (function () {
+      var t = _cyl([0,0,0],[0.06,2.6,0],0.16,0.07,6);
+      var c1 = new THREE.SphereGeometry(0.72, 8, 5); c1.scale(1, 0.38, 1); c1.translate(0, 2.55, 0);
+      var c2 = new THREE.SphereGeometry(0.42, 7, 4); c2.scale(1, 0.45, 1); c2.translate(0, 1.72, 0);
+      var c3 = new THREE.SphereGeometry(0.25, 6, 4); c3.translate(0, 1.1, 0);
+      return _mergeGeo([t,c1,c2,c3]);
+    })();
+    paint(sporeTree, [38, 48, 40], [124, 158, 86]);
+    /* 废铁树：锈柱 + 斜插钢板/天线 */
+    var scrapTree = (function () {
+      var t = _cyl([0,0,0],[0.12,2.4,0],0.14,0.10,5);
+      var b1 = new THREE.BoxGeometry(0.9,0.08,0.36); b1.rotateZ(-0.55); b1.translate(-0.35,1.55,0.05);
+      var b2 = new THREE.BoxGeometry(0.7,0.08,0.28); b2.rotateZ(0.72); b2.translate(0.34,1.95,-0.12);
+      var b3 = new THREE.BoxGeometry(0.1,0.9,0.1); b3.rotateZ(0.3); b3.translate(0.15,2.65,0);
+      var c = new THREE.ConeGeometry(0.5,0.5,4); c.rotateY(0.4); c.translate(0,2.62,0);
+      return _mergeGeo([t,b1,b2,b3,c]);
+    })();
+    paint(scrapTree, [58, 48, 38], [138, 100, 62]);
+    /* 荆棘：三簇黑刺 */
+    var thorn = (function () {
+      var a = new THREE.ConeGeometry(0.09,0.95,4); a.translate(-0.18,0.47,0);
+      var b = new THREE.ConeGeometry(0.07,0.72,4); b.rotateZ(0.35); b.translate(0.2,0.36,0.05);
+      var c = new THREE.ConeGeometry(0.06,0.55,4); c.rotateX(-0.35); c.translate(0.02,0.27,-0.16);
+      return _mergeGeo([a,b,c]);
+    })();
+    paint(thorn, [42, 38, 30], [116, 92, 58]);
+    /* 蕨：三片宽叶，比草更宽、更低 */
+    var fern = (function () {
+      var g = new THREE.BufferGeometry();
+      var v = [-0.62,0,0, 0.62,0,0, 0.12,0.66,0, -0.12,0.66,0,
+        0,0,-0.62, 0,0,0.62, 0,0.58,0.12, 0,0.58,-0.12,
+        -0.45,0,0.3, 0.45,0,0.3, 0.08,0.48,0.05, -0.08,0.48,0.05];
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v,3));
+      g.setIndex([0,1,2,0,2,3,4,5,6,4,6,7,8,9,10,8,10,11]); g.computeVertexNormals(); return g;
+    })();
+    paint(fern, [54, 72, 36], [126, 156, 74]);
+    /* 孢子草：细高杆 + 顶端发光球 */
+    var sporeGrass = (function () {
+      var s1 = _cyl([0,0,0],[0.05,1.45,0],0.035,0.018,4);
+      var s2 = _cyl([0.12,0,0],[0.20,1.05,0.06],0.025,0.012,4);
+      var b1 = new THREE.SphereGeometry(0.13,6,4); b1.translate(0.05,1.5,0);
+      var b2 = new THREE.SphereGeometry(0.09,5,3); b2.translate(0.2,1.1,0.06);
+      return _mergeGeo([s1,s2,b1,b2]);
+    })();
+    paint(sporeGrass, [46, 64, 42], [146, 196, 98]);
+    /* 菌：矮柄 + 扁伞盖 */
+    var fungus = (function () {
+      var st = _cyl([0,0,0],[0.03,0.42,0],0.055,0.035,5);
+      var cap = new THREE.SphereGeometry(0.28,8,4); cap.scale(1,0.38,1); cap.translate(0,0.46,0);
+      var cap2 = new THREE.SphereGeometry(0.12,6,3); cap2.scale(1,0.3,1); cap2.translate(0.18,0.2,0.08);
+      return _mergeGeo([st,cap,cap2]);
+    })();
+    paint(fungus, [72, 48, 36], [190, 138, 82]);
+    /* 藤：细长弯柱 + 两片叶 */
+    var vine = (function () {
+      var v1 = _cyl([0,0,0],[0.35,1.7,0.12],0.035,0.015,4);
+      var v2 = _cyl([0.35,1.7,0.12],[-0.05,2.9,0.35],0.018,0.006,4);
+      var l1 = new THREE.ConeGeometry(0.16,0.28,4); l1.rotateZ(1.2); l1.translate(0.28,1.0,0.1);
+      var l2 = new THREE.ConeGeometry(0.12,0.22,4); l2.rotateX(1.0); l2.translate(0.42,1.5,0.2);
+      return _mergeGeo([v1,v2,l1,l2]);
+    })();
+    paint(vine, [28, 54, 34], [86, 128, 60]);
+    /* 骨/废料堆：三根柱 + 两块板，做荒原遗迹 */
+    var bonePile = (function () {
+      var a = _cyl([-0.35,0.02,-0.1],[-0.15,0.55,0.2],0.07,0.04,4);
+      var b = _cyl([0.25,0.02,0.1],[0.1,0.42,-0.2],0.055,0.025,4);
+      var p1 = new THREE.BoxGeometry(0.55,0.06,0.22); p1.rotateY(0.5); p1.translate(0,0.1,0);
+      var p2 = new THREE.BoxGeometry(0.35,0.06,0.18); p2.rotateY(-0.8); p2.translate(0.25,0.18,0.12);
+      return _mergeGeo([a,b,p1,p2]);
+    })();
+    paint(bonePile, [76, 70, 58], [176, 164, 138]);
+
     /* v161.26 车辙/土斑：贴地 decal。土斑=不规则圆片；车辙=两道平行窄条。
        开 polygonOffset 防和地砖 z-fighting；不写深度，避免遮住草根。 */
     var soil = (function () {
@@ -3062,14 +3252,14 @@
     paint(rut, [58, 46, 34], [88, 70, 50]);
 
     /* 几何跨次重建共享 → 打标记，避免 destroySurf 反复 dispose */
-    [trunk, crown, grass, reed, rock, rock2, flower, tuft, pebble, soil, rut, tuft2, pebble2, grass2, kelp, waterRock].forEach(function (g) { g._shared = true; });
+    [trunk, crown, grass, reed, rock, rock2, flower, tuft, pebble, soil, rut, tuft2, pebble2, grass2, kelp, waterRock, deadTree, sporeTree, scrapTree, thorn, fern, sporeGrass, fungus, vine, bonePile].forEach(function (g) { g._shared = true; });
     var _P = {
-      forest:  { trunk: 2.2, grass: 2.6, tuft: 2.4, pebble: 0.8, flower: 3, rock: 0.2, soil: 0.16, rut: 0.06 },
-      caoyuan: { grass: 4.2, tuft: 2.8, pebble: 0.6, flower: 7, trunk: 0.25, soil: 0.22, rut: 0.10 },
-      plain:   { grass: 2.6, tuft: 2.0, pebble: 1.2, flower: 2.5, rock: 0.4, soil: 0.40, rut: 0.20 },
-      desert:  { rock: 1.0, pebble: 2.2, soil: 0.55, rut: 0.30 },
-      hill:    { rock: 1.8, grass: 2.2, tuft: 1.6, pebble: 1.8, flower: 2, soil: 0.20, rut: 0.10 },
-      zhaoze:  { reed: 3, grass: 2.0, tuft: 1.8, pebble: 0.6, flower: 1, soil: 0.32, rut: 0.06 },
+      forest:  { trunk: 2.2, grass: 2.6, tuft: 2.4, pebble: 0.8, flower: 3, rock: 0.2, soil: 0.16, rut: 0.06, deadTree: 0.55, sporeTree: 0.34, scrapTree: 0.16, thorn: 0.65, fern: 1.15, sporeGrass: 0.45, fungus: 0.55, vine: 0.50, bonePile: 0.10 },
+      caoyuan: { grass: 4.2, tuft: 2.8, pebble: 0.6, flower: 7, trunk: 0.25, soil: 0.22, rut: 0.10, thorn: 0.9, sporeGrass: 0.7, fern: 0.8, fungus: 0.28, bonePile: 0.07 },
+      plain:   { grass: 2.6, tuft: 2.0, pebble: 1.2, flower: 2.5, rock: 0.4, soil: 0.40, rut: 0.20, deadTree: 0.10, thorn: 0.45, fungus: 0.3, bonePile: 0.10, scrapTree: 0.05 },
+      desert:  { rock: 1.0, pebble: 2.2, soil: 0.55, rut: 0.30, deadTree: 0.14, thorn: 0.28, bonePile: 0.22, scrapTree: 0.10 },
+      hill:    { rock: 1.8, grass: 2.2, tuft: 1.6, pebble: 1.8, flower: 2, soil: 0.20, rut: 0.10, deadTree: 0.22, scrapTree: 0.15, thorn: 0.55, fungus: 0.24, bonePile: 0.12 },
+      zhaoze:  { reed: 3, grass: 2.0, tuft: 1.8, pebble: 0.6, flower: 1, soil: 0.32, rut: 0.06, sporeTree: 0.32, fern: 1.35, fungus: 0.95, vine: 0.85, sporeGrass: 0.8 },
       lake:    { kelp: 2.6, waterRock: 0.9 },
       ocean:   { kelp: 3.0, waterRock: 1.2 }
     };
@@ -3097,7 +3287,7 @@
     _swap(_P.hill, 'rock', 'glbRock', _nr, 1.8);
     _SCATTER_DEF = {
       /* 形状 → 几何 */
-      geos: { trunk: trunk, crown: crown, grass: grass, reed: reed, rock: rock, rock2: rock2, flower: flower, tuft: tuft, pebble: pebble, soil: soil, rut: rut, tuft2: tuft2, pebble2: pebble2, grass2: grass2, kelp: kelp, waterRock: waterRock },
+      geos: { trunk: trunk, crown: crown, grass: grass, reed: reed, rock: rock, rock2: rock2, flower: flower, tuft: tuft, pebble: pebble, soil: soil, rut: rut, tuft2: tuft2, pebble2: pebble2, grass2: grass2, kelp: kelp, waterRock: waterRock, deadTree: deadTree, sporeTree: sporeTree, scrapTree: scrapTree, thorn: thorn, fern: fern, sporeGrass: sporeGrass, fungus: fungus, vine: vine, bonePile: bonePile },
       /* 地形类型 → 每格数量（整数部分必给，小数部分按概率多给一个） */
       plan: _P,
       natureTree: _nt,
@@ -3139,7 +3329,7 @@
         return _nrmT;
       } catch (e) { return _nrmT.copy(upv); }
     }
-    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [] };
+    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [], deadTree: [], sporeTree: [], scrapTree: [], thorn: [], fern: [], sporeGrass: [], fungus: [], vine: [], bonePile: [] };
     var total = 0;
 
     /* ============================================================
@@ -3228,7 +3418,7 @@
           var e = 0;
           try { e = groundHAt([p0.x, p0.y, p0.z]) || 0; } catch (eE) { }
           p0.multiplyScalar(R + Math.max(0, e) * HSC + PLIFT);
-          var _bigProp = (kind === 'trunk' || kind === 'glbTree' || kind === 'rock'
+          var _bigProp = (kind === 'trunk' || kind === 'glbTree' || kind === 'deadTree' || kind === 'sporeTree' || kind === 'scrapTree' || kind === 'bonePile' || kind === 'rock'
             || kind === 'glbRock' || kind === 'rock2' || kind === 'waterRock');
           var _upP = _bigProp ? _slopeN(up, t1, t2) : up;
           qt.setFromUnitVectors(Y, _upP);
@@ -3237,7 +3427,11 @@
           var sc = 0.78 + rnd() * 0.55;
           if (_bigProp) p0.addScaledVector(up, -0.07 * sc);   /* 基部下沉，坡上不悬空 */
           if (kind === 'flower') sc *= 0.72;
-          if (kind === 'glbTree') sc *= 0.55;      /* CC0 树 7m → 3.0~5.1m，与原树同量级 */
+          if (kind === 'glbTree') sc *= 0.55;
+          if (kind === 'deadTree' || kind === 'scrapTree') sc *= 0.88;
+          if (kind === 'sporeTree') sc *= 0.82;
+          if (kind === 'bonePile' || kind === 'thorn') sc *= 0.72;
+          if (kind === 'fern' || kind === 'sporeGrass' || kind === 'fungus' || kind === 'vine') sc *= 0.86;      /* CC0 树 7m → 3.0~5.1m，与原树同量级 */
           if (kind === 'glbRock') sc *= 0.45;      /* CC0 石 3m 宽 → 1.0~1.7m */
           if (kind === 'glbGrass') sc *= 0.28;     /* CC0 草 1.8m → 0.6~1.1m */
           var _isRock = (kind === 'rock' || kind === 'glbRock' || kind === 'pebble' || kind === 'waterRock');
@@ -3347,16 +3541,16 @@
       var mat = new THREE.MeshBasicMaterial({
         vertexColors: true,
         /* 草/花是交叉片，必须双面；其它是实体块，单面更省。 */
-        side: (key === 'grass' || key === 'grass2' || key === 'flower' || key === 'tuft' || key === 'tuft2' || key === 'kelp') ? THREE.DoubleSide : THREE.FrontSide
+        side: (key === 'grass' || key === 'grass2' || key === 'flower' || key === 'tuft' || key === 'tuft2' || key === 'kelp' || key === 'fern' || key === 'sporeGrass' || key === 'thorn' || key === 'vine') ? THREE.DoubleSide : THREE.FrontSide
       });
-      if (key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2') mat.color.setHex(0xb6b184);
+      if (key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'fern' || key === 'sporeGrass') mat.color.setHex(0xb6b184);
       if (key === 'kelp') mat.color.setHex(0x9fd0b0);
       if (key === 'soil' || key === 'rut') {
         mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -4;
         mat.depthWrite = false;
       }
       /* 只有草吃风（老板：「小草固定模型，读取风力图」）——树保持绝对静止 */
-      if (key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'kelp') _applyGrassWind(mat);
+      if (key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'kelp' || key === 'fern' || key === 'sporeGrass' || key === 'vine') _applyGrassWind(mat);
       /* v158.76：草木在**夜面**自发荧光（岩石不发光 —— 石头不发光的常识） */
       _applyPlantGlow(mat, key);
       var im = new THREE.InstancedMesh(D.geos[key], mat, arr.length);
@@ -4840,7 +5034,7 @@
           if (camR > rMax) rMax = camR;
           /* ② 滚轮下限：camFloorAt 必须能挡住"钻进山里"（限一次性使用，不是每帧跟随） */
           var fl = M.camFloorAt(camO.dir);
-          var groundR = R + Math.max(0, groundHAt(camO.dir) * HSC) + 0.4;
+          var groundR = R + Math.max(0, groundHAt(camO.dir) * HSC) + (M.SURF_CAM_GROUND_GAP || 0.12);
           var gap = fl - groundR;
           n++;
           if (gap < minGap) {
@@ -14286,6 +14480,7 @@
      * ============================================================ */
     var _wdt83 = Math.min(0.1, (Date.now() - (M._rdAt83 || Date.now() - 16)) / 1000) || 0.016;
     M._rdAt83 = Date.now();
+    try { _tickCarts(_wdt83); } catch (eCT) { }
     try { _warpTick(_wdt83); } catch (eW83) { if (!M._w81Err) M._w81Err = String(eW83 && eW83.message); }
     if (_warp) { GAME._flyKeys = {}; }
     var cw = target2d.width, ch = target2d.height;
@@ -16982,20 +17177,6 @@
     var plan = null;
     try { plan = (GAME.scene3d && GAME.scene3d.cityPlan) ? GAME.scene3d.cityPlan(city) : null; } catch (eSP) { }
     var sp = plan && plan.spawn ? plan.spawn : { x: 0, z: plan ? (plan.hd - 1.75) : 9.45 };
-    /* 回本城优先落在城内**空地/广场**，不要落在门洞或政务厅里：
-       门洞外镜头被门楣挡，城心是政务厅楼体。 */
-    try {
-      if (plan && plan.cells && plan.cells.length) {
-        var _bc = null, _bd = 1e9;
-        for (var _ci2 = 0; _ci2 < plan.cells.length; _ci2++) {
-          var _it = plan.cells[_ci2];
-          if (!_it || (_it.kind !== 'empty' && !_it.plaza)) continue;
-          var _d2 = Math.hypot(_it.x || 0, _it.z || 0);
-          if (_d2 < _bd) { _bd = _d2; _bc = _it; }
-        }
-        if (_bc) sp = { x: _bc.x || 0, z: _bc.z || 0 };
-      }
-    } catch (eSp) { }
     /* 用城台自己的 t1/t2（buildCity3D 的 east/south），别用 avatarBasis：
        两套切平面基可能反向，旧写法会把出生点放到墙里/门外。 */
     var plate = null;
@@ -17396,7 +17577,10 @@
     var d = pp.dir;
     /* v158.50：位姿 h 在玩家**站着不动**时是 0（只有走路 stepAvatar 才更新），
        直接用会把锚点/玩家点埋进地里 —— 一律以真实地面高兜底。 */
-    var _ppH = (isFinite(pp.h) && pp.h > 0) ? pp.h : (M._groundAtUnit(d) || 0);
+    /* 2026-12-06：站立高度必须含城台（surfTopAt 是唯一可站立面），
+       否则单块城台高于自然地形时镜头/人物会钻到台面之下（天空+暗楔）。 */
+    var _ppH = (isFinite(pp.h) && pp.h > 0) ? pp.h
+      : (M.surfTopAt ? Math.max(0, (M.surfTopAt(d) || 0) - M.R) : (M._groundAtUnit(d) || 0));
     var R2 = M.R + _ppH + 0.05;
     var P = new THREE.Vector3(d[0] * R2, d[1] * R2, d[2] * R2);
     /* ---- 镜头锚点（v158.49 口径：落点=指向处）----
@@ -17739,7 +17923,9 @@
       camO.dir = [_u1.x, _u1.y, _u1.z];
       camO.yaw = Math.atan2(_u1.x, _u1.z);
       camO.pitch = Math.asin(Math.max(-1, Math.min(1, _u1.y)));
-      camO.dist = R + (M._groundAtUnit(pp.dir) || 0) + (M.SURF_EYE || 1.7);
+      var _topHV = 0;
+      try { _topHV = (M.surfTopAt ? (M.surfTopAt(pp.dir) || 0) : 0); } catch (eTop) { _topHV = 0; }
+      camO.dist = (_topHV > 0 ? _topHV : (R + (M._groundAtUnit(pp.dir) || 0))) + (M.SURF_EYE || 1.7);
       camO.quat = null; camO._euler = null;
       _syncZoom();
       M._surf = false;            /* 交给 placeCamera 按高度重新判定 → 进地表 */
@@ -18717,6 +18903,88 @@
    * 唯一区别：朝向用**玩家可控的 yaw**（记录里带 y 字段），不是按 ci 随机。
    * ============================================================ */
   var plRoot = null, plGhost = null, _plVer = -1;
+  /* P1 #21 道路物流小车：纯表现，不写存档/不改经济。沿 placement.roadNet 走。 */
+  var _carts = [];
+  function _cartNearest(net, i, j, rMax) {
+    for (var r = 0; r <= (rMax || 5); r++) {
+      for (var dx = -r; dx <= r; dx++) for (var dy = -r; dy <= r; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        if (net[(i + dx) + ',' + (j + dy)]) return [i + dx, j + dy];
+      }
+    }
+    return null;
+  }
+  function _cartPath(net, a, b) {
+    var sk = a[0] + ',' + a[1], tk = b[0] + ',' + b[1];
+    if (!net[sk] || !net[tk]) return null;
+    var q = [a], seen = {}, prev = {}; seen[sk] = 1;
+    for (var qi = 0; qi < q.length && qi < 300; qi++) {
+      var c = q[qi], ck = c[0] + ',' + c[1];
+      if (ck === tk) break;
+      for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+        if (!ax && !ay) continue;
+        var nx = c[0] + ax, ny = c[1] + ay, nk = nx + ',' + ny;
+        if (!net[nk] || seen[nk]) continue;
+        seen[nk] = 1; prev[nk] = ck; q.push([nx, ny]);
+      }
+    }
+    if (!seen[tk]) return null;
+    var out = [], k = tk;
+    while (k) { var p = k.split(','); out.unshift([+p[0], +p[1]]); k = prev[k]; }
+    return out.length > 2 ? out : null;
+  }
+  function _cartWorld(i, j) {
+    var d = M.gridCellDir ? M.gridCellDir(i, j) : null; if (!d) return null;
+    var rr = (M.surfTopAt ? (M.surfTopAt(d) || 0) : (R + (M._groundAtUnit ? (M._groundAtUnit(d) || 0) : 0))) + 0.12;
+    return new THREE.Vector3(d[0] * rr, d[1] * rr, d[2] * rr);
+  }
+  function _buildCarts() {
+    for (var i = 0; i < _carts.length; i++) { try { scene.remove(_carts[i].grp); } catch (eC0) { } }
+    _carts = [];
+    var PL = GAME.place;
+    if (!PL || !PL.roadNet || !PL.all || !PL.item) return;
+    var net = PL.roadNet().net || {}, cities = (GAME.state && GAME.state.cities) || [], all = PL.all(), made = 0;
+    for (var ci = 0; ci < cities.length && made < 8; ci++) {
+      var c = cities[ci]; if (!c) continue;
+      var from = _cartNearest(net, Math.round(+c.x || 0), Math.round(+c.y || 0), 7); if (!from) continue;
+      var best = null, bd = 1e9;
+      for (var k in all) {
+        var r = all[k]; if (!r || !r.i || String(k).indexOf(',') < 0) continue;
+        var it = PL.item(r.i); if (!it || !it.econ) continue;
+        var pq = String(k).split(','), dx = (+pq[0] || 0) - from[0], dy = (+pq[1] || 0) - from[1];
+        var d2 = dx * dx + dy * dy; if (d2 >= bd) continue;
+        var to = _cartNearest(net, +pq[0], +pq[1], 4); if (!to) continue;
+        bd = d2; best = to;
+      }
+      if (!best) continue;
+      var path = _cartPath(net, from, best); if (!path) continue;
+      var pts = []; for (var pi = 0; pi < path.length; pi++) { var wp = _cartWorld(path[pi][0], path[pi][1]); if (wp) pts.push(wp); }
+      if (pts.length < 3) continue;
+      var grp = new THREE.Group();
+      grp.add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.46),
+        new THREE.MeshLambertMaterial({ color: 0xc9a44c, emissive: 0x3a2a10 })));
+      var cab = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.16, 0.18),
+        new THREE.MeshLambertMaterial({ color: 0x8dffb0, emissive: 0x123a20 }));
+      cab.position.set(0, 0.09, -0.10); grp.add(cab);
+      grp.position.copy(pts[0]); scene.add(grp);
+      _carts.push({ grp: grp, pts: pts, t: (made % 4) * 0.25, speed: 1.7 + (made % 3) * 0.25 });
+      made++;
+    }
+  }
+  function _tickCarts(dt) {
+    if (!_carts.length) return;
+    var d = Math.min(0.1, +dt || 0.016);
+    for (var i = 0; i < _carts.length; i++) {
+      var c = _carts[i], len = c.pts.length; if (len < 2) continue;
+      var total = 0; for (var j = 1; j < len; j++) total += c.pts[j].distanceTo(c.pts[j - 1]);
+      c.t += (c.speed * d) / Math.max(0.2, total);
+      if (c.t > 1) c.t -= 1;
+      var f = c.t * (len - 1), a = Math.min(len - 2, Math.floor(f)), b = a + 1, u = f - a;
+      c.grp.position.copy(c.pts[a].clone().lerp(c.pts[b], u));
+      try { c.grp.lookAt(c.pts[b]); c.grp.rotateY(Math.PI); } catch (eCL) { }
+    }
+  }
+  M.logisticsCarts = function () { return _carts.length; };
   function _econLampTick() {
     if (!plRoot || !GAME.place || !GAME.place.statusOf) return;
     var now = Date.now();
@@ -19265,8 +19533,8 @@
       /* 旧实现（逐格 4m 台基）已删除，不再保留死代码。 */
       var cellTop = [];
       cg.userData.cellTop = cellTop;
-      /* 2026-12-06：单块城台（旧逐格 4m 台基已删除）。高度取城域自然地形最高点；
-         纯依赖地形会让湖边城沉到水下，故先保留这一块贴地城台；后续再做“地形缓坡抬升”版。 */
+      /* 2026-12-06：单块贴地城台（纯地形城在湖边城无法稳定，回退）。
+         高度取城域自然地形最高点；旧逐格 4m 台基已删除。 */
       var _flatTop = -1e9;
       for (var _kf = 0; _kf < cells.length; _kf++) {
         var _vt = _padTopAt(_xOf(_kf % colN), _zOf((_kf / colN) | 0));
@@ -19705,6 +19973,7 @@
       else disposeTree(_rg);
     }
     scene.add(plRoot);
+    try { _buildCarts(); } catch (eCarts) { }
     try { buildCity3D(); } catch (eCity0) { }
     return plRoot.children.length;
   }

@@ -55052,6 +55052,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /生产流程/.test(us) && /PLc\.flowOf/.test(us);
   })(), 'flowOf → 面板 + 堆场');
 
+  check('§699⑩ 道路物流小车：只沿 placement.roadNet 走，不写存档', (function () {
+    var m = _r608('js/map3d.js');
+    return /M\.logisticsCarts = function/.test(m) && /_buildCarts/.test(m)
+      && /_cartPath\(net, from, best\)/.test(m) && /GAME\.place\.roadNet|PL\.roadNet/.test(m)
+      && /_tickCarts/.test(m);
+  })(), 'roadNet → 小车路径 → 每帧推进');
+
 })();
 
 console.log('结果：' + PASS + ' 通过 / ' + FAIL + ' 失败'

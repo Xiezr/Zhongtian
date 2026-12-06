@@ -73,8 +73,8 @@
     /* 动态墙 */
     var edges = V.wallLoops(city);
     edges.forEach(function (e) {
-      var ax = (e[0][0] + .5) * Q - Q / 2, az = (e[0][1] + .5) * Q - Q / 2;
-      var bx = (e[1][0] + .5) * Q - Q / 2, bz = (e[1][1] + .5) * Q - Q / 2;
+      var ax = V.xOf(city, e[0][0]), az = V.zOf(city, e[0][1]);
+      var bx = V.xOf(city, e[1][0]), bz = V.zOf(city, e[1][1]);
       var mx = (ax + bx) / 2, mz = (az + bz) / 2;
       var len = Math.hypot(bx - ax, bz - az) + .18;
       var w = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(bx - ax) > Math.abs(bz - az) ? len : .24, 1.15, Math.abs(bx - ax) > Math.abs(bz - az) ? .24 : len), _mat(0x5b554a));
