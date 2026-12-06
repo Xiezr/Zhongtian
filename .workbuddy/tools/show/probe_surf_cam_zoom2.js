@@ -1,0 +1,27 @@
+'use strict';
+module.paths.unshift('C:/Users/18811/.workbuddy/binaries/node/workspace/node_modules');
+var pw = require('playwright-core');
+(async function () {
+  var b = await pw.chromium.launch({ executablePath: 'C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe', headless: true, args: ['--allow-file-access-from-files'] });
+  var p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  await p.goto('file:///E:/Deepseekdb/index.html');
+  await p.waitForFunction('window.GAME && window.GAME.ui');
+  await p.evaluate(function () { try { localStorage.clear(); } catch (e) { } });
+  await p.reload(); await p.waitForFunction('window.GAME && window.GAME.ui');
+  await p.evaluate(function () { GAME.newGame({ name: 'Z2', cityName: '灰岗', region: '碎垣', mapSeed: 20261205 }); GAME.ui.enterGame(); GAME.ui.setView('map'); GAME.map3d.surfaceMode(true); });
+  await p.waitForTimeout(1800);
+  var get = function(){ return p.evaluate(function(){ var M=GAME.map3d; return { dist: M._surfCamDist, max: M.SURF_CAM_DIST, exit: M.SURF_EXIT_D, surf: !!M._surf, el: M.SURF_CAM_EL }; }); };
+  var before = await get();
+  var target = await p.evaluate(function(){ var e=document.elementFromPoint(640,400); return e ? (e.tagName+'#'+(e.id||'')+'.'+(e.className||'')) : null; });
+  await p.mouse.move(640,400); await p.mouse.wheel(0,-600); await p.waitForTimeout(400);
+  var wheel1 = await get();
+  await p.evaluate(function(){ var c=document.querySelector('#mapCanvas')||document.querySelector('canvas'); if(c){ c.dispatchEvent(new WheelEvent('wheel',{deltaY:-600,bubbles:true,cancelable:true})); } });
+  await p.waitForTimeout(400);
+  var wheel2 = await get();
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/surf-cam-zoom2.png' });
+  console.log('BEFORE '+JSON.stringify(before));
+  console.log('TARGET '+target);
+  console.log('WHEEL1 '+JSON.stringify(wheel1));
+  console.log('WHEEL2 '+JSON.stringify(wheel2));
+  await b.close();
+})().catch(function (e) { console.error('ERR', e && (e.stack || e.message)); process.exit(1); });

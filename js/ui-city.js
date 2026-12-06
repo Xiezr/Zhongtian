@@ -51,9 +51,19 @@ import './ui.js';
     if (!c) return;
     var idx = -1;
     if (h.cell) {
-      (c.cells || []).forEach(function (x, i) { if (idx < 0 && x.build && x.build.id === h.cell) idx = i; });
-    } else if (h.pick) {
-      (c.cells || []).forEach(function (x, i) { if (idx < 0 && !x.build && !x.official) idx = i; });
+      /* ① 本城已有这座建筑 → 打开它那一格 */
+      (c.cells || []).forEach(function (x, i) { if (idx < 0 && x && x.build && x.build.id === h.cell) idx = i; });
+      /* ② 还没有 → 找它的**固定规划槽**（P0-1 后新局可直接建军营/征召大厅/战储仓，
+             提示不该再落回"建筑一览"）。固定槽由 GAME.fixedBidAt 唯一给出。 */
+      if (idx < 0 && GAME.fixedBidAt) {
+        (c.cells || []).forEach(function (x, i) {
+          if (idx < 0 && x && !x.build && !x.official && !x.pending && GAME.fixedBidAt(i) === h.cell) idx = i;
+        });
+      }
+    }
+    /* ③ 仍找不到 → 退到"第一块空地"（旧行为，保证至少不是死路） */
+    if (idx < 0 && h.pick) {
+      (c.cells || []).forEach(function (x, i) { if (idx < 0 && x && !x.build && !x.official) idx = i; });
     }
     if (idx >= 0) {
       ui.setView('city');
@@ -113,7 +123,10 @@ import './ui.js';
         return { id: 'barracks', text: '先把「' + fb.name + '」升到 Lv' + fb.need + ' —— 这是建军营的第一道门槛',
           act: 'hint-go', view: 'city', cell: fb.bid };
       }
-      return { id: 'barracks', text: '建一座军营 —— 有军营才能募兵', act: 'hint-go', view: 'city', pick: 1 };
+      /* 2026-12-05（P0-1）：首环前置降到居所 Lv1 后，新局建军营不再有"居所 Lv2 → 政务厅"
+         的断链。提示直接落到**可建的军营固定槽**（cell='junying'，pick 作为无固定槽时的兜底），
+         点「去办」即可开那一格的建造面板。 */
+      return { id: 'barracks', text: '建一座军营 —— 有军营才能募兵', act: 'hint-go', view: 'city', cell: 'junying', pick: 1 };
     }
     if (n < 60) return { id: 'train', text: '先募一点兵 —— 出门才有底气', act: 'hint-go', view: 'marches' };
     /* ⚠️ 只数**非政务厅**的建筑 —— 立城自带 4 座居所 + 1 座政务厅（共 5 个 build 项），
@@ -141,7 +154,7 @@ import './ui.js';
       {
         t: '这颗星球，归你了',
         b: '你是这支势力的君主。<br><br>没有剧本，也没有必须走完的关卡 —— '
-          + '活下去、把城立起来、把手伸到别处去。',
+          + '城已经立住，活下去、让它运转、把手伸到别处去。',
         n: '继续'
       },
       {
@@ -260,7 +273,7 @@ import './ui.js';
     var rows = ids.map(function (id) {
       var b = DATA.BUILDINGS[id]; if (!b) return '';
       var lv = GAME.buildingLevel(c, id);
-      var cap = (GAME.buildCapOf ? GAME.buildCapOf(c, id) : (b.maxLevel || 12)) || 12;
+      var cap = (GAME.buildCapOf ? GAME.buildCapOf(c, id, GAME.buildPieceOf ? GAME.buildPieceOf(c, id) : null) : (b.maxLevel || 12)) || 12;
       var next = (lv < cap && b.levelCost) ? b.levelCost(lv) : null;
       var costStr = next ? GAME.costString({ grain: next.grain, wood: next.wood, stone: next.stone, iron: next.iron }) : '—';
       var inCity = (c.cells || []).some(function (x) { return x.build && x.build.id === id; });
@@ -483,5 +496,8 @@ import './ui.js';
       '';
     box.innerHTML = html;
   };
+
+  /* 2026-12-05（老板）：退役城内独立 scene3d 3D 与建造闭环原型；
+     全面采用地图实体 3D（map3d 城市/街区）。入口已撤，旧代码保留作回退。 */
 
 })();

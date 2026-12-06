@@ -107,12 +107,18 @@
    * 三轴各归各位、互不顶替；俯仰**不再**由鼠标独占（鼠标只管相机）。
    * ⚠️ 与相机彻底无关：v158.89 起相机有自己的四元数，W/S 只动飞机。
    * ============================================================ */
+  /* v160.8：Q/E 的唯一规则（旧模型 thr、牛顿模型 upv 共用）：
+     **E 优先** —— 同时按 = 减速/下推，不是归零；松开 E 回 Q。 */
+  F.thrOf = function (keys) {
+    keys = keys || {};
+    return keys.e ? -1 : (keys.q ? 1 : 0);
+  };
+
   F.read = function (keys) {
     keys = keys || {};
-    var up = !!(keys.q), dn = !!(keys.e);
     var lf = !!(keys.a || keys.left), rt = !!(keys.d || keys.right);
     var pu = !!(keys.w || keys.up), pd = !!(keys.s || keys.down);
-    var thr = (up && dn) ? 0 : (up ? 1 : (dn ? -1 : 0));
+    var thr = F.thrOf(keys);
     var yaw = (lf && rt) ? 0 : (lf ? 1 : (rt ? -1 : 0));
     var pit = (pu && pd) ? 0 : (pu ? 1 : (pd ? -1 : 0));
     return { thr: thr, yaw: yaw, pitch: pit };
@@ -180,19 +186,18 @@
    * ------------------------------------------------------------
    * 老板 7.5：「飞船正前方有一个上下左右坐标轴，WSAD 在对应方向上
    *   各一个力和方向，缓慢改变航迹」。
-   * 语义是**机体轴**（不是世界轴、也不是屏幕轴）：
-   *   W/S = 前/后（+ 机头 / − 机头）
-   *   A/D = 左/右（− 右轴 / + 右轴）
-   *   Q/E = 上/下（+ 机体 up / − 机体 up）
+   * v161.6（老板「加减速和 WS（爬升下降）区分，QE 为加减速」）：
+   *   Q/E = 沿**机头**加速/减速（油门）
+   *   W/S = 沿**当地径向**爬升/下降
+   *   A/D = 左右横移
    * 方向键与 WASD 同义（兼容老习惯），但一个键只进一个轴。
    * 与旧 `read()` 并存：旧模型读 thr/yaw/pitch，新模型读 axes6。
    * ============================================================ */
   F.axes6 = function (keys) {
     var k = keys || {};
-    var fwd = ((k.w ? 1 : 0) + (k.up ? 1 : 0)) - ((k.s ? 1 : 0) + (k.down ? 1 : 0));
+    var fwd = F.thrOf(k);
     var rgt = ((k.d ? 1 : 0) + (k.right ? 1 : 0)) - ((k.a ? 1 : 0) + (k.left ? 1 : 0));
-    var upv = (k.q ? 1 : 0) - (k.e ? 1 : 0);
-    /* 相反键同时按下 → 该轴归零（不玩"谁后按谁赢"，松手顺序不该影响结果） */
+    var upv = ((k.w ? 1 : 0) + (k.up ? 1 : 0)) - ((k.s ? 1 : 0) + (k.down ? 1 : 0));
     if (fwd > 1) fwd = 1; else if (fwd < -1) fwd = -1;
     if (rgt > 1) rgt = 1; else if (rgt < -1) rgt = -1;
     if (upv > 1) upv = 1; else if (upv < -1) upv = -1;

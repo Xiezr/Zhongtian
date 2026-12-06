@@ -48,7 +48,7 @@ import './ui.js';
      *   （记到元素上，不猜 block/flex —— 飞行面板本来该隐藏时也不会被强行点亮）。
      * ============================================================ */
     try {
-      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud', 'sys-labels', 'ship-chip', 'weapon-hud'];
+      var _mapOnlyIds = ['alt-ruler', 'alt-hud', 'fly-hud', 'sys-labels', 'ship-chip', 'weapon-hud', 'map-minimap'];
       for (var _mi = 0; _mi < _mapOnlyIds.length; _mi++) {
         var _mel = document.getElementById(_mapOnlyIds[_mi]);
         if (!_mel) continue;
@@ -243,9 +243,9 @@ import './ui.js';
     var slotGuide = '';
     if (cap > 0 && usedIn >= cap) {
       var zxgLv15 = GAME.buildingLevel(city, 'zhaoxianguan') || 0;
-      var zxgCap15 = GAME.buildCapOf(city, 'zhaoxianguan');
+      var zxgCap15 = GAME.buildCapOf(city, 'zhaoxianguan', GAME.buildPieceOf(city, 'zhaoxianguan'));
       var govLv15 = GAME.buildingLevel(city, 'guanfu') || 0;
-      var govCap15 = GAME.buildCapOf(city, 'guanfu');
+      var govCap15 = GAME.buildCapOf(city, 'guanfu', GAME.buildPieceOf(city, 'guanfu'));
       if (zxgLv15 < zxgCap15) {
         slotGuide = '升英雄枢纽至 Lv' + (zxgLv15 + 1) + ' 可添 1 席';
       } else if (govLv15 < govCap15) {
@@ -642,7 +642,7 @@ import './ui.js';
     var cap = GAME.genSlotsOf(c);
     var used = GAME.generalsIn(c).length;
     var mTier137 = GAME.masteryTierOf ? GAME.masteryTierOf(c, 'zhaoxianguan') : 0;   /* v89.137：三档 */
-    var maxLv = GAME.buildCapOf(c, 'zhaoxianguan');           /* v54：名城上限更高 */
+    var maxLv = GAME.buildCapOf(c, 'zhaoxianguan', GAME.buildPieceOf(c, 'zhaoxianguan'));           /* v54：名城上限更高 */
     var full = used >= cap;
     var zIdx = -1;
     (c.cells || []).forEach(function (x, i) {
@@ -1188,9 +1188,10 @@ import './ui.js';
       h += '<div style="font-size:var(--fs-cap);line-height:1.7;margin-bottom:6px;'
         + 'padding-bottom:6px;border-bottom:1px dashed var(--wood-light);">';
       if (vs) {
-        h += '<span style="color:var(--gold-light);">🏘 还有 <b>' + vs.alive + '</b> 处村社 · 约 '
+        h += '<span style="color:var(--gold-light);">🏘 已探明 <b>' + vs.alive + '</b> 处村社 · 约 '
           + U.numText(vs.pop, 0) + ' 人活着</span>'
           + (vs.dead ? ('　<span style="color:var(--text-dim);">已空 ' + vs.dead + ' 处</span>') : '')
+          + (vs.unknown ? ('　<span style="color:var(--text-dim);">另有 ' + vs.unknown + ' 处未探明</span>') : '')
           + '<br>';
       }
       if (rn) {
@@ -1441,6 +1442,67 @@ import './ui.js';
     return p + '%';
   };
 
+  /* ============================================================
+   * v161.22 世界档案（老板「锁世界观」）
+   * ------------------------------------------------------------
+   * 只读正典；数据在 DATA.WORLD。目的：让六区/族群/守门者/星系/选择
+   * 在游戏里可查，而不是只躺在 docs。无强制任务、无解锁条件。
+   * ============================================================ */
+  ui.worldHTML = function () {
+    var W = (GAME.DATA && GAME.DATA.WORLD) || null;
+    if (!W) return '<div class="panel"><div class="ui-title">世界档案</div><div class="ui-sub">暂无正典数据。</div></div>';
+    var h = '<div class="panel">';
+    h += '<div class="ui-title">' + U.escape(W.title || '世界档案') + '</div>';
+    h += '<div class="ui-sub" style="margin:4px 0 10px;">' + U.escape(W.tagline || '') + '</div>';
+    h += '<div class="mk-lbl" style="margin:8px 0;line-height:1.7;">' + U.escape(W.tone || '') + '</div>';
+    h += '<div class="ui-sub" style="margin:10px 0 4px;">世界法则</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.premise || []).forEach(function (x) { h += '· ' + U.escape(x) + '<br>'; });
+    (W.truth || []).forEach(function (x) { h += '· ' + U.escape(x) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">族群</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.factions || []).forEach(function (f) { h += '<b>' + U.escape(f.name) + '</b>（' + U.escape(f.role) + '） — ' + U.escape(f.creed) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">主星六区 / 守门者</div>';
+    (W.regions || []).forEach(function (r) {
+      h += '<div class="panel" style="margin:6px 0;padding:8px 10px;">'
+        + '<b>' + U.escape(r.name) + '</b>　<span class="mk-lbl">' + U.escape(r.biome) + '</span><br>'
+        + '<span class="mk-lbl">群落：' + U.escape(r.creatures) + '　守门者：<b>' + U.escape(r.boss) + '</b></span><br>'
+        + '<span class="mk-lbl">' + U.escape(r.desc) + '</span></div>';
+    });
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">星系</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.planets || []).forEach(function (p) { h += '<b>' + U.escape(p.name) + '</b> · ' + U.escape(p.role) + ' — ' + U.escape(p.goal) + '（' + U.escape(p.warden) + '）<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">主线（可选发现）</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.chapters || []).forEach(function (x, i) { h += (i + 1) + '. ' + U.escape(x) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">最终选择</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.choices || []).forEach(function (c) { h += '<b>' + U.escape(c.name) + '</b> — ' + U.escape(c.desc) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">设计坐标</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.references || []).forEach(function (x) { h += '· ' + U.escape(x) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">科幻巨构</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.megastructures || []).forEach(function (m) { h += '<b>' + U.escape(m.name) + '</b> — ' + U.escape(m.desc) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">探索装置</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.devices || []).forEach(function (m) { h += '<b>' + U.escape(m.name) + '</b> — ' + U.escape(m.desc) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">太空航行事件</div><div class="mk-lbl" style="line-height:1.7;">';
+    (W.spaceEvents || []).forEach(function (e) { h += '<b>' + U.escape(e.name) + '</b> — ' + U.escape(e.desc) + '<br>'; });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:14px 0 4px;">建筑/设施档案</div><div class="mk-lbl" style="line-height:1.7;">';
+    var _pl = GAME.place && GAME.place.list ? GAME.place.list() : [];
+    _pl.forEach(function (it) {
+      if (!it || !it.desc) return;
+      h += '<b>' + U.escape(it.name || it.id) + '</b> — ' + U.escape(it.desc)
+        + (it.lore ? ('<br><span class="ui-sub">' + U.escape(it.lore) + '</span>') : '') + '<br>';
+    });
+    h += '</div>';
+    h += '<div class="ui-sub" style="margin:12px 0 0;">正典文档：docs/世界观与主线-正典-v1.md</div>';
+    h += '</div>';
+    return h;
+  };
+
   ui.renderView = function (v) {
     ui.syncTheme();   /* v39：主题落点（幂等） */
     var box = $('#view-container');
@@ -1477,6 +1539,7 @@ import './ui.js';
     else if (v === 'bag') box.innerHTML = ui.bagHTML();
     /* v89.194（老板 S3）：收藏（陈列馆）—— 与游商 / 背包并列的整页视图 */
     else if (v === 'collection') box.innerHTML = ui.collectHTML();
+    else if (v === 'world') box.innerHTML = ui.worldHTML();
     else if (v === 'reports') box.innerHTML = ui.reportsHTML();
     else if (v === 'settings') box.innerHTML = ui.settingsHTML();
     /* v29（需求 5）：自动化独立成菜单（自动升级 / 研究 / 出征） */

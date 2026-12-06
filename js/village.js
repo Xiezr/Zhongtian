@@ -173,7 +173,10 @@
       if (rec.dead) dead++;
       else { alive++; pop += Math.max(0, Math.round(rec.pop)); }
     }
-    return { known: known, alive: alive, dead: dead, pop: pop };
+    /* v160.6：总数/未探明也返回 —— 行政页不能把“还没探明”显示成“世界是空的”。 */
+    var total = list.length;
+    return { total: total, known: known, unknown: Math.max(0, total - known),
+      alive: alive, dead: dead, pop: pop };
   };
 
   /* 最近的我方城（征召的人往哪送） */

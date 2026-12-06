@@ -102,12 +102,16 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       /* v20：弹窗内翻页 —— 重绘**弹窗**而非中央视图 */
       case 'mpage': ui.setModalPage(el.dataset.key, Number(el.dataset.n)); break;
       case 'city-3d': {
+        /* 2026-12-05（老板）：入口已退役 —— 城内独立 scene3d 3D 不再从 UI 触发，
+           全面采用地图实体 3D。case 保留兼容探针/回退调用，删 UI 不删出口。 */
         /* v140：城内 3D 俯瞰（读同一份 city 数据，不改任何字段） */
         var _r3d = (GAME.scene3d && GAME.scene3d.openCity) ? GAME.scene3d.openCity() : null;
         if (!_r3d || !_r3d.ok) toast((_r3d && _r3d.msg) || '打不开 3D 视图');
         break;
       }
       case 'city-enter-3d': {
+        /* 2026-12-05（老板）：旧 scene3d 城内 3D 入口已退役（UI 不再给按钮）；
+           地图实体 3D 走 `district-enter`。case 保留兼容旧探针/回退。 */
         /* v142：地图 → 城市面板 → **直接落到 3D 街区**。
            为什么不复用 city-enter 再让玩家点右下角：那是两步，而且第二步在
            2D 棋盘右下角，第一次玩根本看不见。这里仍是"进入城市"那条路
@@ -126,6 +130,8 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
         break;
       }
       case 'district-enter': {
+        /* 2026-12-05（老板）：**城市 3D 的唯一入口** —— 地图实体 3D（同一坐标系街区）。
+           旧 scene3d 的 city-3d / city-enter-3d 均已从 UI 撤下。 */
         /* v158.2（P2 大世界）：同一坐标系走进街区 —— 不切场景、不读盘。
            与上面的 city-enter-3d 并存：那条是旧 scene3d 独立 renderer，本条不动它。 */
         var deId = el.dataset.city, deC = GAME.cityById(deId);
@@ -830,6 +836,12 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       /* ⛔ v156.35：`case 'map-goto'` 随「前往」按钮一起退役（老板：球系坐标输入组已无用）。 */
       case 'map-center': ui.mapCenter(); break;
       case 'map-mycity': ui.mapMyCity(); break;             /* v89.192（老板 1）：回本城 */
+      case 'map-beacon': {
+        var _bcr = (GAME.map3d && GAME.map3d.toggleBeacon) ? GAME.map3d.toggleBeacon() : { ok: false, msg: '地图未就绪' };
+        if (!_bcr.ok && GAME.ui && GAME.ui.toast) GAME.ui.toast(_bcr.msg || '无法标定');
+        if (ui.renderMapCanvas) ui.renderMapCanvas();
+        break;
+      }
       case 'map-capital': ui.mapCapitalCity(); break;   /* v90.99：母星专属，别星地图断开 */
       case 'open-inn': ui.openInn(); break;
       case 'open-forge': ui.openForge(); break;
@@ -990,7 +1002,10 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       case 'confirm-build': GAME.doBuild(GAME.slotKey(el.dataset.idx), el.dataset.build); break;
       /* v147（D 期）：建造前的 3D 预览（不占格、不扣费）。
          点击委托取的是**最近的 data-action**（内层按钮），所以不会误触卡片的 confirm-build。 */
-      case 'bld-preview': ui.openBuildPreview(el.dataset.build, Number(el.dataset.lvl) || 1); break;
+      case 'bld-preview':
+        /* 2026-12-05（老板）：建造预览「进 3D 看一眼」已退役（UI 小眼睛撤下）；
+           case 保留兼容旧探针/回退。 */
+        ui.openBuildPreview(el.dataset.build, 1); break;   /* v161.60：旧探针兼容；不再读未发射的 data-lvl */
       /* v149（实机自检）：侧栏「新手一条」→ 去那一页（做完那一步提示自动消失） */
       case 'hint-go': {
         var _hv = el.dataset.view || 'map';
@@ -1808,6 +1823,16 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
           ? GAME.place.rotate(+_kR[0], +_kR[1], 45)
           : { ok: false, msg: '这条是老存档的记录，先拆掉重放即可。' };
         ui.toast(_rotR.ok ? ('已转向 ' + _rotR.yaw + '°') : _rotR.msg);
+        if (ui.renderMapCanvas) ui.renderMapCanvas();
+        ui.openPlacePanel();
+        break;
+      }
+      case 'place-up': {
+        var _kU = String(el.getAttribute('data-key') || '').split(',');
+        var _upR = (_kU.length === 2 && GAME.place.upgrade)
+          ? GAME.place.upgrade(+_kU[0], +_kU[1])
+          : { ok: false, msg: '这条是老存档的记录，先拆掉重放即可。' };
+        ui.toast(_upR.ok ? ('已升级到 Lv' + _upR.lv) : _upR.msg);
         if (ui.renderMapCanvas) ui.renderMapCanvas();
         ui.openPlacePanel();
         break;
@@ -4196,12 +4221,12 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       /* ⛔ v158.70：翻滚随 Q/E 让位退役（Q/E 已是油门）——
          "翻滚"这一行不再列出，避免说明书编一套、代码跑另一套。 */
       /* v158.70（老板「将加减速和 WS 区分开：Q 加速、E 减速」）：
-         油门与方向各占一组键，**不许重叠**。W/S/方向键在飞行态不响应。 */
-      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '加速 / 减速（档位脉冲 1/2/3/5）' },
-      { s: '空中', k: 'A D · ← →', c: ['KeyA', 'KeyD'], t: '转向（满舵 ≈36°/s，有惯性）' },
-      /* v158.73 规则变更（老板「WS 是上下……不是高度上下，而是飞行方向朝向」）：
-         W/S 从"不响应"改成**机头俯仰**通道 —— 抬头就爬升、低头就俯冲。 */
-      { s: '空中', k: 'W S · ↑ ↓', c: [], t: '抬头 / 低头（改机头朝向，高度随之升降）；松手 1.6s 缓慢回平' },
+         油门与方向各占一组键，**不许重叠**。 */
+      { s: '空中', k: 'Q / E', c: ['KeyQ', 'KeyE'], t: '主推进：沿机头加速 / 减速（过质心，E 优先）' },
+      { s: '空中', k: 'A D · ← →', c: ['KeyA', 'KeyD'], t: '左右横移 / 转向（有惯性）' },
+      /* v161.6（老板「加减速和 WS（爬升下降）区分，QE 为加减速」）：
+         Q/E 沿机头油门；W/S 机头俯仰（不是电梯升降）；A/D 转向。 */
+      { s: '空中', k: 'W S · ↑ ↓', c: [], t: '机头上下力：推/拉机头产生俯仰力矩（不是电梯升降）' },
       { s: '空中', k: '姿态', c: [], t: '近地面自动贴合地形走势；速度稳定后进入**定高定速巡航**' },
       { s: '空中', k: 'R', c: ['KeyR'], t: '起降：低空进入着陆程序 / 已登机则升空' },
       { s: '空中', k: 'F', c: [], t: '飞行中不响应（先落地再下机）' },
@@ -4270,7 +4295,9 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
         var _Mfb = GAME.map3d;
         var _tnF = (e.target && e.target.tagName) || '';
         if (_Mfb && _Mfb.flyBoard
-            && _tnF !== 'BUTTON' && _tnF !== 'A' && _tnF !== 'INPUT' && _tnF !== 'TEXTAREA') {
+            /* v161.78：按钮/链接焦点不再吞 F —— 点过「飞行器/回本城」后焦点留在按钮上，
+               物理 F 的 e.target 是 BUTTON，旧条件把登机整个挡掉（老板「始终登不上」根因）。 */
+            && _tnF !== 'INPUT' && _tnF !== 'TEXTAREA') {
           var _fst = _Mfb._fly || {};
           var _did = false;
           /* 人在地面（不在机上）→ 登机；已登机未起飞 → 下机。
@@ -4280,10 +4307,18 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
              active 现在只表示"在操纵"，落地停稳后立刻是 false（但人还在驾驶位）。
                landed（刚落地）/ boarded（已登机未起飞）→ F = 下机
                dock（已下机、机停在地上）             → F = 登机 */
-          if (_fst.phase === 'landed' || _fst.phase === 'boarded') {
+          /* v161.51：以"人在不在机上"为准，不再用 landed/dock 猜。
+             landed 可能是人已下机、也可能是刚落地没下机；只有 inVehicle 是事实。 */
+          /* ⛔ 2026-12-05 修「落地后按 F 下不来」：`inVehicle()` **不含 landed**
+             （它只表示"在操纵/被冻结"，落地停稳后 active=false），
+             于是刚落地时 F 被分派成 flyBoard —— 又登一次机，要按两次 F 才出得来。
+             "人在不在机上"的正解是 `_onShipNow()`：landed/boarded/active 都算。 */
+          var _onShipF = _Mfb._onShipNow ? !!_Mfb._onShipNow()
+            : !!(_Mfb.inVehicle && _Mfb.inVehicle());
+          if (_onShipF) {
             _did = !!(_Mfb.flyExit && _Mfb.flyExit());   /* 下机 */
-          } else if (!_fst.active) {
-            _did = !!_Mfb.flyBoard();            /* 登机 */
+          } else {
+            _did = !!_Mfb.flyBoard();                    /* 登机 */
           }
           if (_did) { e.preventDefault(); return; }
         }
@@ -4409,7 +4444,12 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
         if (_avCode === 'KeyE' && (_mkAv.FOLLOW || _mkAv._surf) && !e.shiftKey) {
           var _near = _mkAv.nearestInteractable && _mkAv.nearestInteractable();
           if (_near) {
-            if (_mkAv.openCellPanel) _mkAv.openCellPanel(_near.ci);
+            /* 2026-12-06：渡口 → 乘船（快速旅行），其余仍开原地块面板 */
+            if (_near.kind === 'port' && _mkAv.takeFerry) {
+              _mkAv.takeFerry(_near.ci);
+            } else if (_mkAv.openCellPanel) {
+              _mkAv.openCellPanel(_near.ci);
+            }
             _mkAv._interactHintSig = '';              /* 面板关掉后要能重新亮提示 */
             if (ui.renderInteractHint) ui.renderInteractHint(null);
           }

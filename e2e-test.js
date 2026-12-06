@@ -38,6 +38,15 @@ function check(name, cond, extra) {
   else { FAIL++; console.log('  ❌ ' + name + (extra ? '  [' + extra + ']' : '')); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* v161.0：并发门禁下固定 sleep 不够 —— 改成轮询到条件成立（有上限）。 */
+const waitFor = async (fn, ms = 900, step = 30) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { if (fn()) return true; } catch (e) { }
+    await sleep(step);
+  }
+  try { return !!fn(); } catch (e) { return false; }
+};
 
 function makeCtx() {
   const noop = () => {};
@@ -2392,6 +2401,9 @@ async function runTests(dom, URL) {
     if (w23) {
       const r23 = G.march.dispatch({ kind: 'wild', ci: w23.ci }, 'raid', { buxingji: 20000 }, g23.id);
       check('出发后进入行军队列', !!r23.ok && G.state.marches.length === 1, r23.msg);
+      /* v161.0：这趟行军只有 ~2 秒；并发/等待会让它在 UI 断言前真抵达。
+         先把 totalTime 冻结成一个远大于测试窗口的值，UI 查完再由召回/推进收尾。 */
+      if (G.state.marches[0]) G.state.marches[0].totalTime = 999999;
       G.refreshAll();          // 真实界面里 doExpConfirm 出发后同样会 refreshAll
       await sleep(100);
 
@@ -2919,7 +2931,7 @@ async function runTests(dom, URL) {
      故**点击时**现读待治数，而不是硬编码 777。 */
   const healExpect21 = (s21_v21.woundedArmy && s21_v21.woundedArmy.buxingji) || 0;
   const armyAtHeal21 = (c21_v21.army.buxingji || 0);
-  if (healBtn21_v21) { click(healBtn21_v21); await sleep(160); }
+  if (healBtn21_v21) { click(healBtn21_v21); await waitFor(() => s21_v21.wounded === 0, 1200); }
   check('治疗伤兵后兵员入城且伤兵归零',
     s21_v21.wounded === 0 && (c21_v21.army.buxingji || 0) === armyAtHeal21 + healExpect21,
     armyAtHeal21 + ' + ' + healExpect21 + ' → ' + (c21_v21.army.buxingji || 0));
@@ -9552,31 +9564,78 @@ console.log('\n--- §180. 拆械与 live 滚动（v89.180） ---');
       + ' hint=' + ((_hintObj && _hintObj.text) || '无').slice(0, 24)
       + ' tut=' + _tutTxt.slice(0, 24));
 
-    /* 建造候选：小眼睛可点 → 预览不崩（无 WebGL 时走兜底） */
+    /* 2026-12-05（老板）：城内独立 3D / 「进 3D 看一眼」预览退役，
+       建造候选里不应再出现小眼睛；3D 城市统一走地图实体 3D。 */
     var _c149 = G.currentCity(), _idx149 = -1;
     (_c149.cells || []).forEach(function (x, i) { if (_idx149 < 0 && !x.build && !x.official) _idx149 = i; });
     G.ui.openBuildModal(_idx149);
     await sleep(120);
     var _eye = document.querySelector('.bld-eye');
-    check('e2e-v149④ 建造卡片上有小眼睛', !!_eye, _eye ? _eye.textContent : 'none');
-    if (_eye) {
-      _eye.click();
-      await sleep(200);
-      /* ⚠️ 页面脚本的错误由本文件顶部的 onerror 收集器统计（ERRORS），
-         这里只验"点了之后场景层真的起来了" —— 不是断言一个不存在的变量。 */
-      check('e2e-v149⑤ 点小眼睛不白屏（场景层真的起来，或弹了静态兜底）', (function () {
-        var lay = document.getElementById('scene-layer');
-        var modal = document.getElementById('modal-root');
-        return !!(lay && lay.style.display === 'block') || !!(modal && modal.innerHTML.length > 200);
-      })(), (function () {
-        var lay = document.getElementById('scene-layer');
-        var modal = document.getElementById('modal-root');
-        return 'layer=' + (lay ? (lay.style.display || 'none') : 'none') + ' modal=' + (modal ? modal.innerHTML.length : 0);
-      })());
-    }
+    check('e2e-v149④ 建造卡片上的 3D 预览小眼睛已退役', !_eye, _eye ? ('still: ' + _eye.textContent) : 'absent');
     G.ui.closeAllModals();
   } catch (e149) {
     check('e2e-v149 链路异常（不应发生）', false, String(e149 && e149.message));
+  }
+
+  /* ============================================================
+   * e2e-b1 登机验收（2026-12-06）
+   * ------------------------------------------------------------
+   * 血泪教训：只测 `M.flyBoard()` 永远绿，实机点过 UI 后焦点在 BUTTON，
+   * 旧 F handler 把 BUTTON 当“正在操作界面”直接吞掉。这里必须走真实键盘事件，
+   * 且 target 是**聚焦的按钮**。
+   * ============================================================ */
+  console.log('\n--- e2e-b1 登机验收（真实键盘 target）---');
+  try {
+    const M = G.map3d;
+    check('e2e-b1① map3d 登机/下机/判定出口齐备',
+      !!(M && M.flyBoard && M.flyExit && M.boardReadinessOf && M.FLY_CORE),
+      M ? ('FLY_CORE=' + M.FLY_CORE + ' screenY=' + M.FLY_SCREEN_Y) : 'no map3d');
+    if (M) {
+      const btn = document.querySelector('[data-view="map"]') || document.querySelector('button');
+      let hit = 0;
+      const oldBoard = M.flyBoard;
+      M.flyBoard = function () { hit++; return true; };
+      try {
+        if (btn) {
+          btn.focus();
+          btn.dispatchEvent(new window.KeyboardEvent('keydown', { code: 'KeyF', key: 'f', bubbles: true, cancelable: true }));
+          btn.dispatchEvent(new window.KeyboardEvent('keyup', { code: 'KeyF', key: 'f', bubbles: true, cancelable: true }));
+        }
+      } finally { M.flyBoard = oldBoard; if (btn) btn.blur(); }
+      check('e2e-b1② 焦点在 BUTTON 上按 F 仍能进入登机分支（不被 UI target 吞掉）', hit > 0,
+        'target=' + (btn ? btn.textContent.trim().slice(0, 12) : 'none') + ' hits=' + hit);
+
+      check('e2e-b1③ 飞行器屏幕位置锁定 0.75（下 1/4）', M.FLY_SCREEN_Y === 0.75,
+        'FLY_SCREEN_Y=' + M.FLY_SCREEN_Y);
+
+      const f = M._fly;
+      if (f) {
+        const old = { phase: f.phase, active: f.active, agl: f.agl };
+        try {
+          f.phase = 'cruise'; f.active = true; f.agl = 120;
+          const r = M.flyExit();
+          check('e2e-b1④ 高空巡航 F 拒绝下机（必须先 R 降落）', r === false,
+            'agl=120 flyExit=' + r);
+        } finally { f.phase = old.phase; f.active = old.active; f.agl = old.agl; }
+      } else {
+        skip('e2e-b1④ 高空巡航 F 拒绝下机', '无 _fly');
+      }
+
+      /* 更新是否真被使用：index.html 的 ?v= 必须等于 bundle.hash 的源码头。
+         这条专抓「改了源码/重建包，但页面还在跑旧 URL」的缓存事故。 */
+      try {
+        const _idx = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
+        const _bh = fs.readFileSync(path.join(DIR, 'js', 'bundle.hash'), 'utf8').trim().split(String.fromCharCode(10))[0];
+        const _mv = /bundle-core\.js\?v=([0-9a-f]{8})/.exec(_idx);
+        check('e2e-b1⑤ 页面 ?v= 与 bundle.hash 源码头一致（更新确实被使用）',
+          !!(_mv && _bh && _bh.slice(0, 8) === _mv[1]),
+          'index=' + (_mv ? _mv[1] : 'none') + ' hash=' + (_bh || 'none').slice(0, 8));
+      } catch (eBv) {
+        check('e2e-b1⑤ 页面 ?v= 与 bundle.hash 一致', false, String(eBv && eBv.message));
+      }
+    }
+  } catch (eb1) {
+    check('e2e-b1 链路异常（不应发生）', false, String(eb1 && eb1.message));
   }
 
   return finish();

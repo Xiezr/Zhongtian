@@ -1,0 +1,21 @@
+'use strict';
+const { chromium } = require('playwright-core');
+const EXE = 'C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe';
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const b = await chromium.launch({ executablePath: EXE, headless: true, args: ['--allow-file-access-from-files'] });
+  const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+  const errs = []; p.on('pageerror', e => errs.push(String(e.message).slice(0, 300)));
+  p.on('console', m => { if (m.type() === 'error') errs.push('C:' + m.text().slice(0, 200)); });
+  await p.goto('file:///E:/Deepseekdb/.workbuddy/tools/proto/city-demo.html');
+  await sleep(1800);
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/city-demo-bird.png' });
+  await p.click('#b-square'); await sleep(600);
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/city-demo-square.png' });
+  await p.click('#b-street'); await sleep(600);
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/city-demo-street.png' });
+  await p.click('#b-label'); await p.click('#b-bird'); await sleep(600);
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/city-demo-labels.png' });
+  console.log(JSON.stringify({ errs, shots: ['city-demo-bird.png', 'city-demo-square.png', 'city-demo-street.png', 'city-demo-labels.png'] }, null, 1));
+  await b.close();
+})();

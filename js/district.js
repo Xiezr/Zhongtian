@@ -25,6 +25,7 @@
   D.keys = {};                      /* W/A/S/D 街区态按键；不入档 */
   D.pos = { x: 0, z: 0 };
   D.yaw = 0;
+  D.camYaw = 0;                     /* 步行相机朝向：固定，不随人物转身 */
   D.plan = null;
   D.frame = null;
   D.root = null;
@@ -127,11 +128,13 @@
    *   · 渐显/渐隐白拿（材质进 D._mats，tick 里统一推 opacity）；
    *   · 退出时随 clearRoot 整组消失，不留幽灵。
    *
-   * 尺寸：方块人原型高 1.21，×1.42 ≈ 1.72 米真人 —— 与 NPC 1.3 米、
-   * 民房 2.5 米同一把尺子（v158.7 老板「大地图人物比城市还大」的教训：
-   * 别拿球面的 scale 直接套到街区里）。
+   * 尺寸（2026-12-05 老板「人再做小1倍，让世界大一倍」；
+   *   2026-12-06「1m = 调整后的 5m」）：
+   *   方块人原型高 1.21，按 `DATA.HUMAN_SCALE` 推到真人 1.72m 的同一比例。
+   *   单源 = `DATA.HUMAN_SCALE`；map3d 相机/速度读同一值。
    * ============================================================ */
-  D.AVATAR_SCALE = 1.42;
+  var _avatarHuman = (G.DATA && G.DATA.HUMAN_SCALE) || 1;
+  D.AVATAR_SCALE = (1.72 * _avatarHuman) / 1.21;
   function buildAvatar(root) {
     D.avatar = null;
     if (!root || typeof THREE === 'undefined') return false;
@@ -303,6 +306,7 @@
     D.frame = fr;
     D.pos = { x: plan.spawn.x, z: plan.spawn.z };
     D.yaw = p.yaw || 0;
+    D.camYaw = D.yaw;
     D.keys = {};
     D.t = 0;
     D.phase = 'in';
@@ -381,22 +385,43 @@
     var op = Math.max(0, Math.min(1, D.t));
     for (var i = 0; i < D._mats.length; i++) D._mats[i].opacity = op;
     /* v158.17：主角每帧跟位（只挪不重建）。载具态收起来，走路时摆腿。 */
-    syncAvatar(dt, !!(D.keys && (D.keys.w || D.keys.s)) && !(G.vehicle && G.vehicle.mounted));
+    syncAvatar(dt, !!(D.keys && (D.keys.w || D.keys.a || D.keys.s || D.keys.d)) && !(G.vehicle && G.vehicle.mounted));
     return { done: false, t: D.t, phase: D.phase };
   };
 
-  /** 街区局部行走：分轴推进，撞墙贴墙滑；坐标只在 D.pos 里，不碰 _avatar。 */
+  /** 街区局部行走：八方向移动（WASD 都是位移），分轴推进，撞墙贴墙滑；
+      坐标只在 D.pos 里，不碰 _avatar。
+      2026-12-05（老板「人物卡住了，走不动」）：旧版 A/D 只转身、位移 0，
+      与地面键位表「W A S D 走动」和表面八方向手感不一致 —— 按 A/D 看起来就是卡死。
+      现在四个方向都是位移（斜向归一化），朝向跟随移动方向；
+      输入按**固定屏幕基**（相机朝向 `D.camYaw`）算：W=屏幕上方、D=屏幕右方，
+      相机不随人物转身（与地面键位表「屏幕方向，与镜头无关」一致）。 */
   D.step = function (dt, keys) {
     if (!D.active || !D.plan) return null;
     dt = Math.max(D.STEP_MIN, Math.min(D.STEP_MAX, dt || 1 / 60));
     var M = G.map3d;
-    var turn = ((keys && keys.d) ? 1 : 0) - ((keys && keys.a) ? 1 : 0);
-    var move = ((keys && keys.w) ? 1 : 0) - ((keys && keys.s) ? 1 : 0);
-    /* v158.19（老板「走的好像老年痴呆一样」）：与大世界同一把尺 —— 1.8 → 3.0 rad/s（约 0.52s 转 90°）。 */
-    if (turn) D.yaw += turn * 3.0 * dt;
-    var step = move * ((M && M.WALK_SPEED) || 4.5) * dt;
-    var dx = Math.sin(D.yaw) * step, dz = -Math.cos(D.yaw) * step;
-    var b = D.plan.bounds, r = (M && M.CAPSULE_R) || 0.3;
+    var mx = ((keys && keys.d) ? 1 : 0) - ((keys && keys.a) ? 1 : 0);
+    var my = ((keys && keys.w) ? 1 : 0) - ((keys && keys.s) ? 1 : 0);
+    var hasIn = (mx !== 0 || my !== 0);
+    var step = 0, dx = 0, dz = 0;
+    if (hasIn) {
+      var il = Math.sqrt(mx * mx + my * my);
+      mx /= il; my /= il;
+      step = ((M && M.WALK_SPEED) || 4.5) * dt;
+      var cy = D.camYaw || 0;
+      var fx = Math.sin(cy), fz = -Math.cos(cy);       /* 屏幕前方 */
+      var rx = Math.cos(cy), rz = Math.sin(cy);        /* 屏幕右方 */
+      dx = (fx * my + rx * mx) * step;
+      dz = (fz * my + rz * mx) * step;
+      /* 人物朝向对齐移动方向（相机不动，与 map3d.stepAvatar 同一时间常数）。 */
+      var tgt = Math.atan2(dx, -dz), dyaw = tgt - D.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      D.yaw += dyaw * (1 - Math.exp(-dt / ((M && M.YAW_TAU) || 0.06)));
+    }
+    var b = D.plan.bounds;
+    var _hsStep = (G.DATA && G.DATA.HUMAN_SCALE) || 1;
+    var r = ((M && M.CAPSULE_R) || 0.3) * _hsStep;
     var nx = Math.max(b.x0, Math.min(b.x1, D.pos.x + dx));
     if (!D.hitSolid(D.plan, nx, D.pos.z, r)) D.pos.x = nx;
     var nz = Math.max(b.z0, Math.min(b.z1, D.pos.z + dz));
@@ -421,11 +446,16 @@
     if (!D.active) return null;
     var M = G.map3d, cam = M && M._cam;
     if (!cam || !D.frame || typeof THREE === 'undefined') return null;
-    var fr = D.frame, rise = ((M.FOLLOW_DIST || 6) * Math.tan((M.FOLLOW_PITCH || 15) * Math.PI / 180));
-    var fx = Math.sin(D.yaw), fz = -Math.cos(D.yaw);
+    var fr = D.frame;
+    var _hs = (G.DATA && G.DATA.HUMAN_SCALE) || 1;
+    var _fd = (M.FOLLOW_DIST || 6) * _hs;
+    var rise = _fd * Math.tan((M.FOLLOW_PITCH || 15) * Math.PI / 180);
+    /* 步行：相机固定屏幕朝向（人物可原地转身，镜头不甩）；载具：跟车头。 */
+    var vy = (G.vehicle && G.vehicle.mounted) ? D.yaw : (D.camYaw || 0);
+    var fx = Math.sin(vy), fz = -Math.cos(vy);
     var px = D.pos.x, pz = D.pos.z;
-    var eye = 1.7;
-    var camL = [px - fx * (M.FOLLOW_DIST || 6), eye + rise, pz - fz * (M.FOLLOW_DIST || 6)];
+    var eye = 1.7 * _hs;
+    var camL = [px - fx * _fd, eye + rise, pz - fz * _fd];
     var lookL = [px, eye, pz];
     var camW = D.world(fr, camL[0], camL[1], camL[2]);
     var lookW = D.world(fr, lookL[0], lookL[1], lookL[2]);

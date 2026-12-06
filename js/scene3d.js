@@ -1253,6 +1253,14 @@
   var player = null, nodeList = [], propRoot = null, waterMesh = null;
   var openId = null, ctx = null, lastT = 0, rafId = 0;
   var nearNode = null, keys = {}, targetPt = null;
+  /* 2026-12-05：城内 3D 建造模式（2D 面板 → 3D 闭环的交互层）
+     · cityBuildMode：点格子 = 选格开旧建筑面板，不再走过去；
+     · lastCityPlan：cityPlan(c) 的最近一份（世界坐标 → 格下标只此一个来源）；
+     · cityProgress：在建工程的脚手架 + 悬浮进度条。 */
+  var cityBuildMode = false, lastCityPlan = null, citySelMesh = null, cityProgress = [];
+  /* 围墙不在 city.cells 里（环城槽），单独一份可点列表 —— 只给建造模式用，
+     不混进 nodeList（否则走路模式的 E/寻路会把它当成普通交互物）。 */
+  var cityWallHits = [];
   /* 正交视口高度（世界单位）。
      ⚠️ 26 的时候实测"所有东西都很小"：2 米高的断墙在 880px 高的屏上只有 68px，
      读起来像俯瞰沙盘而不是"我站在废墟里"。17.5 更接近星露谷那种"人占屏高 1/6"的比例。 */
@@ -2661,7 +2669,17 @@
   function onKeyDown(e) {
     if (!openId) return;
     var k = e.key;
-    if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); S.close(); return; }
+    if (k === 'Escape') {
+      /* 建造模式先退模式，再关场景 —— 不然一次 Esc 把整座城关掉，容易误触。 */
+      if (openId === 'city' && cityBuildMode) {
+        e.preventDefault(); e.stopPropagation(); S.setCityBuildMode(false); return;
+      }
+      e.preventDefault(); e.stopPropagation(); S.close(); return;
+    }
+    /* 城内 B = 开/关建造模式（与 HUD 按钮同一出口） */
+    if (openId === 'city' && (k === 'b' || k === 'B')) {
+      e.preventDefault(); e.stopPropagation(); S.cityToggleBuild(); return;
+    }
     if (k === 'e' || k === 'E' || k === 'Enter') { e.preventDefault(); e.stopPropagation(); S.interact(); return; }
     /* 海面尺度大，走起来要有"跑"（Shift）—— 只记状态，不抢默认行为 */
     if (k === 'Shift') { keys['Shift'] = true; return; }
@@ -2679,6 +2697,44 @@
        （旧版直接 raycast，"想转镜头"会被当成"想跑过去"，人一拖就乱走。） */
     if (seaView) {
       seaDrag = { x: ev.clientX, y: ev.clientY, moved: 0 };
+      return;
+    }
+    /* ============================================================
+     * 2026-12-05：城内 3D 建造模式
+     * ------------------------------------------------------------
+     * 点建筑/空地 = 选中这一格并打开**旧建筑面板**（openBuildModal），
+     * 不再走过去。命中判定两级：先 raycast 建筑 node（idx 直接给），
+     * 没命中就投到 y=0 地面，用 cityPlan 的同一套格距反算 (col,row)。
+     * 建造/升级/拆除仍全在旧面板里完成 —— 3D 只换交互层，不写第二本账。
+     * ============================================================ */
+    if (openId === 'city' && cityBuildMode) {
+      if (ev.button != null && ev.button !== 0) return;   /* 右键留给相机，不抢 */
+      var rB = cvs.getBoundingClientRect();
+      var nxB = ((ev.clientX - rB.left) / rB.width) * 2 - 1;
+      var nyB = -((ev.clientY - rB.top) / rB.height) * 2 + 1;
+      var rayB = new THREE.Raycaster();
+      rayB.setFromCamera({ x: nxB, y: nyB }, cam);
+      /* 围墙先判：它在格子区外圈，raycast 地面反算会落空；命中就开环城槽面板 */
+      if (cityWallHits.length) {
+        var hitsW = rayB.intersectObjects(cityWallHits, true);
+        if (hitsW.length) { S.openCityWall(); return; }
+      }
+      var idxB = -1;
+      var hitsB = rayB.intersectObjects(nodeList, true);
+      if (hitsB.length) {
+        var tB = hitsB[0].object;
+        while (tB && !tB.userData.node) tB = tB.parent;
+        if (tB && tB.userData.node && tB.userData.node.idx != null
+          && tB.userData.node.idx >= 0 && tB.userData.node.idx < 900) {
+          idxB = tB.userData.node.idx;
+        }
+      }
+      if (idxB < 0) {
+        var planeB = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        var ptB = new THREE.Vector3();
+        if (rayB.ray.intersectPlane(planeB, ptB)) idxB = cityCellAt(ptB.x, ptB.z);
+      }
+      if (idxB >= 0) S.openCityCell(idxB);
       return;
     }
     var r = cvs.getBoundingClientRect();
@@ -2827,6 +2883,8 @@
     animWorld(now);
     /* v143.2：行人巡逻（城内场景才有；night 隐藏是 stepNpcs 内部判的） */
     if (cityView) stepNpcs(dt, now);
+    /* 2026-12-05：在建工程的悬浮进度条 —— 只读队列，不写任何状态 */
+    if (cityView) updateCityProgress();
     updateCamera(dt);
     if (waterMesh) {
       var pos = waterMesh.geometry.attributes.position;
@@ -3067,25 +3125,38 @@
       + 'padding:7px 16px;border-radius:6px;background:rgba(10,12,16,.86);border:1px solid '
       + (nd ? 'var(--gold-light)' : 'var(--line)') + ';color:' + (nd ? 'var(--gold-light)' : 'var(--text-dim)')
       + ';font-size:var(--fs-body);white-space:nowrap;">'
-      + (nd ? ('<b>[E]</b> ' + U.escape(nd.label || '动手') + '　<span style="opacity:.7;font-size:var(--fs-cap);">'
-        + U.escape(nd.hint || '') + '</span>')
-        : (openId === 'pv' ? '预览不会改变任何东西 —— 关掉它再决定建不建' : '走到发光的东西旁边，才能动手'))
+      + (openId === 'city' && cityBuildMode
+        ? '建造模式：点空地建造 · 点建筑升级/拆除 · B / Esc 退出'
+        : (nd ? ('<b>[E]</b> ' + U.escape(nd.label || '动手') + '　<span style="opacity:.7;font-size:var(--fs-cap);">'
+          + U.escape(nd.hint || '') + '</span>')
+          : (openId === 'pv' ? '预览不会改变任何东西 —— 关掉它再决定建不建' : '走到发光的东西旁边，才能动手')))
       + '</div>'
       + '<div style="position:absolute;left:14px;bottom:14px;font-size:var(--fs-cap);color:var(--text-dim);">'
       + (openId === 'city'
-        ? 'WASD / 方向键 逛街　·　点地面走过去　·　走出城门回野外'
+        ? (cityBuildMode
+          ? '建造模式　·　点格子选格　·　B / Esc 退出'
+          : 'WASD / 方向键 逛街　·　点地面走过去　·　按 B 进入建造模式　·　走出城门回野外')
         : (openId === 'pv'
           ? '这是预览（不占格、不扣费）·　Esc 返回建造面板'
           : (seaView
             ? 'WASD 走动（Shift 跑）　·　拖动鼠标看四周　·　滚轮远近　·　点水面走过去'
             : 'WASD / 方向键 走动　·　点地面走过去　·　点发光处自动靠近')))
       + '</div>'
-      + '<div style="position:absolute;right:14px;bottom:14px;pointer-events:auto;">'
+      + '<div style="position:absolute;right:14px;bottom:14px;pointer-events:auto;display:flex;gap:8px;">'
+      + (openId === 'city'
+        ? '<button data-scene="build-toggle" style="padding:6px 14px;border-radius:5px;cursor:pointer;'
+          + 'background:' + (cityBuildMode ? 'rgba(127,209,139,.18)' : '#1a1e25') + ';border:1px solid '
+          + (cityBuildMode ? 'var(--green-ok)' : 'var(--line)') + ';color:'
+          + (cityBuildMode ? 'var(--green-ok)' : 'var(--text)') + ';font-size:var(--fs-cap);">'
+          + (cityBuildMode ? '✅ 退出建造' : '🏗 建造模式') + '</button>'
+        : '')
       + '<button data-scene="close" style="padding:6px 14px;border-radius:5px;cursor:pointer;'
       + 'background:#1a1e25;border:1px solid var(--line);color:var(--text);font-size:var(--fs-cap);">'
       + '离开（Esc）</button></div>';
     layer.appendChild(ui);
     ui.addEventListener('click', function (e) {
+      var bt = e.target.closest('[data-scene="build-toggle"]');
+      if (bt) { S.cityToggleBuild(); return; }
       var b = e.target.closest('[data-scene="close"]');
       if (b) S.close();
     });
@@ -3198,7 +3269,8 @@
       var col = idx % COLS, row = Math.floor(idx / COLS);
       var x = (col - (COLS - 1) / 2) * T;
       var z = (row - (ROWS - 1) / 2) * T;
-      var it = { idx: idx, col: col, row: row, x: x, z: z, kind: 'empty', bid: null, lvl: 0, plaza: null };
+      var it = { idx: idx, col: col, row: row, x: x, z: z, kind: 'empty', bid: null, lvl: 0, plaza: null,
+        pending: !!(cell && cell.pending) };
       if (!cell) { it.kind = 'void'; out.cells.push(it); continue; }
       if (cell.official) {
         it.kind = (idx === govIdx) ? 'gov' : 'govPart';
@@ -3211,6 +3283,9 @@
       } else if (cell.build && cell.build.id) {
         it.kind = 'house'; it.bid = cell.build.id; it.lvl = cell.build.lvl || 1;
         solid(x, z, bw + 0.16, bw + 0.16);
+      } else if (cell.pending) {
+        /* 新建施工中：楼还没起来，但地块已被占 —— 画脚手架，不画空地广场 */
+        it.kind = 'pending'; it.bid = cell.pending.buildId; it.lvl = cell.pending.targetLevel || 1;
       } else {
         /* 空地：按格子下标决定放什么（确定性，不用随机流，免得和建筑抖动抢） */
         var hv = ((idx * 2654435761) >>> 0) % 1000 / 1000;
@@ -3241,6 +3316,195 @@
     return out;
   }
   S.cityPlan = cityPlan;
+
+  /* ============================================================
+   * 2026-12-05 · 城内 3D 建造模式（交互层）
+   * ------------------------------------------------------------
+   * 唯一坐标 = cityPlan.cells[idx]（与旧 2D 面板同一套 idx/T）；
+   * 唯一写入口 = ui.openBuildModal（建造/升级/拆除仍在旧面板）；
+   * 3D 只多做两件事：① 点格选格；② 把在建工程画成脚手架 + 进度条。
+   * 不改任何存档字段，不另开队列/经济。
+   * ============================================================ */
+  function cityCellAt(x, z) {
+    var p = lastCityPlan;
+    if (!p || !p.cols || !p.rows) return -1;
+    var col = Math.round(x / p.T + (p.cols - 1) / 2);
+    var row = Math.round(z / p.T + (p.rows - 1) / 2);
+    if (col < 0 || row < 0 || col >= p.cols || row >= p.rows) return -1;
+    return row * p.cols + col;
+  }
+  function clearCitySel() {
+    if (!citySelMesh) return;
+    if (citySelMesh.parent) citySelMesh.parent.remove(citySelMesh);
+    if (citySelMesh.geometry) citySelMesh.geometry.dispose();
+    if (citySelMesh.material) citySelMesh.material.dispose();
+    citySelMesh = null;
+  }
+  function highlightCityCell(idx) {
+    clearCitySel();
+    var p = lastCityPlan, it = p && p.cells && p.cells[idx];
+    if (!it) return;
+    /* 政务厅占 2×2：点四个 official 格里的任意一个，都高亮整座衙门 */
+    if (it.kind === 'govPart') {
+      for (var gi2 = 0; gi2 < p.cells.length; gi2++) {
+        if (p.cells[gi2].kind === 'gov') { it = p.cells[gi2]; break; }
+      }
+    }
+    var built = (it.kind === 'house' || it.kind === 'gov');
+    var mat = new THREE.MeshBasicMaterial({
+      color: built ? 0xe8c86a : 0x8fe3b0, transparent: true, opacity: 0.42, depthWrite: false
+    });
+    var size = (it.kind === 'gov' && it.gw) ? (it.gw + 0.3) : (p.T * 0.92);
+    var g = new THREE.Mesh(new THREE.BoxGeometry(size, 0.04, size), mat);
+    g.position.set(it.gx != null ? it.gx : it.x, 0.05, it.gz != null ? it.gz : it.z);
+    g.renderOrder = 8;
+    scene.add(g);
+    citySelMesh = g;
+  }
+  S.cityBuildMode = function () { return !!cityBuildMode; };
+  S.setCityBuildMode = function (on) {
+    cityBuildMode = !!on;
+    if (cityBuildMode) targetPt = null; else clearCitySel();
+    if (openId === 'city') renderHud();
+    return cityBuildMode;
+  };
+  S.cityToggleBuild = function () { return S.setCityBuildMode(!cityBuildMode); };
+  S.cityCellAt = cityCellAt;
+  /* 选中一格并打开旧建筑面板（3D 点击与 HUD 建造按钮共用这一个出口） */
+  S.openCityCell = function (idx) {
+    var c = G.currentCity ? G.currentCity() : null;
+    if (!c || !(c.cells || [])[idx]) return false;
+    highlightCityCell(idx);
+    try {
+      if (G.ui && G.ui.openBuildModal) { G.ui.openBuildModal(idx, c.id); return true; }
+    } catch (e) { }
+    return false;
+  };
+  /* 围墙（环城槽，不在 cells 里）：3D 点墙与 HUD 按钮共用 */
+  S.openCityWall = function () {
+    var c = G.currentCity ? G.currentCity() : null;
+    if (!c) return false;
+    try {
+      if (G.ui && G.ui.openBuildModal) { G.ui.openBuildModal('wall', c.id); return true; }
+    } catch (e) { }
+    return false;
+  };
+  S._cityBuildState = function () {
+    var sz = null;
+    if (citySelMesh && citySelMesh.geometry && citySelMesh.geometry.parameters) {
+      sz = [citySelMesh.geometry.parameters.width, citySelMesh.geometry.parameters.height];
+    }
+    return {
+      mode: cityBuildMode,
+      sel: citySelMesh ? citySelMesh.position.toArray() : null,
+      selSize: sz,
+      scaffolds: cityProgress.length,
+      cells: lastCityPlan ? lastCityPlan.cells.length : 0,
+      wallHits: cityWallHits.length
+    };
+  };
+  /* 镜头对准某一格（队列行 / 空地建造按钮 / 截图共用） */
+  S.cityFocus = function (idx) {
+    var p = lastCityPlan, it = p && p.cells && p.cells[idx];
+    if (!it || !player) return false;
+    var px = it.gx != null ? it.gx : it.x;
+    var pz = it.gz != null ? it.gz : it.z;
+    player.position.set(px, 0, pz + 3.4);
+    targetPt = null;
+    return true;
+  };
+  S._cityLookAt = S.cityFocus;
+  S._cityPlayerPos = function () {
+    return player ? [player.position.x, player.position.z] : null;
+  };
+  /* 探针用：城里有没有某一格的交互节点（house/gov 会进 nodeList） */
+  S._cityNodeAt = function (idx) {
+    var hit = false;
+    nodeList.forEach(function (o) {
+      if (o && o.userData && o.userData.node && o.userData.node.idx === idx) hit = true;
+    });
+    return hit;
+  };
+  S._cityHighlight = highlightCityCell;
+  S._cityNodeInfo = function (idx) {
+    var out = null;
+    nodeList.forEach(function (o) {
+      if (out || !o || !o.userData || !o.userData.node || o.userData.node.idx !== idx) return;
+      out = { pos: o.position.toArray(), visible: o.visible, kids: o.children.length };
+    });
+    return out;
+  };
+  /* 探针用：把某一格的格心投到屏幕坐标（同时用来验证"点格子"的命中） */
+  S._cityScreen = function (idx) {
+    var p = lastCityPlan, it = p && p.cells && p.cells[idx];
+    if (!it || !cam || !cvs) return null;
+    var v = new THREE.Vector3(it.x, 0.05, it.z).project(cam);
+    var r = cvs.getBoundingClientRect();
+    return {
+      x: r.left + (v.x + 1) / 2 * r.width,
+      y: r.top + (1 - v.y) / 2 * r.height,
+      ndc: { x: v.x, y: v.y, z: v.z },
+      on: v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1
+    };
+  };
+
+  /* 在建工程：脚手架（新楼没起来时的占地标记 / 升级时围住旧楼） */
+  function cityScaffold(it, overlay, wide) {
+    var grp = new THREE.Group();
+    var w = wide || (overlay ? 0.84 : 1.06);
+    var h = overlay ? 2.5 : 2.0;
+    var wood = lam(0x8a6f45), dark = lam(0x5e4a30);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (q) {
+      grp.add(mesh(new THREE.BoxGeometry(0.07, h, 0.07), wood, q[0] * w, h / 2, q[1] * w));
+    });
+    [0.55, 1.25, 1.9].forEach(function (y) {
+      if (y > h) return;
+      grp.add(mesh(new THREE.BoxGeometry(w * 2 + 0.09, 0.05, 0.05), dark, 0, y, -w));
+      grp.add(mesh(new THREE.BoxGeometry(w * 2 + 0.09, 0.05, 0.05), dark, 0, y, w));
+      grp.add(mesh(new THREE.BoxGeometry(0.05, 0.05, w * 2 + 0.09), dark, -w, y, 0));
+      grp.add(mesh(new THREE.BoxGeometry(0.05, 0.05, w * 2 + 0.09), dark, w, y, 0));
+    });
+    grp.add(mesh(new THREE.BoxGeometry(0.09, 0.09, w * 2 + 0.5), wood, 0, h + 0.12, 0));
+    grp.position.set(it.gx != null ? it.gx : it.x, 0, it.gz != null ? it.gz : it.z);
+    propRoot.add(grp);
+    return grp;
+  }
+  /* 悬浮进度条：面向相机，按队列条目实时更新 */
+  function cityProgressBar(it, y) {
+    var grp = new THREE.Group();
+    var bg = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.18),
+      new THREE.MeshBasicMaterial({ color: 0x1a1e25, transparent: true, opacity: 0.9, depthTest: false }));
+    var fill = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 0.10),
+      new THREE.MeshBasicMaterial({ color: 0x7fd18b, depthTest: false }));
+    fill.position.z = 0.01;
+    grp.add(bg); grp.add(fill);
+    grp.position.set(it.gx != null ? it.gx : it.x, y, it.gz != null ? it.gz : it.z);
+    grp.renderOrder = 9;
+    propRoot.add(grp);
+    cityProgress.push({ idx: it.idx, grp: grp, fill: fill, w: 1.66 });
+  }
+  function updateCityProgress() {
+    if (!cityProgress.length) return;
+    var s = G.state, c = G.currentCity ? G.currentCity() : null;
+    var qs = (s && s.queues && s.queues.build) || [];
+    for (var i = 0; i < cityProgress.length; i++) {
+      var p = cityProgress[i], q = null;
+      for (var j = 0; j < qs.length; j++) {
+        if (qs[j].cityId === (c && c.id) && String(qs[j].gridIndex) === String(p.idx)) { q = qs[j]; break; }
+      }
+      var pct = 0;
+      try {
+        var pr = (q && G.buildProgressOf) ? G.buildProgressOf(q) : null;
+        pct = pr ? pr.pct / 100 : 0;
+      } catch (e) { pct = 0; }
+      if (!(pct >= 0)) pct = 0;
+      if (pct > 1) pct = 1;
+      p.fill.scale.x = Math.max(0.001, pct);
+      p.fill.position.x = -(p.w * (1 - pct)) / 2;
+      p.grp.lookAt(cam.position);
+      p.grp.visible = pct < 1;
+    }
+  }
 
   /* ============================================================
    * v143.2 · 城内行人计划（**纯数据 · 无 THREE 依赖**）
@@ -3474,6 +3738,11 @@
     /* 几何真值来自 cityPlan（碰撞、门洞、活动范围都在那一份里算好）。
        这里只负责"照着画"，不再自己算坐标 —— 各算一份就是两本账。 */
     var plan = cityPlan(c);
+    /* 建造模式与在建可视化：每次重搭场景都以最新 cityPlan 为准 */
+    lastCityPlan = plan;
+    cityProgress = [];
+    cityWallHits = [];
+    clearCitySel();
     var COLS = plan.cols, ROWS = plan.rows, W = plan.W, D = plan.D;
     var R = rng(7788);
     citySolids = plan.solids;
@@ -3761,6 +4030,12 @@
       var it = plan.cells[ci2];
       if (it.kind === 'void') continue;
       var x = it.x, z = it.z;
+      /* 新建施工中：楼还没起来 —— 脚手架 + 悬浮进度条就是这一格的"在建" */
+      if (it.kind === 'pending') {
+        cityScaffold(it, false);
+        cityProgressBar(it, 2.5);
+        continue;
+      }
       /* 政务厅占 4 格：只有 lead 那一格画，其余三格跳过 */
       if (it.kind === 'govPart') continue;
       if (it.kind === 'gov') {
@@ -3812,9 +4087,14 @@
         gov.position.set(it.gx, 0, it.gz);
         gov.userData.node = { info: true, idx: it.idx, label: '政务厅 Lv' + glv, bid: 'guanfu', lvl: glv, cat: 'gov' };
         propRoot.add(gov); nodeList.push(gov);
+        if (it.pending) { cityScaffold(it, true, 1.5); cityProgressBar(it, 4.0); }
         continue;
       }
-      if (it.kind === 'house') house(it.bid, it.lvl, x, z, it.idx);
+      if (it.kind === 'house') {
+        house(it.bid, it.lvl, x, z, it.idx);
+        /* 升级施工中：房子照常画，外面围一圈脚手架 + 进度条 */
+        if (it.pending) { cityScaffold(it, true); cityProgressBar(it, 3.4); }
+      }
       else if (it.plaza) plazaPiece(x, z, it.plaza, it.idx + 3000);
       else {
         /* 什么都不放的空地：给一点碎石，别让格子里空得像没加载 */
@@ -3848,7 +4128,10 @@
       wallSeg((hw + gateHalf) / 2, hd, hw - gateHalf, 0.5);               /* 南 · 右 */
       wallSeg(-hw, 0, 0.5, D + CITY_PAD * 2);                            /* 西 */
       wallSeg(hw, 0, 0.5, D + CITY_PAD * 2);                             /* 东 */
+      /* 环城槽的 3D 命中体：只给建造模式用（不混进 nodeList） */
+      wl.userData.node = { wall: true, idx: 'wall', label: '围墙 Lv' + (c.wall.build.lvl || 1) };
       propRoot.add(wl);
+      cityWallHits.push(wl);
     }
 
     /* 城门：立在墙的缺口里（不是墙前面）。
@@ -4106,6 +4389,8 @@
     ensure();
     /* 'city' 不是一张静态配置，而是**照当前城的数据现搭**（城内 3D 原型） */
     if (sceneId === 'city') {
+      /* 从别的场景进来：默认回到"逛街"；HUD 的签名重搭（_wasCity=true）保持当前模式 */
+      var _wasCity = (openId === 'city');
       openId = 'city';
       ctx = ctxIn || {};
       layer.style.display = 'block';
@@ -4115,6 +4400,7 @@
       scene.add(propRoot);
       var okc = buildCityScene();
       if (!okc) { openId = null; layer.style.display = 'none'; return { ok: false, msg: '现在没有城' }; }
+      if (!_wasCity) cityBuildMode = false;
       applyPhase();          /* v143：进城就按当前时辰点亮（天会黑） */
       renderHud();
       lastT = performance.now();
@@ -4175,6 +4461,12 @@
 
   S.close = function () {
     if (!openId) return { ok: false };
+    /* 建造模式的临时状态随场景回收；不动存档 */
+    cityBuildMode = false;
+    clearCitySel();
+    cityProgress = [];
+    cityWallHits = [];
+    lastCityPlan = null;
     /* v143：结算过的正式局，退出落点是地块界面（玩家从那儿点按钮进来的）。
        先取出再走后面的清场 —— ctx 会被下一次 open 重置。 */
     var exitTo = (ctx && ctx.exitTo) || null;

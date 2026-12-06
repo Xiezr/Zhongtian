@@ -56,7 +56,9 @@
     tree: {
       id: 'tree', name: '大树', tag: 'plant', w: 1.0, h: 3.0,
       desc: '一棵能遮阴的树。风一吹，树冠会跟着摆。',
+      lore: '旧世的行道树，灰潮后自己学会了在锈土里扎根；树皮里偶尔能刮出旧年的年轮。',
       cost: { wood: 2 },
+      econ: { prod: { wood: 0.6 }, upkeep: { gold: 0.02 } },
       geo: { parts: [
         { k: 'cyl', r: 0.11, h: 1.30, y: 0.65, c: 0x6b4a2f },
         { k: 'cone', r: 0.62, h: 1.20, y: 1.70, c: 0x3f7a3c },
@@ -67,7 +69,9 @@
     bush: {
       id: 'bush', name: '灌木', tag: 'plant', w: 0.7, h: 0.9,
       desc: '低矮的一丛，能结野果。放在路边不挡道。',
+      lore: '旧世绿化带里最常见的耐旱灌木。果子酸得皱眉，但幸存者会拿它煮水。',
       cost: { wood: 1 },
+      econ: { prod: { grain: 0.15 } },
       geo: { parts: [
         { k: 'sphere', r: 0.34, y: 0.30, c: 0x3e6f38 },
         { k: 'sphere', r: 0.24, y: 0.42, x: 0.18, c: 0x4a7f40 },
@@ -77,7 +81,9 @@
     pond: {
       id: 'pond', name: '鱼塘', tag: 'water', w: 1.1, h: 0.5,
       desc: '挖出来的一汪水。能养鱼，也能当景看。',
+      lore: '旧世社区水景的残留。水底沉着半块铭牌，写着“请不要投喂”。',
       cost: { stone: 6 },
+      econ: { prod: { grain: 0.8 } },
       geo: { parts: [
         { k: 'box', w: 1.15, h: 0.12, d: 1.15, y: 0.06, c: 0x8a8577 },
         { k: 'box', w: 1.00, h: 0.06, d: 1.00, y: 0.14, c: 0x3d7fa8 },
@@ -87,6 +93,7 @@
     fence: {
       id: 'fence', name: '矮栏', tag: 'def', w: 1.0, h: 1.0,
       desc: '一圈矮木栏。划出院子、拦一拦牲口。',
+      lore: '旧世小区围栏的拆解重装。栏杆上还留着褪色的反光条，夜里会亮一下。',
       cost: { wood: 3 },
       geo: { parts: [
         { k: 'box', w: 0.10, h: 0.95, d: 0.10, x: -0.45, y: 0.48, c: 0x6b4a2f },
@@ -96,9 +103,11 @@
       ] }
     },
     hut: {
-      id: 'hut', name: '木屋', tag: 'live', w: 1.0, h: 1.8,
+      id: 'hut', kit: 'hut', name: '木屋', tag: 'live', w: 1.0, h: 1.8,
       desc: '一间能住人的小木屋。得建在平整的台地上（山地先整平）。',
+      lore: '灰岗最早的一批安置屋。墙板来自旧世广告牌，背面还留着半个洗衣粉商标。',
       cost: { wood: 12, stone: 4 },
+      econ: { prod: { gold: 1.0 }, upkeep: { grain: 0.2 } },
       geo: { parts: [
         { k: 'box', w: 0.86, h: 0.72, d: 0.86, y: 0.36, c: 0x8a6a45 },
         { k: 'cone', r: 0.72, h: 0.62, y: 1.03, c: 0x7a4a34 },
@@ -108,6 +117,7 @@
     cairn: {
       id: 'cairn', name: '石堆', tag: 'decor', w: 0.9, h: 1.1,
       desc: '几块垒起来的石头。路过的人会加一块，所以它只会越长越高。',
+      lore: '灰潮后的路标习俗：每块石头代表一个还活着的人。没人敢数。',
       cost: { stone: 2 },
       geo: { parts: [
         { k: 'box', w: 0.90, h: 0.30, d: 0.90, y: 0.15, c: 0x8a8577 },
@@ -119,6 +129,7 @@
     totem: {
       id: 'totem', name: '图腾柱', tag: 'decor', w: 0.8, h: 2.2,
       desc: '一根刻满眼睛的柱子。没人记得它最初刻的是谁。',
+      lore: '旧世社区艺术节的遗留。眼睛原本是彩绘的，灰潮把颜色磨成了骨头白。',
       cost: { wood: 6 },
       geo: { parts: [
         { k: 'cyl', r: 0.34, h: 0.18, y: 0.09, c: 0x6b5f4e },
@@ -128,9 +139,11 @@
       ] }
     },
     watchtower: {
-      id: 'watchtower', name: '望塔', tag: 'sight', w: 1.1, h: 3.0,
+      id: 'watchtower', kit: 'watchtower', name: '望塔', tag: 'sight', w: 1.1, h: 3.0,
       desc: '四根柱子撑起一个平台。站上去能多看两格 —— 前提是它还没塌。',
+      lore: '旧世消防瞭望塔的民间仿制版。塔顶刻着历任守望者的名字，最后一行是“别学我”。',
       cost: { wood: 14, stone: 4 },
+      econ: { upkeep: { gold: 0.15 } },
       geo: { parts: [
         { k: 'cyl', r: 0.14, h: 2.20, y: 1.10, c: 0x6d5c48, x: -0.32, z: -0.32 },
         { k: 'cyl', r: 0.14, h: 2.20, y: 1.10, c: 0x6d5c48, x: 0.32, z: -0.32 },
@@ -143,6 +156,7 @@
     banner: {
       id: 'banner', name: '旗标', tag: 'mark', w: 0.7, h: 2.4,
       desc: '一面布。它不挡风，也不挡人，只告诉别人"这儿有人来过"。',
+      lore: '布面裁自旧世广告旗。风大的时候，能看见背面印着半句“欢迎回家”。',
       cost: { wood: 3, cloth: 2 },
       geo: { parts: [
         { k: 'cyl', r: 0.07, h: 2.20, y: 1.10, c: 0x5f5140 },
@@ -152,7 +166,9 @@
     brazier: {
       id: 'brazier', name: '火盆', tag: 'light', w: 0.8, h: 1.0,
       desc: '夜里能照出一圈光。也照出你不想看见的东西。',
+      lore: '旧世工地照明灯的土法改版。灯罩上有一道焊痕，是某任城主亲手补的。',
       cost: { stone: 3, wood: 2 },
+      econ: { upkeep: { wood: 0.03 } },
       geo: { parts: [
         { k: 'cyl', r: 0.16, h: 0.44, y: 0.22, c: 0x5b544a },
         { k: 'cyl', r: 0.38, h: 0.24, y: 0.56, c: 0x6d6357 },
@@ -160,8 +176,9 @@
       ] }
     },
     crate: {
-      id: 'crate', name: '补给箱', tag: 'store', w: 0.9, h: 0.8,
+      id: 'crate', name: '补给箱', tag: 'store', w: 0.9, h: 0.8, asset: 'crate',
       desc: '钉死的木箱。里面是什么取决于你最后一次补给还剩什么。',
+      lore: '旧世物流的标准化周转箱。箱侧二维码早糊了，偶尔还能扫出一段停运通知。',
       cost: { wood: 5 },
       geo: { parts: [
         { k: 'box', w: 0.86, h: 0.66, d: 0.86, y: 0.33, c: 0x7a6448 },
@@ -171,6 +188,7 @@
     palisade: {
       id: 'palisade', name: '木栅', tag: 'def', w: 1.1, h: 1.6,
       desc: '削尖的木桩围一圈。挡不住大军，但能让狼多想两秒。',
+      lore: '灰岗最早的外围防线。桩底埋着旧世路牌的金属杆，挖出来还能卖。',
       cost: { wood: 8 },
       geo: { parts: [
         { k: 'box', w: 1.05, h: 0.14, d: 0.18, y: 0.72, c: 0x6f5c45 },
@@ -183,7 +201,9 @@
     shrine: {
       id: 'shrine', name: '神龛', tag: 'relic', w: 1.0, h: 1.8,
       desc: '供着没人叫得出名字的东西。香火断了很久，石头还在。',
+      lore: '供桌下压着旧世社区中心的门牌。没人知道为什么供它，但没人敢拆。',
       cost: { stone: 8 },
+      econ: { prod: { gold: 0.25 }, upkeep: { grain: 0.05 } },
       geo: { parts: [
         { k: 'box', w: 1.00, h: 0.22, d: 1.00, y: 0.11, c: 0x6a6559 },
         { k: 'box', w: 0.72, h: 1.00, d: 0.72, y: 0.72, c: 0x827b6c },
@@ -195,7 +215,9 @@
     pontoon: {
       id: 'pontoon', name: '浮台', tag: 'water', ground: 'water', w: 1.3, h: 0.5,
       desc: '几只空桶扎成的台子。踩上去晃，但能站人、能堆货。',
+      lore: '旧世码头浮桥的应急替代。桶身印着不同公司的标志，像一套没人集的邮票。',
       cost: { wood: 10 },
+      econ: { prod: { grain: 0.2 } },
       geo: { parts: [
         { k: 'box', w: 1.30, h: 0.20, d: 1.00, y: 0.06, c: 0x8a7355 },
         { k: 'cyl', r: 0.20, h: 0.92, y: 0.02, c: 0x6f5c45, x: -0.40, z: -0.30, rx: 90 },
@@ -207,7 +229,9 @@
     boat: {
       id: 'boat', name: '小舟', tag: 'water', ground: 'water', w: 0.9, h: 0.6,
       desc: '一条只能坐两个人的船。它去不了远海，但足够过一条河。',
+      lore: '旧世公园脚踏船的骨架。船底刻着两个名字，被水泡得只剩姓氏。',
       cost: { wood: 8 },
+      econ: { prod: { grain: 0.3 }, upkeep: { wood: 0.02 } },
       geo: { parts: [
         { k: 'box', w: 0.42, h: 0.26, d: 0.90, y: 0.10, c: 0x7a6244 },
         { k: 'box', w: 0.20, h: 0.30, d: 0.86, y: 0.26, c: 0x6b5439 },
@@ -217,13 +241,73 @@
     pier: {
       id: 'pier', name: '栈桥', tag: 'water', ground: 'coast', w: 1.2, h: 0.6,
       desc: '从岸边伸出去的几块板。有它，船才知道该停在哪。',
+      lore: '旧世渡口的残桩重建。桩上系着的旧缆绳还没烂，摸上去像一段晒干的蛇。',
       cost: { wood: 12, stone: 4 },
+      econ: { prod: { grain: 0.2 }, upkeep: { wood: 0.02 } },
       geo: { parts: [
         { k: 'box', w: 0.70, h: 0.14, d: 1.20, y: 0.28, c: 0x8a7355 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: -0.22, z: 0.40 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: 0.22, z: 0.40 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: -0.22, z: -0.40 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: 0.22, z: -0.40 }
+      ] }
+    },
+    /* ---- v161.12 生产链 + 道路 ---- */
+    waystone: {
+      id: 'waystone', name: '路碑', tag: 'mark', w: 0.4, h: 1.6, asset: 'waystone',
+      desc: '一块立在路边的石碑，给后来的人指个方向。',
+      lore: '旧世公路里程碑的仿制。碑背刻着“离旧都 0 km”的旧字，没人知道是谁改的。',
+      cost: { stone: 2 },
+      geo: { parts: [
+        { k: 'box', w: 0.28, h: 1.55, d: 0.24, y: 0.78, c: 0x8a8577 }
+      ] }
+    },
+    road: {
+      id: 'road', name: '土路', tag: 'road', road: 1, w: 1.0, h: 0.12,
+      desc: '压实的土路。把建筑接回城，产出 +25%；一格一格铺，断头路不算通。',
+      lore: '旧世路网的第一层。路基里混着碎砖和骨料，走上去会有很轻的碎响。',
+      cost: { stone: 1 },
+      geo: { parts: [
+        { k: 'box', w: 1.0, h: 0.07, d: 1.0, y: 0.035, c: 0x8a7a5f },
+        { k: 'box', w: 0.82, h: 0.02, d: 0.15, y: 0.075, c: 0x6f624c }
+      ] }
+    },
+    quarry: {
+      id: 'quarry', kit: 'quarry', name: '采石场', tag: 'mine', w: 1.2, h: 0.8,
+      desc: '凿开的石坑。每天出石料，是冶炼链的第一环。',
+      lore: '旧世建材场的采石面。坑壁上留着切割机的弧痕，像一圈圈没写完的年轮。',
+      cost: { wood: 8, stone: 4 },
+      econ: { prod: { stone: 0.8 } },
+      geo: { parts: [
+        { k: 'box', w: 1.15, h: 0.18, d: 1.15, y: 0.09, c: 0x8f8778 },
+        { k: 'box', w: 0.72, h: 0.22, d: 0.72, y: 0.20, c: 0x5c574d },
+        { k: 'box', w: 0.28, h: 0.42, d: 0.28, x: -0.38, z: 0.28, y: 0.28, c: 0x9b9384 },
+        { k: 'box', w: 0.22, h: 0.30, d: 0.22, x: 0.36, z: -0.30, y: 0.24, c: 0x777063 }
+      ] }
+    },
+    smelter: {
+      id: 'smelter', kit: 'smelter', name: '冶炼炉', tag: 'craft', w: 1.0, h: 2.4,
+      desc: '把石料和木头烧成废钢。吃石 1、木 0.5 / 日，出铁 0.5 / 日。',
+      lore: '旧世市政供暖锅炉的改造版。炉门内侧铸着厂家铭牌，还能读出“冬季保供”四个字。',
+      cost: { wood: 12, stone: 12 },
+      econ: { input: { stone: 1.0, wood: 0.5 }, prod: { iron: 0.5 } },
+      geo: { parts: [
+        { k: 'box', w: 0.92, h: 0.78, d: 0.92, y: 0.39, c: 0x6f6455 },
+        { k: 'cyl', r: 0.20, h: 0.72, y: 1.35, c: 0x5b5247 },
+        { k: 'cone', r: 0.24, h: 0.36, y: 1.90, c: 0x8a5c3b },
+        { k: 'box', w: 0.30, h: 0.18, d: 0.06, y: 0.28, z: 0.47, c: 0xff7a2a }
+      ] }
+    },
+    workshop: {
+      id: 'workshop', kit: 'workshop', name: '工坊', tag: 'craft', w: 1.1, h: 1.6,
+      desc: '把木料和废钢做成能卖钱的东西。吃木 0.6、铁 0.3 / 日，出旧币 2 / 日。',
+      lore: '旧世维修车间的骨架。墙上挂着一块没写完的排班表，最后一个名字被灰潮抹掉了。',
+      cost: { wood: 20, stone: 10, iron: 4 },
+      econ: { input: { wood: 0.6, iron: 0.3 }, prod: { gold: 2.0 } },
+      geo: { parts: [
+        { k: 'box', w: 1.02, h: 0.70, d: 1.02, y: 0.35, c: 0x8a6a45 },
+        { k: 'cone', r: 0.82, h: 0.52, y: 0.96, c: 0x6f4a34 },
+        { k: 'box', w: 0.28, h: 0.32, d: 0.06, y: 0.16, z: 0.53, c: 0x4a3020 }
       ] }
     }
   };
@@ -264,7 +348,12 @@
     bush: { g: 'land', slopeMax: 9.0 },        /* 灌木最不挑地 */
     pond: { g: 'flat', slopeMax: 2.5 },        /* 水面必须端平，不然一边高一边低 */
     fence: { g: 'land', slopeMax: 6.0 },       /* 栅栏顺着坡走 */
-    hut: { g: 'flat', slopeMax: 2.2 }          /* 屋子最挑地：整平过的台地正好 */
+    hut: { g: 'flat', slopeMax: 2.2 },         /* 屋子最挑地：整平过的台地正好 */
+    waystone: { g: 'land', slopeMax: 12.0 },
+    road: { g: 'land', slopeMax: 9.0 },        /* 路能顺着坡爬 */
+    quarry: { g: 'land', slopeMax: 6.0 },
+    smelter: { g: 'flat', slopeMax: 2.5 },
+    workshop: { g: 'flat', slopeMax: 2.5 }
   };
   (function () {
     for (var k in GROUND) {
@@ -282,6 +371,73 @@
     return out;
   };
   PL.item = function (id) { return (id && ITEMS[id]) || null; };
+
+  /* ============================================================
+   * v161.45 城市/工坊模块 kit（老板「城市模块 kit」）
+   * ------------------------------------------------------------
+   * 不再每栋写死一整组 geo；按模块组合：地基/墙/屋顶/烟囱/管线/堆场/破损件。
+   * map3d.makeProp 有 item.kit 时优先走这里，rec.lv/rec.t 提供等级/种子变化。
+   * ============================================================ */
+  var _KIT = {
+    foundation: [ { k: 'box', w: 1.02, h: 0.10, d: 1.02, y: 0.05, c: 0x6b6255 } ],
+    wall: function (c) { return [
+      { k: 'box', w: 0.86, h: 0.62, d: 0.78, y: 0.36, c: c || 0x8a7a5f },
+      { k: 'box', w: 0.14, h: 0.30, d: 0.04, y: 0.18, z: 0.40, c: 0x4a3a2a }
+    ]; },
+    flatRoof: function (c) { return [ { k: 'box', w: 0.96, h: 0.10, d: 0.88, y: 0.72, c: c || 0x6e5e49 } ]; },
+    gableRoof: function (c) { return [ { k: 'cone', r: 0.72, h: 0.52, y: 0.82, c: c || 0x7a4a34 } ]; },
+    chimney: function (h, c) { return [ { k: 'cyl', r: 0.12, h: h || 0.9, y: 0.48 + (h || 0.9) / 2, c: c || 0x5d554a } ]; },
+    tank: [ { k: 'cyl', r: 0.24, h: 0.46, y: 0.36, c: 0x6f6a5e } ],
+    pipe: [ { k: 'cyl', r: 0.07, h: 1.15, y: 0.42, rx: 90, c: 0x5b544a } ],
+    crates: [ { k: 'box', w: 0.30, h: 0.26, d: 0.30, x: 0.45, y: 0.14, z: -0.36, c: 0x7a6448 } ],
+    rubble: [ { k: 'box', w: 0.16, h: 0.10, d: 0.16, x: -0.46, y: 0.05, z: 0.44, c: 0x6f6a5e, rx: 22 } ],
+    sign: [ { k: 'box', w: 0.30, h: 0.18, d: 0.04, y: 0.60, z: 0.42, c: 0x9a6a3a } ],
+    legs: [ { k: 'box', w: 0.08, h: 1.05, d: 0.08, x: -0.30, y: 0.52, z: -0.30, c: 0x6b5a45 },
+      { k: 'box', w: 0.08, h: 1.05, d: 0.08, x: 0.30, y: 0.52, z: 0.30, c: 0x6b5a45 } ]
+  };
+  PL.KIT = _KIT;
+  PL.kitParts = function (kind, item, rec) {
+    var lv = Math.max(1, Math.min(5, (rec && rec.lv) | 0 || 1));
+    var seed = ((rec && rec.t) | 0) || (item && (item.name || '').length) || 7;
+    var r = function (n) { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed >>> 0) % n; };
+    var wallC = [0x8a7a5f, 0x7d6a52, 0x74695b][r(3)];
+    var roofC = [0x7a4a34, 0x6e5e49, 0x8a5a3a][r(3)];
+    function mul(parts, k, dy) { return parts.map(function (p) { var q = {}; for (var x in p) q[x] = p[x]; q.h = (q.h || 0.1) * k; q.y = (q.y || 0) + (dy || 0); return q; }); }
+    if (kind === 'hut') {
+      var a = _KIT.foundation.concat(_KIT.wall(wallC));
+      a = a.concat(r(2) ? _KIT.gableRoof(roofC) : _KIT.flatRoof(roofC));
+      if (r(3) === 0) a = a.concat(_KIT.rubble);
+      return a;
+    }
+    if (kind === 'smelter') {
+      var b = _KIT.foundation.concat(_KIT.wall(0x74695b));
+      b.push({ k: 'cyl', r: 0.20, h: 0.72, y: 1.08, c: 0x5d554a });
+      b.push({ k: 'cyl', r: 0.22, h: 0.36, y: 1.58, c: 0x8a5c3b });
+      b.push({ k: 'box', w: 0.30, h: 0.18, d: 0.06, y: 0.28, z: 0.44, c: 0xff7a2a });
+      if (lv >= 3) b = b.concat(_KIT.pipe);
+      return b;
+    }
+    if (kind === 'workshop') {
+      var c = _KIT.foundation.concat(_KIT.wall(0x7d6a52)).concat(_KIT.flatRoof(roofC));
+      c = c.concat(_KIT.crates).concat(_KIT.sign);
+      if (lv >= 3) c.push({ k: 'box', w: 0.24, h: 0.55, d: 0.24, x: -0.42, y: 0.28, c: 0x6e6a63 });
+      return c;
+    }
+    if (kind === 'quarry') {
+      var d = [{ k: 'box', w: 1.15, h: 0.18, d: 1.15, y: 0.09, c: 0x8f8778 },
+        { k: 'box', w: 0.72, h: 0.22, d: 0.72, y: 0.20, c: 0x5c574d }];
+      d.push({ k: 'box', w: 0.28, h: 0.42, d: 0.28, x: -0.38, z: 0.28, y: 0.28, c: 0x9b9384 });
+      d.push({ k: 'box', w: 0.22, h: 0.30, d: 0.22, x: 0.36, z: -0.30, y: 0.24, c: 0x777063 });
+      return d;
+    }
+    if (kind === 'watchtower') {
+      return _KIT.legs.concat([
+        { k: 'box', w: 0.96, h: 0.10, d: 0.96, y: 1.08, c: 0x7d6a52 },
+        { k: 'cone', r: 0.60, h: 0.46, y: 1.36, c: 0x8a5c3b }
+      ]);
+    }
+    return null;
+  };
 
   /* 让别处也能走 DATA 这把尺（将来目录搬进 data.js 时不用改调用方）。 */
   if (GAME.DATA) GAME.DATA.PLACEABLES = ITEMS;
@@ -313,12 +469,13 @@
   PL.fire = _fire;
 
   /* 每月/每日跑一次（P1 无人调用；P2 由 growth.monthly 或主循环接上）。 */
-  PL.tick = function () {
+  PL.tick = function (gameHours) {
     var b = bucket(); if (!b) return 0;
+    if (PL.econTick) PL.econTick(gameHours);
     var n = 0;
     for (var ci in b) {
       if (!b[ci]) continue;
-      _fire('onTick', { ci: +ci, i: b[ci].i, p: b[ci] });
+      _fire('onTick', { ci: +ci, i: b[ci].i, p: b[ci], hours: +gameHours || 0 });
       n++;
     }
     return n;
@@ -358,6 +515,196 @@
   PL.all = function () { return bucket(false) || {}; };
   /* 方格键：与 GAME.terrain **同一套键**（"i,j"），一条链到底 */
   PL.keyOf = function (i, j) { return (i | 0) + ',' + (j | 0); };
+  /* v161.7 Phase 1：城外建造物的**归属** —— 最近城 + 行政半径；超出 = 前哨（无主）。
+     只读 state.cities，不写 city.cells；旧档没有 cityId 的记录按前哨处理。 */
+  PL.ADMIN_R = 30;
+  PL.adminOf = function (i, j) {
+    var st = GAME.state, best = null, bd = 1e9;
+    var cs = (st && st.cities) || [];
+    for (var k = 0; k < cs.length; k++) {
+      var c = cs[k];
+      if (!c || c.x == null || c.y == null) continue;
+      var d = Math.hypot((+c.x) - (+i), (+c.y) - (+j));
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (!best || bd > PL.ADMIN_R) return { cityId: null, pid: null, dist: best ? +bd.toFixed(1) : null, outpost: true };
+    return { cityId: best.id, pid: (GAME.pidOf ? GAME.pidOf(best) : (best.pid | 0)), dist: +bd.toFixed(1), outpost: false };
+  };
+  PL.cityNameOf = function (i, j) {
+    var a = PL.adminOf(i, j);
+    if (!a.cityId) return '前哨（无主）';
+    var c = GAME.cityById ? GAME.cityById(a.cityId) : null;
+    return c ? c.name : '前哨（无主）';
+  };
+  /* v161.8：收费/统计。目录里 cloth 不是城市资源 → 折成 wood，避免“找不到资源键”。 */
+  PL.REFUND_RATE = 0.5;
+  PL.RES_KEYS = { grain: 1, wood: 1, stone: 1, iron: 1, gold: 1, jewel: 1 };
+  PL.costOf = function (itemId) {
+    var it = PL.item(itemId), out = {};
+    if (!it || !it.cost) return out;
+    for (var k in it.cost) {
+      if (!PL.RES_KEYS[k]) continue;
+      out[k] = (out[k] || 0) + Math.max(0, Math.floor(+it.cost[k] || 0));
+    }
+    if (it.cost.cloth) out.wood = (out.wood || 0) + Math.floor(+it.cost.cloth || 0);
+    return out;
+  };
+  PL.costText = function (itemId) { return PL.costObjText(PL.costOf(itemId)); };
+  PL.costObjText = function (c) {
+    var a = [], rn = {};
+    ((GAME.DATA && GAME.DATA.RESOURCES) || []).forEach(function (r) { if (r && r.key) rn[r.key] = r.name; });
+    for (var k in (c || {})) if (c[k] > 0) a.push((rn[k] || k) + ' ' + c[k]);
+    return a.length ? a.join(' · ') : '免费';
+  };
+  PL.statsOfCity = function (cityId) {
+    var b = bucket(false), total = 0, by = {};
+    if (!b) return { total: 0, by: by };
+    for (var k in b) {
+      var r = b[k];
+      if (!r || r.cityId !== cityId) continue;
+      total++; by[r.i] = (by[r.i] || 0) + 1;
+    }
+    return { total: total, by: by };
+  };
+  /* v161.10：城外建筑经济。速率 = /游戏日；产出先付维护，付不起就停工。 */
+  PL.ECON_DAY_H = 24;
+  PL.econOf = function (itemId) { var it = PL.item(itemId); return (it && it.econ) || null; };
+  PL.econText = function (itemId) {
+    var e = PL.econOf(itemId); if (!e) return '';
+    var a = [], rn = {};
+    ((GAME.DATA && GAME.DATA.RESOURCES) || []).forEach(function (r) { if (r && r.key) rn[r.key] = r.name; });
+    for (var k in (e.prod || {})) if (e.prod[k] > 0) a.push('+' + (rn[k] || k) + ' ' + e.prod[k] + '/日');
+    for (var ki in (e.input || {})) if (e.input[ki] > 0) a.push('耗' + (rn[ki] || ki) + ' ' + e.input[ki] + '/日');
+    for (var k2 in (e.upkeep || {})) if (e.upkeep[k2] > 0) a.push('-' + (rn[k2] || k2) + ' ' + e.upkeep[k2] + '/日');
+    return a.join(' · ');
+  };
+  PL.econStats = function (cityId) {
+    var b = bucket(false), prod = {}, up = {}, inp = {}, n = 0;
+    if (!b) return { prod: prod, upkeep: up, input: inp, count: 0 };
+    for (var k in b) {
+      var r = b[k]; if (!r || r.cityId !== cityId) continue;
+      var e = PL.econOf(r.i); if (!e) continue;
+      n++;
+      var _lv = recLv(r), _ij2 = _parseKey(k), _mul2 = 1 + (PL.roadLinkedOf(_ij2[0], _ij2[1]) ? PL.ROAD_BONUS : 0);
+      inp = inp || {};
+      for (var p in (e.prod || {})) prod[p] = (prod[p] || 0) + (+e.prod[p] || 0) * _lv * _mul2;
+      for (var u in (e.upkeep || {})) up[u] = (up[u] || 0) + (+e.upkeep[u] || 0) * _lv;
+      for (var ii in (e.input || {})) inp[ii] = (inp[ii] || 0) + (+e.input[ii] || 0) * _lv;
+    }
+    return { prod: prod, upkeep: up, input: inp, count: n };
+  };
+  function recLv(p) { return Math.max(1, Math.min(PL.MAX_LV || 5, (p && p.lv) | 0 || 1)); }
+  PL.MAX_LV = 5;
+  /* v161.12：道路连通。从每座城的中心沿 road 记录 BFS；建筑八邻接一条已连路的土路 = 已通。 */
+  PL.ROAD_BONUS = 0.25;
+  var _roadVer = -1, _roadNet = null;
+  function _parseKey(k) { var a = String(k).split(','); return [ +a[0] | 0, +a[1] | 0 ]; }
+  /* v161.52：城市路网节点 —— 城市不是“路网外的一块”，围绕城心给一圈虚拟路格，
+     城外的第一条土路只要接上这一圈，整张网就连通（产出 +25% 同一判据）。 */
+  PL.cityRoadKeys = function (city) {
+    var out = {};
+    if (!city) return out;
+    var cx = Math.round(+city.x || 0), cy = Math.round(+city.y || 0);
+    var r = Math.max(3, Math.min(7, Math.ceil((+city.col || 8) * 0.65)));
+    var rr = Math.max(2, Math.min(5, Math.ceil((+city.row || 6) * 0.55)));
+    for (var dx = -r; dx <= r; dx++) for (var dy = -rr; dy <= rr; dy++) {
+      if (Math.max(Math.abs(dx) / Math.max(1, r), Math.abs(dy) / Math.max(1, rr)) >= 0.62) out[PL.keyOf(cx + dx, cy + dy)] = 1;
+    }
+    return out;
+  };
+  PL.cityRoadSet = function () {
+    var out = {}, cs = (GAME.state && GAME.state.cities) || [];
+    for (var i = 0; i < cs.length; i++) {
+      var m = PL.cityRoadKeys(cs[i]);
+      for (var k in m) out[k] = 1;
+    }
+    return out;
+  };
+  PL.roadNet = function () {
+    if (_roadVer === _ver && _roadNet) return _roadNet;
+    var b = bucket(false), roads = {}, net = {};
+    var _cityRoads = PL.cityRoadSet();
+    for (var _ck in _cityRoads) { roads[_ck] = 1; net[_ck] = 1; }
+    if (b) for (var k in b) { var it = PL.item(b[k] && b[k].i); if (it && it.road) roads[k] = 1; }
+    var q = [], seen = {};
+    function push(i, j) { var k = PL.keyOf(i, j); if (roads[k] && !seen[k]) { seen[k] = 1; net[k] = 1; q.push([i, j]); } }
+    var cities = (GAME.state && GAME.state.cities) || [];
+    for (var c = 0; c < cities.length; c++) {
+      var cx = Math.round(+cities[c].x || 0), cy = Math.round(+cities[c].y || 0);
+      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) push(cx + dx, cy + dy);
+    }
+    for (var qi = 0; qi < q.length; qi++) {
+      var p = q[qi];
+      for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+        if (!ax && !ay) continue; push(p[0] + ax, p[1] + ay);
+      }
+    }
+    _roadVer = _ver; _roadNet = { roads: roads, net: net };
+    return _roadNet;
+  };
+  PL.roadLinkedOf = function (i, j) {
+    var rn = PL.roadNet(), net = rn.net;
+    for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+      if (!ax && !ay) continue;
+      if (net[PL.keyOf(i + ax, j + ay)]) return true;
+    }
+    return false;
+  };
+  function _econTick(gameHours) {
+    var gh = +gameHours || 0;
+    if (gh <= 0) return 0;
+    var b = bucket(false); if (!b) return 0;
+    var n = 0;
+    for (var k in b) {
+      var r = b[k]; if (!r || !r.i) continue;
+      var e = PL.econOf(r.i); if (!e) continue;
+      var city = r.cityId ? (GAME.cityById ? GAME.cityById(r.cityId) : null) : null;
+      if (!city && GAME.currentCity) city = GAME.currentCity();
+      if (!city) continue;
+      r.accP = r.accP || {}; r.accU = r.accU || {}; r.accI = r.accI || {};
+      r.econFull = 0;
+      var _ij = _parseKey(k);
+      r.roadLinked = PL.roadLinkedOf(_ij[0], _ij[1]) ? 1 : 0;
+      var _outMul = 1 + (r.roadLinked ? PL.ROAD_BONUS : 0);
+      var short = false;
+      for (var u in (e.upkeep || {})) {
+        r.accU[u] = (r.accU[u] || 0) + (+e.upkeep[u] || 0) * (recLv(r)) * gh / PL.ECON_DAY_H;
+        var uw = Math.floor(r.accU[u]);
+        if (uw > 0) {
+          r.accU[u] -= uw;
+          if (u === 'gold') { if (GAME.goldOf && GAME.goldOf() < uw) short = true; else GAME.goldAdd(-uw); }
+          else if (GAME.city && GAME.city.sub && GAME.city.sub(city, u, uw) < uw) short = true;
+        }
+      }
+      r.econShort = short ? 1 : 0;
+      if (short) continue;
+      for (var ik in (e.input || {})) {
+        r.accI[ik] = (r.accI[ik] || 0) + (+e.input[ik] || 0) * (recLv(r)) * gh / PL.ECON_DAY_H;
+        var iw = Math.floor(r.accI[ik]);
+        if (iw > 0) {
+          r.accI[ik] -= iw;
+          if (ik === 'gold') { if (!GAME.goldOf || GAME.goldOf() < iw) short = true; else GAME.goldAdd(-iw); }
+          else if (GAME.city && GAME.city.sub && GAME.city.sub(city, ik, iw) < iw) short = true;
+        }
+      }
+      if (short) { r.econShort = 1; continue; }
+      for (var p in (e.prod || {})) {
+        r.accP[p] = (r.accP[p] || 0) + (+e.prod[p] || 0) * (recLv(r)) * _outMul * gh / PL.ECON_DAY_H;
+        var pw = Math.floor(r.accP[p]);
+        if (pw > 0) {
+          r.accP[p] -= pw;
+          if (p === 'gold') { if (GAME.goldAdd) GAME.goldAdd(pw); }
+          else if (GAME.addResCapped) {
+            var _rr = GAME.addResCapped(p, pw, city);
+            if (_rr && _rr.trimmed > 0) r.econFull = 1;
+          } else if (GAME.city && GAME.city.add) GAME.city.add(city, p, pw);
+        }
+      }
+      n++;
+    }
+    return n;
+  }
+  PL.econTick = _econTick;
   PL.at = function (i, j) { var b = bucket(false); return (b && b[PL.keyOf(i, j)]) || null; };
   PL.count = function () { var b = bucket(false), n = 0; if (b) for (var k in b) if (b[k]) n++; return n; };
 
@@ -488,13 +835,25 @@
     if (!chk.ok) return chk;
     opt = opt || {};
     var b = bucket(true); if (!b) return { ok: false, msg: '世界还没建好。' };
+    var _adm = PL.adminOf(i, j);
+    var _cost = PL.costOf(itemId);
+    var _payer = _adm.cityId ? (GAME.cityById ? GAME.cityById(_adm.cityId) : null) : (GAME.currentCity ? GAME.currentCity() : null);
+    var _hasCost = false; for (var _ck in _cost) if (_cost[_ck] > 0) { _hasCost = true; break; }
+    if (_payer && _hasCost) {
+      if (!GAME.canAffordIn(_payer, _cost)) {
+        return { ok: false, msg: (GAME.costLackMsg ? GAME.costLackMsg(_payer, _cost) : '') || '城市资源不足' };
+      }
+    }
     var rec = {
       i: itemId,
       y: (opt.yaw != null ? +opt.yaw : 0),
       s: (opt.scale != null ? +opt.scale : 1),
       t: Date.now(),
-      ci: (chk.terrain && chk.terrain.ci != null) ? chk.terrain.ci : -1
+      ci: (chk.terrain && chk.terrain.ci != null) ? chk.terrain.ci : -1,
+      cityId: _adm.cityId, pid: _adm.pid,
+      paid: (_payer && _hasCost) ? _cost : null
     };
+    if (_payer && _hasCost) GAME.payCostIn(_payer, _cost);
     b[PL.keyOf(i, j)] = rec;
     _fire('onPlace', { i: i, j: j, ci: rec.ci, it: itemId, p: rec });
     _ver++;
@@ -506,10 +865,53 @@
     var k = PL.keyOf(i, j);
     if (!b || !b[k]) return { ok: false, msg: '这格没东西可拆。' };
     var rec = b[k];
-    _fire('onRemove', { i: i, j: j, ci: rec.ci, it: rec.i, p: rec });
+    /* v161.8：拆除返还 50%（只退真实付过的资源；旧档没有 paid 不补退） */
+    var _ref = {};
+    if (rec.paid) {
+      var _city = rec.cityId ? (GAME.cityById ? GAME.cityById(rec.cityId) : null) : null;
+      if (!_city && GAME.currentCity) _city = GAME.currentCity();
+      if (_city && GAME.city && GAME.city.add) {
+        for (var _rk in rec.paid) {
+          var _n = Math.floor((+rec.paid[_rk] || 0) * (PL.REFUND_RATE || 0.5));
+          if (_n > 0) {
+            if (_rk === 'gold') { if (GAME.goldAdd) GAME.goldAdd(_n); }
+            else GAME.city.add(_city, _rk, _n);
+            _ref[_rk] = _n;
+          }
+        }
+      }
+    }
+    _fire('onRemove', { i: i, j: j, ci: rec.ci, it: rec.i, p: rec, refund: _ref });
     delete b[k];
     _ver++;
     return { ok: true, msg: '', rec: rec };
+  };
+
+  /* v161.11：城外建筑升级（1~5 级）；产出/维护随等级线性增长。 */
+  PL.upgradeCost = function (i, j) {
+    var b = bucket(false), k = PL.keyOf(i, j), r = b && b[k];
+    if (!r) return null;
+    var lv = recLv(r); if (lv >= (PL.MAX_LV || 5)) return null;
+    var base = PL.costOf(r.i), out = {};
+    for (var ck in base) out[ck] = Math.ceil(base[ck] * (lv + 1) * 0.8);
+    return out;
+  };
+  PL.upgrade = function (i, j) {
+    var b = bucket(false), k = PL.keyOf(i, j), r = b && b[k];
+    if (!r) return { ok: false, msg: '这格没东西可升级。' };
+    var lv = recLv(r); if (lv >= (PL.MAX_LV || 5)) return { ok: false, msg: '已满级' };
+    var cost = PL.upgradeCost(i, j) || {};
+    var city = r.cityId ? (GAME.cityById ? GAME.cityById(r.cityId) : null) : (GAME.currentCity ? GAME.currentCity() : null);
+    var has = false; for (var ck in cost) if (cost[ck] > 0) { has = true; break; }
+    if (city && has) {
+      if (!GAME.canAffordIn(city, cost)) return { ok: false, msg: (GAME.costLackMsg ? GAME.costLackMsg(city, cost) : '') || '资源不足' };
+      GAME.payCostIn(city, cost);
+      r.paid = r.paid || {}; for (var pk in cost) r.paid[pk] = (r.paid[pk] || 0) + cost[pk];
+    }
+    r.lv = lv + 1;
+    r.s = Math.round((r.s || 1) * 1.06 * 1000) / 1000;
+    _ver++;
+    return { ok: true, msg: '已升级 Lv' + r.lv, lv: r.lv, cost: cost };
   };
 
   /* 旋转：默认每次 45°。返回新的朝向（度）。 */

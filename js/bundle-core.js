@@ -1,4 +1,4 @@
-/*! Deepseekdb bundle-core — 第 1/3 包（68 个模块）
+/*! Deepseekdb bundle-core — 第 1/3 包（72 个模块）
  *  由 .workbuddy/tools/patch/build_bundle.py 生成，请勿手改。
  *  ⚠️ 三包必须按 core → war → ui 顺序加载（window.GAME 全局共享）。 */
 /* ---- core.js ---- */
@@ -722,13 +722,22 @@ window.GAME = window.GAME || {};
 
   /* v89.224（老板 6）：「务必使所有可以合理关联的建筑建立初始建造和后续升级的等级依赖」——
      **初始建造前置**（本表只在「新建」那一下查，不拦升级 —— 否则「居所 2」会被读成永久门槛；
-     升级链另行逐级挂钩，见 BUILD_UP_DEPS）。判定唯一出口仍为 GAME.buildPrereqOf。 */
+     升级链另行逐级挂钩，见 BUILD_UP_DEPS）。判定唯一出口仍为 GAME.buildPrereqOf。
+
+     2026-12-05（P0-1「第一小时可建面只有 3/16」）：
+       新局首城是 28 座 **Lv1** 居所；旧表要求征召大厅/军营/战储仓居所 Lv2、科研/交易 Lv3，
+       于是开局实际只有「居所 + 城墙」两张卡能按（审核报告 §一 P0-1）。
+       这里只**降低首环门槛**，依赖关系一条不少、也不新增任何任务：
+         · 第一环（征召大厅 / 军营 / 战储仓）→ 居所 Lv1：开局即可建，选择面 2 → 5 种；
+         · 第二环（科研中心 / 交易站）→ 居所 Lv2：升一座居所（最便宜的一步）即解锁，→ 7 种；
+         · 制造厂/瞭望塔仍要军营 Lv2、其余仍按 BUILD_PREREQ / BUILD_UP_DEPS 逐级展开。
+       升级链与既有断言（§224⑥ 初始前置 7 条）不变。 */
   DATA.BUILD_PREREQ_INIT = {
-    kezhan:           { minfang: 2 },   // 征召大厅：先有人居，方可聚众
-    junying:          { minfang: 2 },   // 军营：先有人居，方可募兵
-    shuyuan:          { minfang: 3 },   // 科研中心：聚居渐盛方谈研学
-    cangku:           { minfang: 2 },   // 战储仓：依民居而设
-    shichang:         { minfang: 3 },   // 交易站：要有集市人气
+    kezhan:           { minfang: 1 },   // 征召大厅：先有人居，方可聚众（首环：有人住即可开张）
+    junying:          { minfang: 1 },   // 军营：先有人居，方可募兵（首环）
+    shuyuan:          { minfang: 2 },   // 科研中心：聚居渐盛方谈研学（升一级居所）
+    cangku:           { minfang: 1 },   // 战储仓：依民居而设（首环）
+    shichang:         { minfang: 2 },   // 交易站：要有集市人气（升一级居所）
     tiejiangpu:       { junying: 2 },   // 制造厂：炉火为军械而燃
     fenghuotai:       { junying: 2 },   // 瞭望塔：隶属军务
   };
@@ -1147,6 +1156,99 @@ window.GAME = window.GAME || {};
       note: '太空区的大团游尘，血最厚' }
   };
   DATA.MOB_ORDER = ['beast', 'tide', 'sky', 'void'];
+
+  /* ============================================================
+   * v161.22 世界观正典（老板「锁世界观」）
+   * ------------------------------------------------------------
+   * 只读数据；世界页 `ui.worldHTML` 直接渲染。文案以
+   * docs/世界观与主线-正典-v1.md 为准，改这里前先改正典。
+   * ============================================================ */
+  DATA.WORLD = {
+    title: '灰潮之后',
+    tagline: '一个 21 世纪的规划师，在废土重装一颗死去的星系。',
+    tone: '休闲探索为底：像塞尔达一样发现，像异星工厂/戴森球一样建造；废土是旧世界遗迹，不是绝望地狱。不写天选之子，不写后宫，不写强制任务。',
+    premise: [
+      '旧世用轨道电梯与生态舱把整颗星球连成一张网；大断连之后，区域被灰潮隔开。',
+      '主角死在 21 世纪的通勤路上，醒来在灰岗；手里多了旧世园丁网络的民用建造终端。',
+      '终端能看见网格、资源流与承重——建造不是菜单，是世界内的能力；它也有权限与代价。',
+      '现代知识只给规划、组织与常识，不给枪炮数值；主角不是天选之人，只是第一个把路修回去的人。'
+    ],
+    truth: [
+      '园丁是旧世生态 AI，仍在地底维护生态舱；它把人类视为变量。',
+      '同化体是灰潮里诞生的群体意识，想把所有生态舱并成没有差异的静默生态。',
+      '终局不是消灭所有敌人，而是决定星系继续以什么方式运行。'
+    ],
+    factions: [
+      { id: 'survivors', name: '幸存者城邦', role: '玩家', creed: '先活下来，再把路修回去。' },
+      { id: 'rust', name: '锈誓团', role: '主星·锈原', creed: '废铁比人可靠；秩序靠扳手和枪。' },
+      { id: 'spore', name: '孢林共同体', role: '主星·孢沼', creed: '不与母株争，和它一起呼吸。' },
+      { id: 'tide', name: '潮汐教团', role: '主星·盐海', creed: '潮水退去时，神在海底呼吸。' },
+      { id: 'diggers', name: '掘山者', role: '主星·断脊', creed: '山是骨，矿是血；挖之前先问它。' },
+      { id: 'watchers', name: '静默观测者', role: '轨道', creed: '隔离协议仍在执行。' },
+      { id: 'gardeners', name: '园丁网络', role: '旧世 AI', creed: '门关着，是因为门外的东西还没准备好。' }
+    ],
+    regions: [
+      { id: 'rust', name: '灰岗·锈原', biome: '锈草 / 废车坟场 / 灰潮边缘', creatures: '岩甲兽、锈羽鸦、废铁蠕虫', boss: '锈王·断轴', desc: '半台旧世工程机，靠吞废铁维持；击败后拿到第一枚区域坐标。' },
+      { id: 'spore', name: '孢沼·湿林', biome: '孢子雾 / 发光菌毯 / 高湿', creatures: '孢囊兽、灯蕈虫、沼喉', boss: '腐母', desc: '一株会说话的母株，能把建筑长进自己体内；可砍，也可共生。' },
+      { id: 'tide', name: '盐海·潮汐', biome: '盐壳海岸 / 死珊瑚 / 潮汐能', creatures: '潮行蟹、盐鳐、深潮鲸', boss: '潮喉', desc: '沉在海底的旧世潮汐泵，被教团当神；让海民第一次坐下来交易。' },
+      { id: 'ridge', name: '断脊山·裂谷', biome: '陡坡 / 矿脉 / 地热', creatures: '裂脊羊、掘地螨、熔壳蜥', boss: '岩脊', desc: '会移动的山体，矿脉是它的骨；采矿与击杀冲突。' },
+      { id: 'orbit', name: '静空·轨道', biome: '近轨残骸 / 太阳能帆 / 真空', creatures: '虚空游尘、轨道水母、静默梭', boss: '轨道之眼', desc: '旧世观测站，仍在执行隔离协议；要你证明人类不是变量。' },
+      { id: 'core', name: '旧都·核心', biome: '旧世城市遗迹 / 地底生态舱', creatures: '混合种、园丁造物', boss: '园丁-零', desc: '不是怪物，是最后一个还活着的系统；主星结局在这里。' }
+    ],
+    planets: [
+      { id: 'gravel', name: '砾原', role: '主星', goal: '活下来、建城、接通六区', warden: '园丁-零' },
+      { id: 'ice', name: '冰封星', role: '近星', goal: '极端生态建城 / 处理原住民', warden: '冰下守门者' },
+      { id: 'salt', name: '盐海星', role: '近星', goal: '航运 / 潮汐能 / 海民同盟', warden: '潮汐母舰' },
+      { id: 'ember', name: '熔岩星', role: '远星', goal: '恒星系资源 / 熔核工程', warden: '熔核' },
+      { id: 'storm', name: '气态巨行星', role: '远星', goal: '轨道采集 / 风暴航行', warden: '风暴之眼' },
+      { id: 'corestar', name: '星系核心', role: '终局', goal: '决定星系运行方式', warden: '园丁主脑 / 同化体' }
+    ],
+    chapters: [
+      '灰岗立城：先活下来；终端第一次提示信标权限。',
+      '锈原信标：修路到废车坟场，唤醒锈王；拿到第一枚区域坐标。',
+      '孢沼呼吸：生物质经济解锁；腐母让你选择砍掉母株还是与它共生。',
+      '盐海潮声：净水与航运；潮喉让海民与城市第一次坐下来交易。',
+      '断脊矿脉：废钢与山地建造；岩脊的骨就是矿脉。',
+      '静空回声：轨道电梯残骸；观测者要你证明人类不是变量。',
+      '旧都开门：园丁-零给主星结局。',
+      '星海航线：建太空港，去其他星球；每颗星球一个守门者。',
+      '星系核心：面对园丁主脑/同化体，决定星系的运行方式。'
+    ],
+    choices: [
+      { id: 'restart', name: '重启网络', desc: '保留差异，让园丁重新开门；代价是继续被观测。' },
+      { id: 'silence', name: '并入静默', desc: '消除痛苦与冲突，也消除差异；同化体的终局。' },
+      { id: 'autonomy', name: '人类自治', desc: '关掉园丁，人类自担；没有保底，也没有天花板。' }
+    ],
+    references: [
+      '探索：塞尔达式——地标先行、看见就能走过去、环境谜题/工具解锁。',
+      '建造：异星工厂/戴森球计划式——输入→产线→输出、自动化、物流、巨构。',
+      '基调：休闲探索；危险存在但不压迫；黑色幽默只作盐。'
+    ],
+    megastructures: [
+      { id: 'ring', name: '轨道环', desc: '旧世轨道电梯的残环；修好后可当星际航站，也会把灰潮引过来。' },
+      { id: 'dyson', name: '戴森云', desc: '旧世恒星级能源阵列；能供整个星系，也会让同化体定位你。' },
+      { id: 'weather', name: '天气控制塔', desc: '旧世气候工程；可改区域生态，但会打乱原有生物群落。' },
+      { id: 'gate', name: '星门', desc: '园丁的跨星系门；需要生态核心点火，通向其他实验星球。' },
+      { id: 'dome', name: '生态穹顶', desc: '旧世保育舱；里面可能还有活着的物种，也可能只剩同化体。' }
+    ],
+    devices: [
+      { id: 'antigrav', name: '反重力浮台', desc: '旧世物流装置；铺路/跨海/上轨道，耗电巨大。' },
+      { id: 'printer', name: '生物打印机', desc: '用生物质打印零件/食物；会留下“设计者签名”的异常日志。' },
+      { id: 'decoder', name: '遗迹解码器', desc: '读旧世残档/巨构图纸；越读越接近园丁真相。' },
+      { id: 'portal', name: '短距传送门', desc: '旧世城市通勤网；两座城之间瞬移，但灰潮会顺着门缝进来。' },
+      { id: 'weatherkit', name: '便携气象站', desc: '预报耀斑/尘暴/孢子雨；探索船队的保命装置。' }
+    ],
+    spaceEvents: [
+      { id: 'distress', name: '求救信号', desc: '失事运输舰或假求救；救→船员/声望/航线，不救→残骸/传闻。' },
+      { id: 'derelict', name: '废弃船', desc: '旧世科考船/殖民船/战舰；登船搜刮、读日志、带走 AI。' },
+      { id: 'anomaly', name: '异常现象', desc: '重力井、辐射带、时间膨胀、幽灵信号；绕行耗燃料，穿越拿数据。' },
+      { id: 'faction', name: '族群遭遇', desc: '锈誓巡逻、潮汐朝圣船、静默观测者；通关/交税/走私/开战。' },
+      { id: 'weather', name: '宇宙天气', desc: '恒星耀斑、尘暴、彗星尾、陨石群；护盾/航线/时机。' },
+      { id: 'caravan', name: '贸易船队/护航', desc: '游商船队、难民船、走私船；护航换货/抽成/黑市。' },
+      { id: 'crew', name: '船员/心理', desc: '幽闭、思乡、叛乱、疾病；现代人的管理方式。' },
+      { id: 'gardener', name: '园丁遗产', desc: '信标、生态种子库、审判协议；主线钥匙。' }
+    ]
+  };
   /* 命中换算：1 点伤害 = 多少人马。定这个数而不是"每发杀人"，
      是为了让"轻武器打不动重甲"这类差别能只靠数据表达。 */
   DATA.WEAPON_TUNE = { killPerDmg: 12, maxProj: 64, propHp: 1 };
@@ -5627,6 +5729,13 @@ window.GAME = window.GAME || {};
 
   /* ---------------- 初始状态 ---------------- */
   DATA.INITIAL_RES = { grain: 20000, wood: 20000, stone: 20000, iron: 20000, gold: 20000, pop: 200 };
+  /* 2026-12-05（老板「人再做小1倍，不限速度啥的相应，让世界大一倍」）：
+     人物/相机/速度/交互距离的**统一缩放单源**。地形不重烘焙，只缩人与相机，
+     世界观感 ×2。
+     2026-12-06（老板「人物太高了，世界等比例扩大，现在1m等于调整后的5m」）：
+     单源再降到 **0.2**（相对原始 1.0 = 5×）。地形/格子不动，人物、相机、
+     跳跃、交互距离全按 0.2 同比；不再另写第二套比例。 */
+  DATA.HUMAN_SCALE = 0.2;
   /* 首城外城初始模板（v89.134 接线：state.makeExtGrid 读本表；
      与 `NEW_CITY_EXT` 同构 —— 都是「类型数组」，顺序即地块序）。 */
   DATA.INITIAL_EXT = ['farm', 'farm', 'forest', 'quarry', 'mine']; // 2田1木1石1铁
@@ -8204,6 +8313,7 @@ window.GAME = window.GAME || {};
       city.village = true;
     }
     city.wall = { build: null, pending: null };
+    try { if (GAME.cityV2 && GAME.cityV2.ensure) GAME.cityV2.ensure(city); } catch (eV2) { }
     return city;
   };
 
@@ -12466,6 +12576,8 @@ window.GAME = window.GAME || {};
        忠诚（v14.1 按用户要求）：**只在出征战败时下降**，不再随时间/民心/欠俸衰减。
        保留「忠诚极低有概率离去」的判定 —— 连败才会把人逼走。 */
     var gameHours = ts / 3600;                      // 本 tick 折合的游戏小时
+    /* v161.10：城外建造物经济（产出/维护）与主时钟同源；离线 simulateBulk 也走 tickOnce */
+    try { if (GAME.place && GAME.place.tick) GAME.place.tick(gameHours); } catch (ePlEcon) { }
     /* v89.131（老板「体力精力应随现实时间百分比回复，24h 回满」）：
        回复与倍速解耦 —— 每小时回"上限的 1/24"，1 现实秒 = 上限/86400。
        实现是**直接写字段**（不走 staNow/setStaNow —— 它们带 round，读改写会抹零头）。 */
@@ -14379,6 +14491,193 @@ window.GAME = window.GAME || {};
    * 随下次存档自然消失）—— 不做迁移。
    * ============================================================ */
 })();
+
+/* ---- cityv2.js ---- */
+'use strict';
+/* ============================================================
+ * js/cityv2.js —— 城市 v2 数据层（3D 空间为准，3m 只是施工量子）
+ * ------------------------------------------------------------
+ * 老板 2026-12-06：
+ *   「摒弃 2D 时代已经不合时宜的构造，全面迎接 3D 时代。」
+ *   1. 城市 = 一个六边形地块  → 废除
+ *   2. 固定 8×6 = 48 格        → 废除
+ *   5. 建筑 = 单格             → 废除（建造时选 X×X；占地与体量无关）
+ *
+ * 本文件只做**数据与纯函数**，不碰 THREE/DOM：
+ *   · city = 地形上的区域（region），不是一张 8×6 表格；
+ *   · parcel = 3m 量子施工单元，有稳定 ID；
+ *   · building = 一个建筑，footprint 为 X×X，bodyScale 独立；
+ *   · wall = 围绕已占用区域的动态折线，可多段/多门。
+ *
+ * 旧档通过 fromLegacy 迁移：旧 48 格 → 48 个 3m parcel，
+ * 政务厅 4 格合并为 2×2 建筑；旧 idx 只保留映射，不再当主键。
+ * ============================================================ */
+(function (G) {
+  var V = G.cityV2 = G.cityV2 || {};
+  V.Q = 3;                         /* 施工量子（米）——只用于吸附，不是城市尺寸 */
+  V.VERSION = 2;
+
+  function _id(city, gx, gz) { return 'p:' + city.id + ':' + gx + ':' + gz; }
+  function _key(gx, gz) { return gx + ',' + gz; }
+  function _buildingId(city, n) { return 'b:' + city.id + ':' + n; }
+
+  V.ensure = function (city) {
+    if (!city) return null;
+    if (city.v2 && city.v2.version === V.VERSION) return city.v2;
+    return V.fromLegacy(city);
+  };
+
+  /* 旧 48 格 → v2。只读 city.cells，不改旧数据，便于回退。 */
+  V.fromLegacy = function (city) {
+    var cols = city.col || 8, rows = city.row || 6;
+    var parcels = [], byKey = {}, buildings = [], footprints = [];
+    var cx = (cols - 1) / 2, cz = (rows - 1) / 2;
+    var govIdx = {};
+    try {
+      var gc = G.govCellsOf ? G.govCellsOf(cols, rows) : [];
+      gc.forEach(function (i) { govIdx[i] = 1; });
+    } catch (e) { }
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+      var idx = r * cols + c;
+      var gx = c, gz = r, wx = (c - cx) * V.Q, wz = (r - cz) * V.Q;
+      var p = {
+        id: _id(city, gx, gz), gx: gx, gz: gz, x: wx, z: wz,
+        w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
+        terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: idx
+      };
+      parcels.push(p); byKey[_key(gx, gz)] = p;
+    }
+    /* 旧格 → 建筑。政务厅 2×2 合并一次；其它 1×1。 */
+    var n = 0, govDone = -1;
+    (city.cells || []).forEach(function (cell, idx) {
+      if (!cell || !cell.build || !cell.build.id) return;
+      var gx = (idx % cols), gz = Math.floor(idx / cols);
+      var anchor = byKey[_key(gx, gz)];
+      if (!anchor) return;
+      var isGov = cell.official || cell.build.id === 'guanfu';
+      if (isGov) {
+        if (govDone >= 0) return;
+        var w = 2, h = 2;
+        var anchorGx = gx, anchorGz = gz;
+        /* 政务厅四格中取左上角作锚点 */
+        if (!govIdx[idx]) { /* 仍以本格为锚，footprint 覆盖 2×2 */ }
+        var fid = 'f:' + city.id + ':' + anchorGx + ':' + anchorGz + ':2x2';
+        var bid = _buildingId(city, ++n);
+        var fp = { id: fid, w: w, h: h, anchorGx: anchorGx, anchorGz: anchorGz, parcelIds: [] };
+        for (var dy = 0; dy < h; dy++) for (var dx = 0; dx < w; dx++) {
+          var pp = byKey[_key(anchorGx + dx, anchorGz + dy)];
+          if (pp) { pp.status = 'built'; pp.buildingId = bid; pp.footprintId = fid; fp.parcelIds.push(pp.id); }
+        }
+        footprints.push(fp);
+        buildings.push({ id: bid, bid: 'guanfu', lvl: cell.build.lvl || 1, footprint: { w: w, h: h },
+          anchor: { gx: anchorGx, gz: anchorGz }, footprintId: fid, bodyScale: 1, status: 'built' });
+        govDone = 1;
+        return;
+      }
+      var id = _buildingId(city, ++n);
+      anchor.status = 'built'; anchor.buildingId = id;
+      anchor.w = 1; anchor.h = 1;
+      buildings.push({ id: id, bid: cell.build.id, lvl: cell.build.lvl || 1, footprint: { w: 1, h: 1 },
+        anchor: { gx: gx, gz: gz }, footprintId: null, bodyScale: 1, status: 'built' });
+    });
+    var v2 = {
+      version: V.VERSION, legacy: true,
+      cityId: city.id, anchorCi: city.ci,
+      quantum: V.Q,
+      region: { parcels: parcels, byKey: byKey, boundary: null },
+      buildings: buildings, footprints: footprints,
+      walls: city.wall && city.wall.build ? [{ id: 'w:' + city.id + ':0', lvl: city.wall.build.lvl || 1, gates: [] }] : [],
+      styles: { era: 'waste' }
+    };
+    try { Object.defineProperty(city, 'v2', { value: v2, writable: true, configurable: true, enumerable: false }); }
+    catch (eDef) { city.v2 = v2; }
+    return v2;
+  };
+
+  V.parcelAt = function (city, gx, gz) {
+    var v = V.ensure(city); return (v && v.region.byKey[_key(gx, gz)]) || null;
+  };
+
+  /* 选 X×X 占地：连续空闲 parcel；返回 footprint 预览，不落账 */
+  V.canReserve = function (city, gx, gz, w, h) {
+    var v = V.ensure(city); if (!v) return null;
+    w = Math.max(1, w | 0); h = Math.max(1, h | 0);
+    var ids = [];
+    for (var dz = 0; dz < h; dz++) for (var dx = 0; dx < w; dx++) {
+      var p = v.region.byKey[_key(gx + dx, gz + dz)];
+      if (!p || p.status !== 'empty' || !p.terrain.buildable) return null;
+      ids.push(p.id);
+    }
+    return { gx: gx, gz: gz, w: w, h: h, parcelIds: ids };
+  };
+  V.reserveFootprint = function (city, gx, gz, w, h) {
+    var v = V.ensure(city), f = V.canReserve(city, gx, gz, w, h);
+    if (!f) return null;
+    f.id = 'f:' + city.id + ':' + gx + ':' + gz + ':' + w + 'x' + h;
+    f.parcelIds.forEach(function (id) { v.region.parcels.find(function (p) { return p.id === id; }).status = 'reserved'; });
+    return f;
+  };
+  /* 落建筑：footprint 与建筑体量分开；bodyScale 由外观决定 */
+  V.build = function (city, f, bid, lvl, bodyScale, style) {
+    var v = V.ensure(city); if (!v || !f) return null;
+    f.parcelIds.forEach(function (id) {
+      var p = v.region.parcels.find(function (q) { return q.id === id; });
+      if (p) { p.status = 'built'; p.footprintId = f.id; }
+    });
+    var b = { id: _buildingId(city, v.buildings.length + 1), bid: bid, lvl: lvl || 1,
+      footprint: { w: f.w, h: f.h }, anchor: { gx: f.gx, gz: f.gz }, footprintId: f.id,
+      bodyScale: bodyScale == null ? 1 : bodyScale, style: style || v.styles.era, status: 'built' };
+    f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) p.buildingId = b.id; });
+    v.buildings.push(b); v.footprints.push(f);
+    return b;
+  };
+
+  /* 扩地：在当前 region 外围加一圈 parcel；这是 v2 唯一的“变大”入口，
+     **不重排已有 parcel 的 gx/gz/ID**。 */
+  V.expand = function (city, n) {
+    var v = V.ensure(city); if (!v) return null;
+    n = Math.max(1, Math.min(8, n | 0));
+    var minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
+    v.region.parcels.forEach(function (p) { minx = Math.min(minx, p.gx); maxx = Math.max(maxx, p.gx); minz = Math.min(minz, p.gz); maxz = Math.max(maxz, p.gz); });
+    for (var ring = 0; ring < n; ring++) {
+      var add = [];
+      for (var gz = minz - 1; gz <= maxz + 1; gz++) for (var gx = minx - 1; gx <= maxx + 1; gx++) {
+        if (gx > minx && gx < maxx && gz > minz && gz < maxz) continue;
+        if (v.region.byKey[_key(gx, gz)]) continue;
+        var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: gx * V.Q, z: gz * V.Q,
+          w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
+          terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
+        add.push(p);
+      }
+      add.forEach(function (p) { v.region.parcels.push(p); v.region.byKey[_key(p.gx, p.gz)] = p; });
+      minx--; maxx++; minz--; maxz++;
+    }
+    return v.region.parcels.length;
+  };
+
+  /* 动态墙：沿“已占用 parcel 集合”的外边界生成折线（不依赖固定矩形）。 */
+  V.wallLoops = function (city) {
+    var v = V.ensure(city); if (!v) return [];
+    var used = {}; v.region.parcels.forEach(function (p) { if (p.status !== 'empty') used[_key(p.gx, p.gz)] = 1; });
+    var edges = [];
+    function add(a, b) { edges.push([a, b]); }
+    Object.keys(used).forEach(function (k) {
+      var q = k.split(','), gx = +q[0], gz = +q[1];
+      if (!used[_key(gx, gz - 1)]) add([gx, gz], [gx + 1, gz]);
+      if (!used[_key(gx + 1, gz)]) add([gx + 1, gz], [gx + 1, gz + 1]);
+      if (!used[_key(gx, gz + 1)]) add([gx + 1, gz + 1], [gx, gz + 1]);
+      if (!used[_key(gx - 1, gz)]) add([gx, gz + 1], [gx, gz]);
+    });
+    return edges;
+  };
+
+  V.stats = function (city) {
+    var v = V.ensure(city); if (!v) return null;
+    var s = { parcels: v.region.parcels.length, built: 0, reserved: 0, empty: 0, buildings: v.buildings.length };
+    v.region.parcels.forEach(function (p) { s[p.status] = (s[p.status] || 0) + 1; });
+    return s;
+  };
+})(typeof GAME !== 'undefined' ? GAME : (typeof window !== 'undefined' ? window : globalThis));
 
 /* ---- saveidb.js ---- */
 /* ============================================================
@@ -18020,6 +18319,7 @@ window.GAME = window.GAME || {};
   GAME.TERRACE_MAX = 60;                /* 层号上限（往上填 60 米） */
 
 
+
   /* ============================================================
    * v157.26（老板：「建造对地面的操作不是依赖正方形网格，而是六边形网格，
    *          这跟我们的设想有差别」）—— 地表层全面切到**方格坐标**
@@ -18114,6 +18414,28 @@ window.GAME = window.GAME || {};
       this.setLevel(i, j, applied);
       return { i: i, j: j, level: applied, base: base, want: want, clamped: (applied !== want) };
     }
+  };
+  /* 2026-12-05（老板「土层柱体」）：有限土层厚度。
+     场平/挖填仍只写 state.terrain 的层号；这里只提供**只读**的土层读数，
+     渲染侧壁按这三段分色，不新增存档字段、不改 terrain.paint。 */
+  GAME.terrain.SOIL = { top: 0.8, sub: 3.2, rock: 6.0 };
+  GAME.terrain.SOIL.depth = 10.0;
+  GAME.terrain.strataAt = function (i, j) {
+    var natLv = this.naturalLevelAt(i, j);
+    var lv = this.levelAt(i, j);
+    var tgtLv = (lv == null) ? natLv : lv;
+    var natM = natLv * (GAME.TERRACE_H || 1);
+    var tgtM = tgtLv * (GAME.TERRACE_H || 1);
+    var s = this.SOIL || { top: 0.8, sub: 3.2, rock: 6.0, depth: 10 };
+    return {
+      i: i | 0, j: j | 0,
+      naturalLevel: natLv, level: lv, targetLevel: tgtLv,
+      naturalM: +natM.toFixed(3), targetM: +tgtM.toFixed(3),
+      cut: +Math.max(0, natM - tgtM).toFixed(3),
+      fill: +Math.max(0, tgtM - natM).toFixed(3),
+      top: s.top, sub: s.sub, rock: s.rock, depth: s.depth,
+      prepared: lv != null
+    };
   };
 
 
@@ -18352,6 +18674,21 @@ window.GAME = window.GAME || {};
       cap = Math.min(cap, Math.max(_bt191.cap, _hi220));
     }
     return cap;
+  };
+
+  /* ============================================================
+   * v160.8（老板「buildCapOf 次座口径渗进科技闸，面板读数误导」）：
+   * 界面只读展示时**按本座取 piece** —— 不改变 buildCapOf 的旧调用语义，
+   * 但所有“面板显示上限”的调用点不再传空 piece 把 cap 压成 1。
+   * ============================================================ */
+  GAME.buildPieceOf = function (city, bid) {
+    if (!city || !bid) return null;
+    if (bid === 'chengqiang' && city.wall && city.wall.build) return city.wall.build;
+    var cells = city.cells || [];
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i] && cells[i].build && cells[i].build.id === bid) return cells[i].build;
+    }
+    return null;
   };
 
   /* 建造前置的唯一出口（v68 · 逐步探索）：
@@ -22974,10 +23311,17 @@ window.GAME = window.GAME || {};
     if (!cfg) return 0;
     return cfg.dailyMax > 0 ? Math.max(0, cfg.dailyMax - (cfg.todayCount || 0)) : Infinity;
   };
+  /* 2026-12-05（老板「城外寻路/自动出征避水」）：水域判定的唯一出口。
+     数据源是 SP.water（内陆河/湖，独立于海面），不另算一套；无球面数据时按陆地。 */
+  GAME.isWaterCi = function (ci) {
+    try { return !!(GAME.sphere && GAME.sphere.waterAt && GAME.sphere.waterAt(ci)); }
+    catch (e) { return false; }
+  };
   /* 附近有没有可打的目标（球系：入参 = 格索引 ci） */
   GAME.autoMarchTargetAt = function (cfg, ci, d) {
     var cell = GAME.sphere && GAME.sphere.cells ? GAME.sphere.cells[ci] : null;
     if (!cell || cell.type === 'city') return null;
+    if (GAME.isWaterCi(ci)) return null;                  /* 河/湖不可作为出征目标 */
     if (cfg.target === 'wild') {
       if (GAME.map.wildAt(ci)) return null;              // 已占的野地不重复打
       var lv = GAME.map.wildLevelNow ? GAME.map.wildLevelNow(ci) : GAME.map.wildLevel(ci);
@@ -23624,6 +23968,8 @@ window.GAME = window.GAME || {};
     for (var i = 0; i < ring.length; i++) {
       var c = ring[i];
       if (F.get(c) !== 0) continue;                 /* 已探明，跳过 */
+      if (GAME.isWaterCi && GAME.isWaterCi(c)) continue;   /* 河/湖不可作为探路终点 */
+      if (SPn.waterAt && SPn.waterAt(c)) continue;         /* 跨星球探路用该星自己的水场 */
       var nb = SPn.adj[c] || [];
       for (var k = 0; k < nb.length; k++) {
         if (F.get(nb[k]) > 0) return c;             /* 与已探明相邻 = 边缘 */
@@ -27577,6 +27923,15 @@ window.GAME = window.GAME || {};
     GAME.map._ccs = { sig: sig, set: set };
     return set;
   };
+  /* 2026-12-05：2D 地图/放置的内陆水系查询 —— 与 SP.water 同一出口。
+     只读；不改变 terrainAt 的玩法语义（城市/建造判定另有出口）。 */
+  GAME.map.waterAt = function (x, y) {
+    var SP = GAME.sphere;
+    if (!SP || !SP.waterAt || !SP.ciOfXY) return null;
+    if (x < 0 || y < 0 || x >= DATA.MAP_W || y >= DATA.MAP_H) return null;
+    var ci = SP.ciOfXY(x, y);
+    return ci >= 0 ? (SP.waterAt(ci) || null) : null;
+  };
   /* 平面格视图（兼容旧调用）—— 由 terrainAt + ciOfXY 现算，**不再是存储对象**。 */
   GAME.map.tile = function (x, y) {
     var s = GAME.state;
@@ -29183,14 +29538,18 @@ window.GAME = window.GAME || {};
         var c0 = gxy(gx2, gy2);
         /* 屏幕包围盒外再放一格余量（菱形的四个尖角会伸出格心 ±HW/±HH） */
         if (c0.x < -cell || c0.x > cvW + cell || c0.y < -cell || c0.y > cvH + cell) continue;
-        drawList.push({ gx: gx2, gy: gy2, terrain: GAME.map.terrainAt(gx2, gy2) || 'plain' });
+        var _wt = GAME.map.waterAt ? GAME.map.waterAt(gx2, gy2) : null;
+        drawList.push({ gx: gx2, gy: gy2,
+          terrain: _wt ? 'lake' : (GAME.map.terrainAt(gx2, gy2) || 'plain'), water: _wt });
       }
     }
     drawList.sort(function (a, b) { return (a.gx + a.gy) - (b.gx + b.gy); });
 
     drawList.forEach(function (d) {
-      var tint = TERRAIN_TINT[d.terrain] || TERRAIN_TINT.plain;
-      var el = elevFor(d.terrain, d.gx, d.gy);
+      var tint = d.water
+        ? (d.water.kind === 'river' ? '#4c8cc8' : '#3a78b8')
+        : (TERRAIN_TINT[d.terrain] || TERRAIN_TINT.plain);
+      var el = d.water ? 0 : elevFor(d.terrain, d.gx, d.gy);
       var c = gxy(d.gx, d.gy, el);
       d.el = el; d.c = c; d.tint = tint;
       /* ① 基底：整块菱形铺该地形的土色（v49 减少格子感）—— 缝里露的是**邻格土色**，
@@ -30752,6 +31111,241 @@ window.GAME = window.GAME || {};
   }
   SP.build = build;
 
+  /* ============================================================
+   * 2026-12-05 · 内陆水系（河流 + 湖泊，独立于海面）
+   * ------------------------------------------------------------
+   * 老板：「目前缺少河流和湖泊，独立于海面的数量，根据地势做一定密度的水系」
+   * 数据层纯计算、seed 确定性、**不入存档**（球面重建即得）。
+   *   · 河流：六边格最陡下降 → 流量累积；acc ≥ RIVER_T 且陆地 → river。
+   *   · 湖泊：priority-flood 从海格（e≤0）向内淹没，fill>e 的洼地连通簇
+   *           面积 ≥ LAKE_MIN 且高于海面 → lake（水位 = 溢出位）。
+   * 只写 `SP.water[ci] = {kind,lvl,w,acc}`；**不改 cell.type / cell.e**，
+   * 由 2D/放置/寻路与 map3d 水面网格各自消费。
+   * ============================================================ */
+  var _waterCache = null, _waterKey = '';
+  function _waterBuild() {
+    var cells = SP.cells, adj = SP.adj, nv = cells ? cells.length : 0;
+    if (!cells || !adj || !nv) return {};
+    var e = new Float32Array(nv), land = new Uint8Array(nv);
+    var i, j, c;
+    for (i = 0; i < nv; i++) {
+      c = cells[i];
+      e[i] = c ? (+c.e || 0) : -1;
+      land[i] = (c && c.type !== 'lake' && e[i] > 0.002) ? 1 : 0;
+    }
+    /* ① 流量累积（降水=1/陆地格） */
+    var acc = new Float32Array(nv), down = new Int32Array(nv), order = [];
+    for (i = 0; i < nv; i++) { down[i] = -1; if (land[i]) { acc[i] = 1; order.push(i); } }
+    order.sort(function (a, b) { return e[b] - e[a]; });
+    for (var oi = 0; oi < order.length; oi++) {
+      var ci = order[oi], an = adj[ci], best = -1, be = e[ci];
+      for (j = 0; j < an.length; j++) {
+        var nb = an[j];
+        if (nb === ci) continue;
+        if (e[nb] < be - 1e-6) { be = e[nb]; best = nb; }
+      }
+      down[ci] = best;
+      if (best >= 0) acc[best] += acc[ci];
+    }
+    var RIVER_T = 60, out = {};
+    for (i = 0; i < nv; i++) {
+      if (!land[i] || acc[i] < RIVER_T) continue;
+      var w = 1 + Math.min(3, Math.floor(Math.log(acc[i] / RIVER_T) / Math.LN2));
+      out[i] = { kind: 'river', lvl: e[i], w: w, acc: acc[i], down: down[i] };
+    }
+    /* ② 湖泊：priority-flood（二叉堆，最小水位先出） */
+    var visited = new Uint8Array(nv), fill = new Float32Array(nv);
+    var hI = [], hK = [];
+    function hpush(ix, kx) {
+      var n = hI.length; hI.push(ix); hK.push(kx);
+      while (n > 0) {
+        var p = (n - 1) >> 1;
+        if (hK[p] <= hK[n]) break;
+        var ti = hI[p], tk = hK[p]; hI[p] = hI[n]; hK[p] = hK[n]; hI[n] = ti; hK[n] = tk;
+        n = p;
+      }
+    }
+    function hpop() {
+      var top = hI[0], li = hI.pop(), lk = hK.pop();
+      if (hI.length) {
+        hI[0] = li; hK[0] = lk;
+        var n = 0, len = hI.length;
+        for (;;) {
+          var l = n * 2 + 1, r = l + 1, m = n;
+          if (l < len && hK[l] < hK[m]) m = l;
+          if (r < len && hK[r] < hK[m]) m = r;
+          if (m === n) break;
+          var ti = hI[n], tk = hK[n]; hI[n] = hI[m]; hK[n] = hK[m]; hI[m] = ti; hK[m] = tk;
+          n = m;
+        }
+      }
+      return top;
+    }
+    for (i = 0; i < nv; i++) {
+      if (!land[i]) { visited[i] = 1; fill[i] = e[i]; hpush(i, e[i]); }
+    }
+    while (hI.length) {
+      var cur = hpop(), lv = fill[cur], an2 = adj[cur];
+      for (j = 0; j < an2.length; j++) {
+        var nb2 = an2[j];
+        if (visited[nb2]) continue;
+        visited[nb2] = 1;
+        var lv2 = Math.max(e[nb2], lv);
+        fill[nb2] = lv2;
+        hpush(nb2, lv2);
+      }
+    }
+    /* ③ 淹没连通簇 → 湖（面积阈值；湖压过河） */
+    var seen = new Uint8Array(nv), LAKE_MIN = 24, lakes = [];
+    for (i = 0; i < nv; i++) {
+      if (seen[i] || !land[i]) continue;
+      var fl = fill[i];
+      if (!(fl > e[i] + 0.0015 && e[i] > 0.005 && fl > 0.01)) continue;
+      var q = [i], head = 0, comp = [], maxFl = fl;
+      seen[i] = 1;
+      while (head < q.length) {
+        var cc = q[head++]; comp.push(cc);
+        var an3 = adj[cc];
+        for (j = 0; j < an3.length; j++) {
+          var n3 = an3[j];
+          if (seen[n3] || !land[n3]) continue;
+          var f3 = fill[n3];
+          if (!(f3 > e[n3] + 0.0015 && e[n3] > 0.005 && f3 > 0.01)) continue;
+          seen[n3] = 1; q.push(n3);
+          if (f3 > maxFl) maxFl = f3;
+        }
+      }
+      if (comp.length < LAKE_MIN) continue;
+      lakes.push({ cells: comp.slice(), lvl: maxFl });
+      for (j = 0; j < comp.length; j++) out[comp[j]] = { kind: 'lake', lvl: maxFl, w: 0, acc: 0 };
+    }
+    /* ============================================================
+     * 2026-12-06 · 湖中岛屿（老板「造一些岛，参考现实有特点的岛屿」）
+     * ------------------------------------------------------------
+     * 在面积足够的湖里按 seed 确定性地挑 1~2 座岛；形状 round/crescent/twin/ring。
+     * 选中的格：从水面 `out` 删除（水面出现真正的洞）、type 改 plain（长草木）、
+     * 并在 `SP.islands` 登记一个隆起的“土丘”—— map3d 的 sphElev 会把它抬到
+     * 湖面之上，于是地形/台面/行走都是真正的地，不是贴片。
+     * ============================================================ */
+    SP.islands = [];
+    try {
+      var seed0 = (typeof GAME !== 'undefined' && GAME.state && GAME.state.map && GAME.state.map.seed) || SP._builtSeed || 12345;
+      function _mul(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+      for (var L = 0; L < lakes.length; L++) {
+        var lk = lakes[L];
+        if (!lk.cells || lk.cells.length < 34) continue;
+        var rnd = _mul((seed0 | 0) * 31 + L * 977 + lk.cells.length);
+        var set = {}; for (var q0 = 0; q0 < lk.cells.length; q0++) set[lk.cells[q0]] = 1;
+        var nIsl = lk.cells.length > 150 ? 2 : 1;
+        for (var ii = 0; ii < nIsl; ii++) {
+          var ctr = lk.cells[(rnd() * lk.cells.length) | 0];
+          if (!SP.cells[ctr] || !SP.cells[ctr].dir) continue;
+          var rHop = 2 + ((rnd() * 3) | 0);
+          var shape = ['round', 'crescent', 'twin', 'ring'][(rnd() * 4) | 0];
+          var dist = {}, q = [ctr]; dist[ctr] = 0;
+          for (var hd = 0; hd < q.length; hd++) {
+            var cc = q[hd], an = SP.adj[cc] || [];
+            for (var jj = 0; jj < an.length; jj++) {
+              var nb = an[jj];
+              if (set[nb] && dist[nb] == null && dist[cc] < rHop) { dist[nb] = dist[cc] + 1; q.push(nb); }
+            }
+          }
+          var cd = SP.cells[ctr].dir;
+          var sel = [];
+          for (var kk in dist) {
+            var dd = dist[kk], ok = dd <= rHop;
+            if (shape === 'ring') ok = dd >= Math.max(1, rHop - 1) && dd <= rHop;
+            else if (shape === 'crescent') ok = dd <= rHop && !(dd <= rHop * 0.55 && kk !== ctr);
+            else if (shape === 'twin') ok = dd <= Math.max(2, rHop - 1);
+            if (ok) sel.push(kk | 0);
+          }
+          if (sel.length < 3) continue;
+          for (var si = 0; si < sel.length; si++) {
+            var sci = sel[si];
+            delete out[sci];
+            /* ⚠️ 不改 cell.type / cell.e —— 水面缓存会按 seed 重建，改基础格会
+               累积抬高/改型。岛屿的地形由 map3d 的 sphElev 叠加隆起，
+               植被由 scatter 按 SP.islands 判定；基础数据保持只读。 */
+          }
+          SP.islands.push({ ci: ctr, dir: cd, ang: (rHop + 0.4) * 0.0175, lvl: lk.lvl,
+            h: 0.010 + rnd() * 0.008, cells: sel });
+        }
+      }
+      /* 2026-12-06：海洋岛屿 —— `type==='lake'` 是海（17k 格）。按连通簇挑岛，
+         经 sphElev 抬到海面以上（海面 = WATERLEVEL 0.038），形成真正的岛。 */
+      var seaSet = {}, seaList = [];
+      for (var si2 = 0; si2 < nv; si2++) {
+        var sc2 = cells[si2];
+        if (sc2 && sc2.type === 'lake') { seaSet[si2] = 1; seaList.push(si2); }
+      }
+      var seaSeen = {}, nMade = 0;
+      for (var sk = 0; sk < seaList.length && nMade < 24; sk++) {
+        var s0 = seaList[sk];
+        if (seaSeen[s0]) continue;
+        /* 只对“大块海”做岛：BFS 收集簇（限 4000 格，避免一次扫全海） */
+        var cl = [s0], qs = [s0]; seaSeen[s0] = 1;
+        for (var qh = 0; qh < qs.length && cl.length < 4000; qh++) {
+          var an2 = SP.adj[qs[qh]] || [];
+          for (var aj = 0; aj < an2.length; aj++) {
+            var nb2 = an2[aj];
+            if (seaSet[nb2] && !seaSeen[nb2]) { seaSeen[nb2] = 1; cl.push(nb2); qs.push(nb2); }
+          }
+        }
+        if (cl.length < 240) continue;
+        var rnd2 = _mul((seed0 | 0) * 53 + sk * 131 + cl.length);
+        var nIs = 2 + ((rnd2() < 0.35) ? 1 : 0);
+        for (var io = 0; io < nIs && nMade < 24; io++) {
+          var ctr2 = cl[(rnd2() * cl.length) | 0];
+          if (!SP.cells[ctr2] || !SP.cells[ctr2].dir) continue;
+          var r2 = 2 + ((rnd2() * 4) | 0);
+          var shp2 = ['round', 'crescent', 'twin', 'ring'][(rnd2() * 4) | 0];
+          var dist2 = {}, q2 = [ctr2]; dist2[ctr2] = 0;
+          for (var hd2 = 0; hd2 < q2.length; hd2++) {
+            var cc2 = q2[hd2], an3 = SP.adj[cc2] || [];
+            for (var j3 = 0; j3 < an3.length; j3++) {
+              var nb3 = an3[j3];
+              if (seaSet[nb3] && dist2[nb3] == null && dist2[cc2] < r2) { dist2[nb3] = dist2[cc2] + 1; q2.push(nb3); }
+            }
+          }
+          var sel2 = [];
+          for (var k3 in dist2) {
+            var dd2 = dist2[k3], ok2 = dd2 <= r2;
+            if (shp2 === 'ring') ok2 = dd2 >= Math.max(1, r2 - 1) && dd2 <= r2;
+            else if (shp2 === 'crescent') ok2 = dd2 <= r2 && !(dd2 <= r2 * 0.55 && (k3 | 0) !== ctr2);
+            else if (shp2 === 'twin') ok2 = dd2 <= Math.max(2, r2 - 1);
+            if (ok2) sel2.push(k3 | 0);
+          }
+          if (sel2.length < 3) continue;
+          /* 海面高度 = seaLevel（不是内湖 WATERLEVEL）：岛必须抬到海面之上 */
+          var _sea = (SP.seaLevel ? SP.seaLevel() : 0.562);
+          SP.islands.push({ ci: ctr2, dir: SP.cells[ctr2].dir, ang: (r2 + 0.4) * 0.0175,
+            lvl: _sea, h: 0.020 + rnd2() * 0.018, cells: sel2, ocean: true });
+          nMade++;
+        }
+      }
+    } catch (eIsl) { SP.islands = []; }
+    return out;
+  }
+  SP.ensureWater = function () {
+    var s = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state : null;
+    var seed = (s && s.map && s.map.seed) || 0;
+    var key = [SP.nv, seed, SP.sub || '', SP.worldVer || 0].join('|');
+    if (_waterCache && _waterKey === key) return _waterCache;
+    try { _waterCache = _waterBuild(); } catch (eW) { _waterCache = {}; }
+    _waterKey = key;
+    return _waterCache;
+  };
+  SP.waterAt = function (ci) {
+    var w = SP.ensureWater();
+    return (w && w[ci]) || null;
+  };
+  SP.waterStats = function () {
+    var w = SP.ensureWater(), r = 0, l = 0, k;
+    for (k in w) { if (w[k].kind === 'river') r++; else l++; }
+    return { total: SP.cells ? SP.cells.length : 0, water: Object.keys(w).length, rivers: r, lakes: l };
+  };
+  SP._waterBuild = _waterBuild;
+
   /* 确保已构建（幂等；seed/sub 变则重建）。建局/读档后调用。 */
   SP.ensure = function (sub) { return build(sub); };
   /* 保存/恢复 —— 球面地形**原样**随存档往返（不重摇 → 同一颗星球；也免掉 build 的 40962 计算）。*/
@@ -32246,7 +32840,10 @@ if (GAME.reg) {
       if (rec.dead) dead++;
       else { alive++; pop += Math.max(0, Math.round(rec.pop)); }
     }
-    return { known: known, alive: alive, dead: dead, pop: pop };
+    /* v160.6：总数/未探明也返回 —— 行政页不能把“还没探明”显示成“世界是空的”。 */
+    var total = list.length;
+    return { total: total, known: known, unknown: Math.max(0, total - known),
+      alive: alive, dead: dead, pop: pop };
   };
 
   /* 最近的我方城（征召的人往哪送） */
@@ -39811,6 +40408,364 @@ if (GAME.reg) {
   GAME.camrig = C;
 })();
 
+/* ---- flycore.js ---- */
+/* ============================================================
+ * js/flycore.js —— 飞行控制核心（唯一控制模型）
+ * ------------------------------------------------------------
+ * 2026-12-06：老板要求「不是补丁，是一套完整、成熟、可操纵的方案」。
+ * 本模块是**纯逻辑**：不碰 THREE、不碰场景；方向用数组，状态是普通对象。
+ * map3d 只负责把输入喂进来、把返回的 pos/head/up 交给 _commitFlight。
+ *
+ * 模型（街机为主，用户锁定）：
+ *   · 速度 = 标量，沿机头；Q/E 纯加/减速，松手保速（太空无阻力，大气微阻）。
+ *   · A/D 转航向（绕 up），带视觉横滚；W/S 俯仰（绕 right），松杆自动回水平。
+ *   · 上限：大气 80 / 太空 160；跃迁 160×100，只在「有确认目的地」时允许。
+ *   · 程序（起降）、召回、自动走近仍是脚本轨迹，由 map3d 的意图分支执行；
+ *     手动巡航、goto 导航、warp 由本核心统一驱动。
+ * ============================================================ */
+(function () {
+  if (typeof GAME === 'undefined') return;
+  var FC = GAME.flycore = {};
+
+  var PI = Math.PI;
+  FC.CFG = {
+    vAtmo: 80, vSpace: 160, warpMul: 100,
+    accelAtmo: 30, accelSpace: 60,
+    brakeAtmo: 36, brakeSpace: 72,
+    dragAir: 0.05, dragSpace: 0,
+    yawRate: 1.1, yawAccel: 4.0, yawDecay: 6.0,
+    pitchRate: 0.9, pitchAccel: 3.5,
+    levelDelay: 0.15, levelRate: 1.1,
+    maxPitch: 80 * PI / 180,
+    floorClear: 10,        /* 近地最低离地 10m（用户锁定） */
+    spaceModeAgl: 50,      /* 离地 >50m 进入太空飞行模式（直飞、无环绕） */
+    bankK: 0.5, bankMax: 0.55,
+    warpSpeed: 160 * 100
+  };
+
+  /* ---------- 数组向量工具（无 THREE） ---------- */
+  function _n(v) { var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+  function _dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function _cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function _add(a, b, k) { k = k == null ? 1 : k; return [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]; }
+  function _len(a) { return Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+  function _rot(v, axis, ang) {
+    /* Rodrigues：v 绕单位轴 axis 转 ang */
+    var c = Math.cos(ang), s = Math.sin(ang), k = _dot(axis, v), cr = _cross(axis, v);
+    return [
+      v[0] * c + cr[0] * s + axis[0] * k * (1 - c),
+      v[1] * c + cr[1] * s + axis[1] * k * (1 - c),
+      v[2] * c + cr[2] * s + axis[2] * k * (1 - c)
+    ];
+  }
+  function _axisAngle(a, b) {
+    var d = Math.max(-1, Math.min(1, _dot(_n(a), _n(b))));
+    return Math.acos(d);
+  }
+  function _ramp(cur, want, acc, dec, dt) {
+    var step = (Math.abs(want) < 1e-4 ? dec : acc) * dt;
+    if (cur < want) return Math.min(want, cur + step);
+    if (cur > want) return Math.max(want, cur - step);
+    return cur;
+  }
+  FC._v = { n: _n, dot: _dot, cross: _cross, add: _add, len: _len, rot: _rot };
+
+  /* ---------- 状态 ---------- */
+  FC.create = function () {
+    return {
+      phase: 'dock', phaseT: 0, active: false,
+      pos: null, head: null, up: null, vel: null, vvec: null, vdir: null,
+      v: 0, vt: 0, warp: 0, zone: 'ground', agl: 0, floor: 0, holdR: null,
+      yawRate: 0, pitchRate: 0, bank: 0, pitch: 0, levelT: 0,
+      intent: { kind: 'none', t0: 0, target: null },
+      goto: null, navTarget: null, gotoDist: null, etaSec: null,
+      events: [], lastEvent: null,
+      /* 兼容旧读取（相机/探针） */
+      camTail: null, floorR: 0, sink: 0, turnRate: 0, altRate: 0, lowOn: 0,
+      pitchAbs: null, pitchMan: 0, aim: null, aimPitch: null, parkWant: null
+    };
+  };
+
+  /* ---------- 意图 / 事件 ---------- */
+  FC.setIntent = function (f, kind, target) {
+    if (!f) return null;
+    f.intent = { kind: kind || 'none', t0: Date.now(), target: target || null };
+    if (kind === 'goto' && target) { f.navTarget = target; f.goto = target.dir ? [target.dir[0], target.dir[1], target.dir[2]] : null; }
+    if (kind === 'none') { f.navTarget = null; f.goto = null; f.gotoDist = null; f.etaSec = null; }
+    return f.intent;
+  };
+  FC.can = function (f, ev) {
+    if (!f) return { ok: false, reason: 'no-ship' };
+    if (ev === 'board') return { ok: f.phase === 'dock' || f.phase === 'landed', reason: f.phase };
+    if (ev === 'exit') return { ok: f.phase === 'boarded' || f.phase === 'landed', reason: f.phase };
+    if (ev === 'launch') return { ok: f.phase === 'boarded' || f.phase === 'landed', reason: f.phase };
+    if (ev === 'land') return { ok: f.phase === 'cruise', reason: f.phase };
+    if (ev === 'goto') return { ok: f.phase === 'cruise', reason: f.phase };
+    return { ok: false, reason: 'unknown' };
+  };
+
+  /* ---------- 环境（map3d 提供） ---------- */
+  /* env = { R, atmTop, groundAt(dir)->米, floorR, sunCenter, spaceR, clamp(pos) } */
+  function _groundAt(env, d) {
+    try { return env && env.groundAt ? (+env.groundAt(d) || 0) : 0; } catch (e) { return 0; }
+  }
+  function _zoneOf(f, env) {
+    var L = _len(f.pos);
+    var d = L > 1e-6 ? [f.pos[0] / L, f.pos[1] / L, f.pos[2] / L] : [0, 1, 0];
+    var gh = _groundAt(env, d);
+    f.agl = Math.max(0, L - (env.R || 300) - gh);
+    var _top = Math.min((env.atmTop != null ? env.atmTop : 231), (FC.CFG.spaceModeAgl || 1e9));
+    f.zone = f.agl > _top ? 'space' : 'ground';
+    f.floorR = (env.R || 300) + gh + (FC.CFG.floorClear || 10);
+    return f.zone;
+  }
+  function _capOf(f) {
+    var C = FC.CFG;
+    if (f.warp) return C.warpSpeed;
+    return f.zone === 'space' ? C.vSpace : C.vAtmo;
+  }
+
+  /* 到达判定：水平半径 + 高度带（唯一口径） */
+  FC.remainOf = function (f, target) {
+    if (!f || !f.pos || !target || !target.pos3D) return null;
+    var L = _len(f.pos) || 1;
+    var u = [f.pos[0] / L, f.pos[1] / L, f.pos[2] / L];
+    var td = target.pos3D ? _n(target.pos3D) : target.dir;
+    var horiz = Math.acos(Math.max(-1, Math.min(1, _dot(u, _n(td))))) * (f._R || target._R || 300);
+    var tR = _len(target.pos3D);
+    var dy = L - tR;
+    return { dist3: Math.sqrt(horiz * horiz + dy * dy), horiz: horiz, dy: dy };
+  };
+
+  /* ---------- 主步进（仅 cruise；起降/召回/走近仍由 map3d 脚本轨迹处理） ---------- */
+  FC.step = function (f, input, env, dt) {
+    if (!f || !f.pos || !f.head) return { events: [] };
+    dt = Math.max(0.001, Math.min(0.1, +dt || 0.016));
+    f.events = [];
+    if (f.phase !== 'cruise' || !f.active) { f.v = 0; f.vt = 0; return { events: [] }; }
+    var C = FC.CFG;
+    var inp = input || { thr: 0, yaw: 0, pitch: 0, any: false };
+
+    f._R = env.R || f._R || 300;
+    _zoneOf(f, env);
+    /* 手动姿态输入取消导航（立即接管；Q/E 油门保留给跃迁） */
+    if ((inp.yaw || inp.pitch) && (f.intent.kind === 'goto' || f.intent.kind === 'warp')) {
+      FC.setIntent(f, 'none');
+      f.events.push({ kind: 'gotoCancel' });
+    }
+
+    /* ---- 速度：Q/E 纯加减速，松手保速 ---- */
+    var cap = _capOf(f);
+    if (inp.thr > 0) f.vt = Math.min(cap, f.vt + (f.zone === 'space' ? C.accelSpace : C.accelAtmo) * dt);
+    else if (inp.thr < 0) f.vt = Math.max(0, f.vt - (f.zone === 'space' ? C.brakeSpace : C.brakeAtmo) * dt);
+    else if (f.zone !== 'space') f.vt = Math.max(0, f.vt - f.vt * C.dragAir * dt);
+    f.vt = Math.min(cap, f.vt);
+    if (f.warp) f.vt = cap;
+    var acc = f.zone === 'space' ? C.accelSpace : C.accelAtmo;
+    f.v = _ramp(f.v, f.vt, acc, f.zone === 'space' ? C.brakeSpace : C.brakeAtmo, dt);
+    if (f.warp && f.v < cap) f.v = cap;      /* 跃迁是确定目的地后的直达速度 */
+    /* 区域切换（太空→大气）时不要瞬降：按刹车减到新上限 */
+    if (f.v > cap && !f.warp) f.v = Math.max(cap, f.v - (f.zone === 'space' ? C.brakeSpace : C.brakeAtmo) * dt);
+    if (f.v > cap - 0.5 && !f._capWas) { f.events.push({ kind: 'capHit', cap: cap }); }
+    f._capWas = f.v > cap - 0.5;
+
+    /* ---- 姿态：yaw（绕 up）/ pitch（绕 right） ---- */
+    var rad = _n(f.pos);
+    var up = f.up ? _n(f.up) : rad;
+    /* up 始终贴近径向（不做翻滚），head 与之正交 */
+    up = _n(_add(rad, f.head, -_dot(rad, f.head)));
+    if (_len(up) < 1e-6) up = rad;
+    f.up = up;
+    var right = _n(_cross(f.head, up));
+    if (_len(right) < 1e-6) right = _n(_cross(f.head, rad));
+
+    /* goto 导航：先转向目标水平方向，再按高度带收敛 */
+    if (f.intent.kind === 'goto' && f.navTarget) {
+      var t = f.navTarget;
+      var want = t.dir ? _n(t.dir) : _n(t.pos3D || f.head);
+      want = _n(_add(want, rad, -_dot(want, rad)));
+      if (_len(want) > 1e-6) {
+        var ang = _axisAngle(f.head, want);
+        if (ang > 1e-4) {
+          var ny = Math.min(C.yawRate, ang / Math.max(1e-3, dt) * 0.5);
+          f.head = _n(_rot(f.head, up, Math.sign(_dot(_cross(f.head, want), up)) * ny * dt));
+        }
+      }
+      var rem = FC.remainOf(f, t);
+      if (rem) {
+        f.gotoDist = rem.dist3; f.etaSec = rem.dist3 / Math.max(1, f.v);
+        /* 高度收敛：只在接近目标时下降/爬升；远距离保持当前高度（否则
+           warp 会在半路掉出太空带，且远程导航一路贴地）。 */
+        var band = t.altBand || 15, dy = rem.dy;
+        var _nearH = rem.horiz < Math.max(150, (t.radius || 30) * 5);
+        if (_nearH && Math.abs(dy) > band * 0.6) {
+          /* dy>0 = 机体在目标上方 → 低头下降；dy<0 → 抬头爬升 */
+          var pAng = Math.min(C.pitchRate, Math.abs(dy) / Math.max(1, f.v) * 0.5);
+          var pDir = (dy > 0) ? -1 : 1;
+          f.head = _n(_rot(f.head, right, pDir * pAng * dt));
+          f.pitchRate = pDir * pAng;
+        } else if (!_nearH) {
+          /* 远段：自动回平，保持高度 */
+          var _tanG = _n(_add(f.head, rad, -_dot(f.head, rad)));
+          if (_len(_tanG) > 1e-6) {
+            var _lg = _axisAngle(f.head, _tanG);
+            if (_lg > 1e-5) f.head = _n(_rot(f.head, _cross(f.head, _tanG), Math.min(_lg, C.levelRate * dt)));
+          }
+        }
+        if (rem.horiz <= (t.radius || 30) && Math.abs(dy) <= band) {
+          var nm = t.name || '目标';
+          FC.setIntent(f, 'none');
+          f.events.push({ kind: 'arrived', name: nm });
+        }
+      }
+      /* 跃迁：有目的地 + 已在太空 + 油门在推 + 接近当前上限 + 还在远段。
+         进入 1.2km 内自动退出跃迁并把速度收回 160（防止一帧跨过目标）。 */
+      var _canWarp = rem && f.zone === 'space' && inp.thr > 0
+        && f.v >= _capNoWarp(f) - 0.5 && rem.horiz > 1500;
+      if (_canWarp) {
+        if (!f.warp) f.events.push({ kind: 'warpOn' });
+        f.warp = 1;
+      } else if (f.warp) {
+        f.warp = 0; f.events.push({ kind: 'warpOff' });
+        f.v = Math.min(f.v, _capNoWarp(f)); f.vt = f.v;
+      }
+    } else {
+      if (f.warp) { f.warp = 0; f.events.push({ kind: 'warpOff' }); }
+      /* 手动 yaw/pitch */
+      var yawWant = (inp.yaw || 0) * C.yawRate;
+      f.yawRate = _ramp(f.yawRate, yawWant, C.yawAccel, C.yawDecay, dt);
+      /* A=+1 是左转：面向 +z 时左 = +x（屏幕左），故用正角速度 */
+      if (Math.abs(f.yawRate) > 1e-5) f.head = _n(_rot(f.head, up, f.yawRate * dt));
+      var pWant = (inp.pitch || 0) * C.pitchRate;
+      f.pitchRate = _ramp(f.pitchRate, pWant, C.pitchAccel, C.pitchAccel, dt);
+      if (Math.abs(f.pitchRate) > 1e-5) f.head = _n(_rot(f.head, right, f.pitchRate * dt));
+      /* 松杆自动回水平（俯仰回切平面；延迟 0.15s） */
+      var pitchNow = Math.asin(Math.max(-1, Math.min(1, _dot(f.head, rad))));
+      f.pitch = pitchNow;
+      if (!(inp.pitch || 0)) {
+        f.levelT += dt;
+        if (f.levelT > C.levelDelay) {
+          var tan = _n(_add(f.head, rad, -_dot(f.head, rad)));
+          if (_len(tan) > 1e-6) {
+            var la = _axisAngle(f.head, tan);
+            var ls = Math.min(la, C.levelRate * dt);
+            if (la > 1e-5) f.head = _n(_rot(f.head, _n(_cross(f.head, tan)), ls));
+          }
+        }
+      } else f.levelT = 0;
+      /* 俯仰夹 ±80°：超出则拉回 */
+      pitchNow = Math.asin(Math.max(-1, Math.min(1, _dot(f.head, rad))));
+      if (pitchNow > C.maxPitch) {
+        f.head = _n(_rot(f.head, right, -(pitchNow - C.maxPitch)));
+      } else if (pitchNow < -C.maxPitch) {
+        f.head = _n(_rot(f.head, right, (-C.maxPitch - pitchNow)));
+      }
+      f.bank = Math.max(-C.bankMax, Math.min(C.bankMax, f.yawRate * C.bankK));
+    }
+    f.head = _n(f.head);
+    up = _n(_add(rad, f.head, -_dot(rad, f.head)));
+    if (_len(up) < 1e-6) up = rad;
+    f.up = up;
+    f.pitch = Math.asin(Math.max(-1, Math.min(1, _dot(f.head, rad))));
+
+    /* ---- 位置：速度沿机头 ---- */
+    var step = f.v * dt;
+    f.pos = _add(f.pos, f.head, step);
+    /* 地形下限 */
+    var L2 = _len(f.pos);
+    var d2 = L2 > 1e-6 ? [f.pos[0] / L2, f.pos[1] / L2, f.pos[2] / L2] : [0, 1, 0];
+    var minR = (env.R || 300) + _groundAt(env, d2) + (C.floorClear || 10);
+    if (env.floorR) minR = Math.max(minR, env.floorR);
+    if (L2 < minR) {
+      f.pos = [d2[0] * minR, d2[1] * minR, d2[2] * minR];
+      f.events.push({ kind: 'floor', minR: minR });
+    }
+    if (env.clamp) { try { var c = env.clamp(f.pos); if (c) f.pos = c; } catch (e) { } }
+    _zoneOf(f, env);
+    f.vel = [f.head[0] * f.v, f.head[1] * f.v, f.head[2] * f.v];
+    f.vvec = f.vel; f.vdir = f.head;
+    return { events: f.events };
+  };
+
+  function _capNoWarp(f) { return f.zone === 'space' ? FC.CFG.vSpace : FC.CFG.vAtmo; }
+
+  /* ---------- 快照（HUD 唯一真值） ---------- */
+  FC.snapshot = function (f) {
+    if (!f) return null;
+    var rem = f.navTarget ? FC.remainOf(f, f.navTarget) : null;
+    return {
+      phase: f.phase, active: !!f.active, intent: f.intent && f.intent.kind || 'none',
+      v: +(f.v || 0).toFixed(1), vTarget: +(f.vt || 0).toFixed(1), cap: +_capOf(f).toFixed(0),
+      zone: f.zone || 'ground', agl: +(f.agl || 0).toFixed(1), floor: f.floorR || 0,
+      warp: !!f.warp, bank: +(f.bank || 0).toFixed(3), pitch: +(f.pitch || 0).toFixed(3),
+      remain: rem ? { dist3: +rem.dist3.toFixed(1), horiz: +rem.horiz.toFixed(1), dy: +rem.dy.toFixed(1) } : null,
+      locked: f.phase === 'boarded' || f.phase === 'takeoff' || f.phase === 'landing' || f.phase === 'landed'
+    };
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = FC;
+})();
+
+/* ---- flycam.js ---- */
+/* ============================================================
+ * js/flycam.js —— 相机策略（不是相机几何）
+ * ------------------------------------------------------------
+ * 2026-12-06：老板要求「相机回正」有明确口径。几何仍由 map3d 的
+ *   placeCamera 求解（它已经能正确摆出机尾/地表机位），这里只定义：
+ *   · 右键拖动松手 → 1s 后回正；
+ *   · 开始移动/加速（飞行轴第一帧）→ 立即回正；
+ *   · 拖动中、起降程序、街区 → 绝不回正。
+ * map3d 只在 flight cruise 分支调用这几个判定，不反向写相机。
+ * ============================================================ */
+(function () {
+  if (typeof GAME === 'undefined') return;
+  var C = GAME.flycam = {};
+
+  C.CFG = { recenterDelay: 1000, recenterTime: 1500 };
+
+  /* 右键拖动松手时调用：记录时间戳（不直接回正） */
+  C.onDragRelease = function (f, now) {
+    if (!f) return;
+    f._camReleaseAt = (now || Date.now());
+  };
+  /* 飞行轴第一帧调用：标记"用户刚有输入" */
+  C.onActivity = function (f, now) {
+    if (!f) return;
+    f._camActivityAt = (now || Date.now());
+  };
+  /* 当前是否应该回正：只对飞行巡航、且不在拖动/程序/街区时成立 */
+  C.shouldRecenter = function (f, opts, now) {
+    if (!f || !opts) return false;
+    now = now || Date.now();
+    if (f.phase !== 'cruise' || !f.active) return false;
+    if (opts.dragging || opts.program || opts.district) return false;
+    if (opts.free === false) return false;              /* 已在默认位 */
+    if (f._camActivityAt && now - f._camActivityAt < 60) return true;   /* 开始移动/加速：立即 */
+    if (f._camReleaseAt && now - f._camReleaseAt >= C.CFG.recenterDelay) return true;
+    return false;
+  };
+  C.clearActivity = function (f) {
+    if (!f) return;
+    f._camActivityAt = 0; f._camReleaseAt = 0;
+  };
+
+  /* 每个相机状态的默认位语义（给 HUD/调试与后续求解用；不直接写相机） */
+  C.defaultPose = function (mode) {
+    var P = {
+      orbit:   { kind: 'orbit', look: 'planet-center' },
+      build:   { kind: 'orbit', look: 'planet-center', pitch: 'build-42' },
+      surface: { kind: 'surface', look: 'player', behind: true, dist: 'SURF_CAM_DIST', el: 'SURF_CAM_EL' },
+      inspect: { kind: 'surface', look: 'ship', behind: true, dist: 'SURF_INSPECT_DIST' },
+      flight:  { kind: 'flight', look: 'ship', behind: true, tail: true, screenY: 0.75 },
+      program: { kind: 'flight', look: 'ship', behind: true, locked: true },
+      district:{ kind: 'district' }
+    };
+    return P[mode] || P.orbit;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = C;
+})();
+
 /* ---- flyctl.js ---- */
 /* ============================================================
  * js/flyctl.js —— 飞行控制规范（唯一来源）
@@ -39921,12 +40876,18 @@ if (GAME.reg) {
    * 三轴各归各位、互不顶替；俯仰**不再**由鼠标独占（鼠标只管相机）。
    * ⚠️ 与相机彻底无关：v158.89 起相机有自己的四元数，W/S 只动飞机。
    * ============================================================ */
+  /* v160.8：Q/E 的唯一规则（旧模型 thr、牛顿模型 upv 共用）：
+     **E 优先** —— 同时按 = 减速/下推，不是归零；松开 E 回 Q。 */
+  F.thrOf = function (keys) {
+    keys = keys || {};
+    return keys.e ? -1 : (keys.q ? 1 : 0);
+  };
+
   F.read = function (keys) {
     keys = keys || {};
-    var up = !!(keys.q), dn = !!(keys.e);
     var lf = !!(keys.a || keys.left), rt = !!(keys.d || keys.right);
     var pu = !!(keys.w || keys.up), pd = !!(keys.s || keys.down);
-    var thr = (up && dn) ? 0 : (up ? 1 : (dn ? -1 : 0));
+    var thr = F.thrOf(keys);
     var yaw = (lf && rt) ? 0 : (lf ? 1 : (rt ? -1 : 0));
     var pit = (pu && pd) ? 0 : (pu ? 1 : (pd ? -1 : 0));
     return { thr: thr, yaw: yaw, pitch: pit };
@@ -39994,19 +40955,18 @@ if (GAME.reg) {
    * ------------------------------------------------------------
    * 老板 7.5：「飞船正前方有一个上下左右坐标轴，WSAD 在对应方向上
    *   各一个力和方向，缓慢改变航迹」。
-   * 语义是**机体轴**（不是世界轴、也不是屏幕轴）：
-   *   W/S = 前/后（+ 机头 / − 机头）
-   *   A/D = 左/右（− 右轴 / + 右轴）
-   *   Q/E = 上/下（+ 机体 up / − 机体 up）
+   * v161.6（老板「加减速和 WS（爬升下降）区分，QE 为加减速」）：
+   *   Q/E = 沿**机头**加速/减速（油门）
+   *   W/S = 沿**当地径向**爬升/下降
+   *   A/D = 左右横移
    * 方向键与 WASD 同义（兼容老习惯），但一个键只进一个轴。
    * 与旧 `read()` 并存：旧模型读 thr/yaw/pitch，新模型读 axes6。
    * ============================================================ */
   F.axes6 = function (keys) {
     var k = keys || {};
-    var fwd = ((k.w ? 1 : 0) + (k.up ? 1 : 0)) - ((k.s ? 1 : 0) + (k.down ? 1 : 0));
+    var fwd = F.thrOf(k);
     var rgt = ((k.d ? 1 : 0) + (k.right ? 1 : 0)) - ((k.a ? 1 : 0) + (k.left ? 1 : 0));
-    var upv = (k.q ? 1 : 0) - (k.e ? 1 : 0);
-    /* 相反键同时按下 → 该轴归零（不玩"谁后按谁赢"，松手顺序不该影响结果） */
+    var upv = ((k.w ? 1 : 0) + (k.up ? 1 : 0)) - ((k.s ? 1 : 0) + (k.down ? 1 : 0));
     if (fwd > 1) fwd = 1; else if (fwd < -1) fwd = -1;
     if (rgt > 1) rgt = 1; else if (rgt < -1) rgt = -1;
     if (upv > 1) upv = 1; else if (upv < -1) upv = -1;
@@ -40153,7 +41113,7 @@ if (GAME.reg) {
   A.ALT_MAX_RATE = 26; /* 近地高度变化率上限（m/s）：20→231m 不会一秒弹上去 */
   A.ALT_MAX_RATE_SPACE = 220; /* 太空攀升速率上限（m/s）：>30 m/s 后要"持续攀升" */
   A.THR_TICK = 0.14;   /* 加速档位脉冲间隔（s）：按住时每 0.14s 走一档 */
-  A.BOARD_RANGE = 6;   /* 登机距离（m，水平切平面）：远了按 F 无效 */
+  A.BOARD_RANGE = 5;   /* v161.33：登机距离（m，水平切平面）；老板「5m 之内均可登机」 */
 
   /* ============================================================
    * altOf(v) —— 速度 → 目标离地高度
@@ -40361,7 +41321,10 @@ if (GAME.reg) {
        新登记两类世界元素 —— 各占一个形状/颜色，不与上面撞车：
        资源建筑（我方产地）= 菱形青绿；任务点 = 金色三角（"去做点事"）。 */
     plant:   { shape: 'diamond', color: '#7fe3c0', label: '资源建筑' },
-    quest:   { shape: 'triangle', color: '#ffe08a', label: '任务点' }
+    quest:   { shape: 'triangle', color: '#ffe08a', label: '任务点' },
+    /* v160.8（增量）：行军中的队伍 —— 用橙色箭头，和“任务点”的金三角分开。 */
+    march:   { shape: 'arrow', color: '#ffb86b', label: '行军' },
+    beacon:  { shape: 'triangle', color: '#ff6b6b', label: '信标' }
   };
 
   /* 显示半径（米）：**自适应** —— 取"最近的重要地点 × 1.7"，再夹在上下限里。
@@ -40373,8 +41336,20 @@ if (GAME.reg) {
      而出生点旁边就有城（3m）和产地（十几米）→ 量程被压到 120m，
      整张图上所有点挤在中心 20px 内、外面一大片空 —— 读起来"什么都没有"。
      抬高下限后点散开，才看得出"谁在左、谁在前"。 */
-  MM.RANGE_MIN = { walk: 260, fly: 300 };
-  MM.RANGE_MAX = { walk: 1600, fly: 3200 };
+  /* 2026-12-06（老板「再增大比例尺，让地图版面都有内容」）：下限抬到 500/800，
+     上限 5000/8000 —— 出生点周围的城/村/产地都能进盘，而不是只占中心两圈。 */
+  MM.RANGE_MIN = { walk: 500, fly: 800 };
+  MM.RANGE_MAX = { walk: 5000, fly: 8000 };
+  /* 2026-12-05（老板「比例尺太大，全挤在中心一点，没有区分度」）：
+     径向改为**对数刻度** —— 近处 3/10/30m 拉开，远处 1km+ 压缩。
+     d0=8m：贴身与近景的差异被放大，同时不丢远处目标。 */
+  MM.RADIAL_D0 = 8;
+  MM.radialFrac = function (dist, range) {
+    var d = Math.max(0, +dist || 0);
+    var R0 = Math.max(1, +range || 140);
+    var k = Math.log(1 + d / MM.RADIAL_D0) / Math.log(1 + R0 / MM.RADIAL_D0);
+    return Math.max(0, Math.min(1, k));
+  };
   MM.MAX_BLIPS = 28;       /* 同屏最多 28 个 —— 再多就看不清谁是谁 */
   /* ============================================================
    * v158.74（老板第 7 条「左上角地图绿点好多，根本分不清」）
@@ -40389,7 +41364,7 @@ if (GAME.reg) {
    * 这样"一串绿点"会变成"3 个绿点 ×5"，信息量反而更高。
    * ============================================================ */
   MM.KIND_CAP = { ownCity: 99, foeCity: 99, wonder: 99, quest: 99,
-    village: 6, camp: 4, plant: 6, ship: 1, self: 1, planet: 99 };
+    village: 6, camp: 4, plant: 6, march: 9, ship: 1, self: 1, planet: 99 };
   MM.CLUSTER_DEG = 9;
   MM.CLUSTER_FRAC = 0.06;
   MM.BLIP_MIN_PX = 8;      /* 贴身目标也不许压在中心：至少离圆心 8px */
@@ -40474,7 +41449,10 @@ if (GAME.reg) {
       var vs = (GAME.state && GAME.state.villages) || {};
       for (var k2 in vs) {
         var d2 = dirOfCi(k2);
-        if (d2) out.push({ kind: 'village', dir: d2, label: '村社', ci: +k2 });
+        if (d2) {
+          var _vr = (GAME.village && GAME.village.peek) ? GAME.village.peek(+k2) : null;
+          if (!(_vr && _vr.dead)) out.push({ kind: 'village', dir: d2, label: '村社', ci: +k2 });
+        }
       }
     } catch (e2) { }
     /* ③ 营地 */
@@ -40485,6 +41463,18 @@ if (GAME.reg) {
         if (d3) out.push({ kind: 'camp', dir: d3, label: '营地', ci: +k3 });
       }
     } catch (e3) { }
+    /* ③b v161.40：玩家三色信标（红/绿/蓝）—— 小地图与标尺共用。 */
+    try {
+      var _bs = (GAME.state && GAME.state.beacons) || [];
+      for (var _bi = 0; _bi < _bs.length; _bi++) {
+        var _b = _bs[_bi];
+        if (_b && _b.dir && _b.dir.length === 3) out.push({
+          kind: 'beacon', dir: _b.dir, label: (_b.c || '') + '信标',
+          beacon: _b.c || 'red', color: ({ red: '#ff5a5a', green: '#5dff8a', blue: '#6fb4ff' })[_b.c] || '#ffd479'
+        });
+      }
+    } catch (eB) { }
+
     /* ④ 资源建筑（我方产地）：v158.74 新增 —— 玩家自己建的东西当然要能在地图上找到 */
     try {
       var RS = GAME.resource;
@@ -40519,8 +41509,36 @@ if (GAME.reg) {
         }
       }
     } catch (e6) { }
+    /* ⑦ 行军中的队伍（v160.8 增量）：从出发城到目标格按进度插值。
+       小地图上能看见“我的队在哪”，而不是只有到达后的城/野地。 */
+    try {
+      var ms = (GAME.state && GAME.state.marches) || [];
+      for (var i7 = 0; i7 < ms.length; i7++) {
+        var m7 = ms[i7];
+        if (!m7) continue;
+        var c7 = GAME.cityById ? GAME.cityById(m7.cityId) : null;
+        var a7 = c7 ? dirOfCi(c7.ci) : null;
+        var b7 = dirOfCi(m7.tci);
+        if (!a7 || !b7) continue;
+        var p7 = m7.returning
+          ? 1 - Math.max(0, Math.min(1, (m7.returnElapsed || 0) / Math.max(1, m7.returnTotal || 1)))
+          : Math.max(0, Math.min(1, (m7.elapsed || 0) / Math.max(1, m7.totalTime || 1)));
+        var d7 = slerpDir(a7, b7, p7);
+        if (d7) out.push({ kind: 'march', dir: d7, label: '行军', ci: m7.tci });
+      }
+    } catch (e7) { }
     return out;
   };
+
+  /* 球面方向插值（行军位置用）；退化时取起点 */
+  function slerpDir(a, b, t) {
+    var A = MM._n(a), B = MM._n(b);
+    var d = Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2]));
+    var ang = Math.acos(d);
+    if (ang < 1e-6) return [A[0], A[1], A[2]];
+    var s = Math.sin(ang), k0 = Math.sin((1 - t) * ang) / s, k1 = Math.sin(t * ang) / s;
+    return [A[0] * k0 + B[0] * k1, A[1] * k0 + B[1] * k1, A[2] * k0 + B[2] * k1];
+  }
 
   /* ============================================================
    * 三、三种模式的构建
@@ -40608,7 +41626,7 @@ if (GAME.reg) {
       var s0 = spots[i0];
       var p0 = MM.polarOf(selfDir, basis, s0.dir, R);
       raw.push({ kind: s0.kind, label: s0.label, ci: s0.ci, dist: p0.dist,
-        rel: MM.relOf(p0.bearing, heading) });
+        rel: MM.relOf(p0.bearing, heading), beacon: s0.beacon || null, color: s0.color || null });
       if (p0.dist < near) near = p0.dist;
     }
     /* ============================================================
@@ -40672,7 +41690,7 @@ if (GAME.reg) {
         if (dRel <= MM.CLUSTER_DEG && dDst <= range * MM.CLUSTER_FRAC) { hit = m3; break; }
       }
       if (hit) { hit.count = (hit.count || 1) + 1; continue; }
-      merged.push({ kind: b3.kind, label: b3.label, ci: b3.ci, dist: b3.dist, rel: b3.rel, count: 1 });
+      merged.push({ kind: b3.kind, label: b3.label, ci: b3.ci, dist: b3.dist, rel: b3.rel, count: 1, beacon: b3.beacon || null, color: b3.color || null });
     }
     merged.sort(function (a, b) { return a.dist - b.dist; });
     out.blips = merged.slice(0, MM.MAX_BLIPS);
@@ -40723,6 +41741,23 @@ if (GAME.reg) {
 
   /* 邻居星球的距离带：从 2400 起、每颗 +760，最远约 5200 ——
      都在太空远裁剪面（42000）之内，也都在 EXTENT 之外（飞不到）。 */
+  /* P0.5：可活动空间 = 以太阳为中心、半径 50km 的球（直径 100km）。
+     只钳位置/目标，不重烘焙星球与太阳坐标。 */
+  SYS.SPACE_R = 50000;
+  SYS.sunCenter = function () {
+    var d = SYS.sunDir();
+    return [d[0] * SYS.SUN.dist, d[1] * SYS.SUN.dist, d[2] * SYS.SUN.dist];
+  };
+  SYS.clampToSpace = function (pos) {
+    if (!pos || pos.length < 3) return pos;
+    var c = SYS.sunCenter();
+    var dx = pos[0] - c[0], dy = pos[1] - c[1], dz = pos[2] - c[2];
+    var d = Math.hypot(dx, dy, dz);
+    if (!(d > SYS.SPACE_R)) return pos;
+    var k = SYS.SPACE_R / d;
+    return [c[0] + dx * k, c[1] + dy * k, c[2] + dz * k];
+  };
+
   SYS.PLANET_D0 = 2400;
   SYS.PLANET_STEP = 760;
   /* v158.88（老板「其他星球……要显示表面形态和景观色」）：半径 90~210 → 150~300。
@@ -41645,6 +42680,252 @@ if (GAME.reg) {
   };
 })();
 
+/* ---- cityv2build.js ---- */
+'use strict';
+/* ============================================================
+ * js/cityv2build.js —— 3D 圈地建造入口（CityV2 地块编辑器）
+ * ------------------------------------------------------------
+ * 不再用 2D 格网页做主入口：
+ *   · 在 3D 城内铺 v2 parcel（3m 量子）；
+ *   · 点一个锚点，选 X×X 占地；
+ *   · 选建筑，占地与建筑体量分开（bodyScale 可小于/大于占地视觉）；
+ *   · 扩地/动态墙立即重画。
+ *
+ * 这是 v2 的第一层 3D 入口：不替换旧 city.cells 的渲染，只给 v2 数据一个
+ * 可操作视图；退出后恢复原城 3D。
+ * ============================================================ */
+(function (G) {
+  var B = G.cityV2Build = G.cityV2Build || {};
+  var THREE = (typeof window !== 'undefined') ? window.THREE : null;
+  var M = G.map3d, V = G.cityV2;
+  var active = false, city = null, base = null, root = null, scene = null;
+  var tiles = [], previewTiles = [], ray = null, size = 1, sel = null, bid = 'minfang';
+  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [];
+
+  var BIDS = [
+    ['minfang', '居所'], ['shichang', '交易站'], ['cangku', '战储仓'],
+    ['junying', '军营'], ['shuyuan', '科研'], ['tiejiangpu', '制造厂'],
+    ['kezhan', '征召'], ['fenghuotai', '瞭望塔']
+  ];
+
+  function _canvas() { try { return G.ui && G.ui.canvasEl ? G.ui.canvasEl() : null; } catch (e) { return null; } }
+  function _hideLegacy() {
+    if (!scene) return;
+    scene.traverse(function (o) {
+      if (o && o.name && o.name.indexOf('cityBase_') === 0) {
+        if (hiddenBases.indexOf(o) < 0) hiddenBases.push(o);
+        o.visible = false;
+      }
+    });
+  }
+  function _cityBase() {
+    if (!scene || !city) return null;
+    return scene.getObjectByName('cityBase_' + city.id) || null;
+  }
+  function _dispose(g) {
+    if (!g) return;
+    g.traverse(function (o) {
+      if (o.geometry && !o.geometry._shared) o.geometry.dispose();
+      if (o.material && !o.material._shared) {
+        if (o.material.map) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+  }
+  function _mat(c, o) { return new THREE.MeshLambertMaterial(Object.assign({ color: c }, o || {})); }
+
+  function _refreshTiles() {
+    if (!root || !city || !V) return;
+    tiles.forEach(function (t) { root.remove(t.mesh); _dispose(t.mesh); });
+    tiles = []; previewTiles = [];
+    var v = V.ensure(city), Q = V.Q;
+    v.region.parcels.forEach(function (p) {
+      var color = p.status === 'built' ? 0x5f6b58 : p.status === 'reserved' ? 0x9a7438 : p.terrain.buildable ? 0x6f7366 : 0x3f4140;
+      var m = new THREE.Mesh(new THREE.BoxGeometry(Q * 0.94, 0.07, Q * 0.94), _mat(color, { transparent: true, opacity: .72 }));
+      m.position.set(p.x, 0.06, p.z);
+      m.userData.parcel = p;
+      root.add(m); tiles.push({ mesh: m, parcel: p });
+    });
+    /* 动态墙 */
+    var edges = V.wallLoops(city);
+    edges.forEach(function (e) {
+      var ax = (e[0][0] + .5) * Q - Q / 2, az = (e[0][1] + .5) * Q - Q / 2;
+      var bx = (e[1][0] + .5) * Q - Q / 2, bz = (e[1][1] + .5) * Q - Q / 2;
+      var mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      var len = Math.hypot(bx - ax, bz - az) + .18;
+      var w = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(bx - ax) > Math.abs(bz - az) ? len : .24, 1.15, Math.abs(bx - ax) > Math.abs(bz - az) ? .24 : len), _mat(0x5b554a));
+      w.position.set(mx, 0.6, mz); root.add(w);
+    });
+    /* v2 建筑：占地平台 + 建筑体（bodyScale 独立） */
+    v.buildings.forEach(function (b) {
+      if (!b.anchor) return;
+      var p = v.region.byKey[b.anchor.gx + ',' + b.anchor.gz]; if (!p) return;
+      var fw = (b.footprint.w || 1) * Q, fd = (b.footprint.h || 1) * Q;
+      var cx = p.x + (b.footprint.w - 1) * Q / 2, cz = p.z + (b.footprint.h - 1) * Q / 2;
+      var hh = Math.max(1.2, 2.2 + (b.lvl || 1) * .32) * (b.bodyScale || 1);
+      var bw = Math.min(fw * .82, Math.max(1.2, fw * .55 * (b.bodyScale || 1)));
+      var bd = Math.min(fd * .82, Math.max(1.2, fd * .55 * (b.bodyScale || 1)));
+      var body = new THREE.Mesh(new THREE.BoxGeometry(bw, hh, bd), _mat(b.bid === 'minfang' ? 0x9a866a : b.bid === 'shichang' ? 0xa8854e : 0x6f7770));
+      body.position.set(cx, .12 + hh / 2, cz); root.add(body);
+      var roof = new THREE.Mesh(new THREE.BoxGeometry(bw + .25, .18, bd + .25), _mat(0x4d4035));
+      roof.position.set(cx, .12 + hh + .12, cz); root.add(roof);
+    });
+    _refreshPreview();
+  }
+
+  function _refreshPreview() {
+    previewTiles.forEach(function (m) { root.remove(m); _dispose(m); });
+    previewTiles = [];
+    if (!sel || !V) return;
+    var f = V.canReserve(city, sel.gx, sel.gz, size, size);
+    var ok = !!f;
+    var Q = V.Q;
+    for (var dz = 0; dz < size; dz++) for (var dx = 0; dx < size; dx++) {
+      var m = new THREE.Mesh(new THREE.BoxGeometry(Q * .92, .02, Q * .92), _mat(ok ? 0x63c98a : 0xc35a4a, { transparent: true, opacity: .55 }));
+      m.position.set(sel.x + dx * Q, 0.16, sel.z + dz * Q); root.add(m); previewTiles.push(m);
+    }
+    if (panel) {
+      var s = panel.querySelector('.v2-sel');
+      if (s) s.textContent = ok ? ('锚点 ' + sel.gx + ',' + sel.gz + ' · ' + size + '×' + size + ' 可用') : ('锚点 ' + sel.gx + ',' + sel.gz + ' · 放不下/已占');
+      var okBtn = panel.querySelector('.v2-ok'); if (okBtn) okBtn.disabled = !ok;
+    }
+  }
+
+  function _selectAt(clientX, clientY) {
+    var cv = _canvas(); if (!cv || !ray || !M || !M._cam) return;
+    var r = cv.getBoundingClientRect();
+    var ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, M._cam);
+    var hits = ray.intersectObjects(tiles.map(function (t) { return t.mesh; }), false);
+    if (!hits.length) return;
+    sel = hits[0].object.userData.parcel;
+    _refreshPreview();
+  }
+
+  function _place() {
+    if (!sel) return;
+    var f = V.reserveFootprint(city, sel.gx, sel.gz, size, size);
+    if (!f) return;
+    var body = 0.55 + Math.random() * .75;       /* 占地与体量解耦：同占地可小屋可高塔 */
+    V.build(city, f, bid, 1, body, 'waste');
+    sel = null;
+    _refreshTiles();
+  }
+
+  function _expand() {
+    V.expand(city, 1);
+    _refreshTiles();
+  }
+
+  function _ui() {
+    if (panel) { panel.remove(); panel = null; }
+    panel = document.createElement('div');
+    panel.id = 'v2build-panel';
+    panel.style.cssText = 'position:fixed;right:16px;top:96px;width:228px;padding:12px 14px;background:rgba(14,16,15,.93);border:1px solid rgba(255,255,255,.12);border-radius:12px;z-index:60;color:#e8e1d2;font:12px/1.6 "Microsoft YaHei",sans-serif';
+    panel.innerHTML = '<div style="font-size:14px;color:#ead6aa;margin-bottom:2px">3D 圈地建造</div>'
+      + '<div style="font-size:10px;color:#969082;margin-bottom:8px">占地 X×X · 建筑体量独立</div>'
+      + '<div class="v2-sel" style="font-size:11px;color:#bdb4a2;margin-bottom:8px">点选 3D 地块</div>'
+      + '<div style="display:flex;gap:4px;margin-bottom:8px">'
+      + [1, 2, 3].map(function (n) { return '<button data-size="' + n + '" style="flex:1;padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + n + '×' + n + '</button>'; }).join('')
+      + '</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px">'
+      + BIDS.map(function (b) { return '<button data-bid="' + b[0] + '" style="padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + b[1] + '</button>'; }).join('')
+      + '</div><button class="v2-ok" style="width:100%;padding:7px;border:1px solid #8f7a4d;background:#4a3f2a;color:#f0d9a8;border-radius:7px">建造</button>'
+      + '<div style="display:flex;gap:4px;margin-top:6px"><button class="v2-expand" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">扩地一环</button>'
+      + '<button class="v2-exit" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">退出</button></div>';
+    document.body.appendChild(panel);
+    panel.querySelectorAll('[data-size]').forEach(function (b) { b.onclick = function () { size = +b.dataset.size; _refreshPreview(); }; });
+    panel.querySelectorAll('[data-bid]').forEach(function (b) { b.onclick = function () { bid = b.dataset.bid; }; });
+    panel.querySelector('.v2-ok').onclick = _place;
+    panel.querySelector('.v2-expand').onclick = _expand;
+    panel.querySelector('.v2-exit').onclick = B.exit;
+  }
+
+  B.enter = function (c) {
+    M = G.map3d || M;
+    if (!THREE || !V) { B.lastReason = 'deps three=' + !!THREE + ' V=' + !!V + ' M=' + !!M; return false; }
+    c = c || (G.currentCity && G.currentCity());
+    if (!c) { B.lastReason = 'no city'; return false; }
+    if (active) B.exit();
+    city = c; scene = M && M._scene && M._scene(); base = _cityBase();
+    if (!scene) { B.lastReason = 'no scene'; return false; }
+    if (!base) {
+      /* 城台 3D 还没构建：下一帧/短延时重试，不要求玩家再点一次 */
+      if (!pending) {
+        pending = true;
+        setTimeout(function () { pending = false; if (!active) B.enter(c); }, 80);
+      }
+      B.lastReason = 'wait base';
+      return true;
+    }
+    V.ensure(city);
+    oldVisible = base.visible; base.visible = false;
+    root = new THREE.Group(); root.position.copy(base.position); root.quaternion.copy(base.quaternion); scene.add(root);
+    ray = new THREE.Raycaster();
+    active = true;
+    _hideLegacy();
+    hideTimer = setInterval(_hideLegacy, 120);
+    /* 相机拉到城内 */
+    try { M.enterHomeView && M.enterHomeView(); } catch (eC) { }
+    var cv = _canvas();
+    if (cv) {
+      cv.addEventListener('click', _clickCapture, true);
+    }
+    _refreshTiles(); _ui();
+    if (button) button.textContent = '退出圈地';
+    return true;
+  };
+
+  function _clickCapture(e) {
+    if (!active) return;
+    e.preventDefault(); e.stopPropagation();
+    _selectAt(e.clientX, e.clientY);
+  }
+
+  B.exit = function () {
+    if (!active) return;
+    var cv = _canvas(); if (cv) cv.removeEventListener('click', _clickCapture, true);
+    if (root) { scene.remove(root); _dispose(root); root = null; }
+    if (base) base.visible = oldVisible;
+    if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
+    hiddenBases.forEach(function (g) { try { g.visible = true; } catch (eH) { } });
+    hiddenBases = [];
+    tiles = []; previewTiles = []; sel = null; active = false;
+    if (panel) { panel.remove(); panel = null; }
+    if (button) button.textContent = '3D 圈地';
+    city = null; base = null;
+  };
+
+  B.toggle = function () {
+    if (active) return B.exit();
+    return B.enter();
+  };
+  B.active = function () { return active; };
+  B.deps = function () { return { three: !!THREE, V: !!V, M: !!M, scene: !!scene, base: !!base, last: B.lastReason || null }; };
+  /* 探针/调试入口（真实玩家走 3D 点击） */
+  B.selectParcel = function (gx, gz) {
+    if (!active || !city || !V) return false;
+    var p = V.parcelAt(city, gx, gz); if (!p) return false;
+    sel = p; _refreshPreview(); return true;
+  };
+  B.setSize = function (n) { size = Math.max(1, Math.min(3, n | 0)); _refreshPreview(); return size; };
+  B.setBid = function (b) { if (b) bid = b; return bid; };
+  B.place = function () { if (!active) return null; _place(); return true; };
+
+  function _makeButton() {
+    if (button || !document.body) return;
+    button = document.createElement('button');
+    button.id = 'v2build-btn';
+    button.textContent = '3D 圈地';
+    button.style.cssText = 'position:fixed;right:18px;bottom:74px;z-index:55;padding:8px 12px;border:1px solid #8f7a4d;background:rgba(40,34,22,.92);color:#f0d9a8;border-radius:9px;font:12px "Microsoft YaHei",sans-serif;cursor:pointer';
+    button.onclick = B.toggle;
+    document.body.appendChild(button);
+  }
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _makeButton);
+    else _makeButton();
+  }
+})(typeof GAME !== 'undefined' ? GAME : (typeof window !== 'undefined' ? window : globalThis));
+
 /* ---- district.js ---- */
 /* ============================================================
  * district.js — v158.2（P2 · 城市街区 L1）运行时街区层
@@ -41673,6 +42954,7 @@ if (GAME.reg) {
   D.keys = {};                      /* W/A/S/D 街区态按键；不入档 */
   D.pos = { x: 0, z: 0 };
   D.yaw = 0;
+  D.camYaw = 0;                     /* 步行相机朝向：固定，不随人物转身 */
   D.plan = null;
   D.frame = null;
   D.root = null;
@@ -41775,11 +43057,13 @@ if (GAME.reg) {
    *   · 渐显/渐隐白拿（材质进 D._mats，tick 里统一推 opacity）；
    *   · 退出时随 clearRoot 整组消失，不留幽灵。
    *
-   * 尺寸：方块人原型高 1.21，×1.42 ≈ 1.72 米真人 —— 与 NPC 1.3 米、
-   * 民房 2.5 米同一把尺子（v158.7 老板「大地图人物比城市还大」的教训：
-   * 别拿球面的 scale 直接套到街区里）。
+   * 尺寸（2026-12-05 老板「人再做小1倍，让世界大一倍」；
+   *   2026-12-06「1m = 调整后的 5m」）：
+   *   方块人原型高 1.21，按 `DATA.HUMAN_SCALE` 推到真人 1.72m 的同一比例。
+   *   单源 = `DATA.HUMAN_SCALE`；map3d 相机/速度读同一值。
    * ============================================================ */
-  D.AVATAR_SCALE = 1.42;
+  var _avatarHuman = (G.DATA && G.DATA.HUMAN_SCALE) || 1;
+  D.AVATAR_SCALE = (1.72 * _avatarHuman) / 1.21;
   function buildAvatar(root) {
     D.avatar = null;
     if (!root || typeof THREE === 'undefined') return false;
@@ -41951,6 +43235,7 @@ if (GAME.reg) {
     D.frame = fr;
     D.pos = { x: plan.spawn.x, z: plan.spawn.z };
     D.yaw = p.yaw || 0;
+    D.camYaw = D.yaw;
     D.keys = {};
     D.t = 0;
     D.phase = 'in';
@@ -42029,22 +43314,43 @@ if (GAME.reg) {
     var op = Math.max(0, Math.min(1, D.t));
     for (var i = 0; i < D._mats.length; i++) D._mats[i].opacity = op;
     /* v158.17：主角每帧跟位（只挪不重建）。载具态收起来，走路时摆腿。 */
-    syncAvatar(dt, !!(D.keys && (D.keys.w || D.keys.s)) && !(G.vehicle && G.vehicle.mounted));
+    syncAvatar(dt, !!(D.keys && (D.keys.w || D.keys.a || D.keys.s || D.keys.d)) && !(G.vehicle && G.vehicle.mounted));
     return { done: false, t: D.t, phase: D.phase };
   };
 
-  /** 街区局部行走：分轴推进，撞墙贴墙滑；坐标只在 D.pos 里，不碰 _avatar。 */
+  /** 街区局部行走：八方向移动（WASD 都是位移），分轴推进，撞墙贴墙滑；
+      坐标只在 D.pos 里，不碰 _avatar。
+      2026-12-05（老板「人物卡住了，走不动」）：旧版 A/D 只转身、位移 0，
+      与地面键位表「W A S D 走动」和表面八方向手感不一致 —— 按 A/D 看起来就是卡死。
+      现在四个方向都是位移（斜向归一化），朝向跟随移动方向；
+      输入按**固定屏幕基**（相机朝向 `D.camYaw`）算：W=屏幕上方、D=屏幕右方，
+      相机不随人物转身（与地面键位表「屏幕方向，与镜头无关」一致）。 */
   D.step = function (dt, keys) {
     if (!D.active || !D.plan) return null;
     dt = Math.max(D.STEP_MIN, Math.min(D.STEP_MAX, dt || 1 / 60));
     var M = G.map3d;
-    var turn = ((keys && keys.d) ? 1 : 0) - ((keys && keys.a) ? 1 : 0);
-    var move = ((keys && keys.w) ? 1 : 0) - ((keys && keys.s) ? 1 : 0);
-    /* v158.19（老板「走的好像老年痴呆一样」）：与大世界同一把尺 —— 1.8 → 3.0 rad/s（约 0.52s 转 90°）。 */
-    if (turn) D.yaw += turn * 3.0 * dt;
-    var step = move * ((M && M.WALK_SPEED) || 4.5) * dt;
-    var dx = Math.sin(D.yaw) * step, dz = -Math.cos(D.yaw) * step;
-    var b = D.plan.bounds, r = (M && M.CAPSULE_R) || 0.3;
+    var mx = ((keys && keys.d) ? 1 : 0) - ((keys && keys.a) ? 1 : 0);
+    var my = ((keys && keys.w) ? 1 : 0) - ((keys && keys.s) ? 1 : 0);
+    var hasIn = (mx !== 0 || my !== 0);
+    var step = 0, dx = 0, dz = 0;
+    if (hasIn) {
+      var il = Math.sqrt(mx * mx + my * my);
+      mx /= il; my /= il;
+      step = ((M && M.WALK_SPEED) || 4.5) * dt;
+      var cy = D.camYaw || 0;
+      var fx = Math.sin(cy), fz = -Math.cos(cy);       /* 屏幕前方 */
+      var rx = Math.cos(cy), rz = Math.sin(cy);        /* 屏幕右方 */
+      dx = (fx * my + rx * mx) * step;
+      dz = (fz * my + rz * mx) * step;
+      /* 人物朝向对齐移动方向（相机不动，与 map3d.stepAvatar 同一时间常数）。 */
+      var tgt = Math.atan2(dx, -dz), dyaw = tgt - D.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      D.yaw += dyaw * (1 - Math.exp(-dt / ((M && M.YAW_TAU) || 0.06)));
+    }
+    var b = D.plan.bounds;
+    var _hsStep = (G.DATA && G.DATA.HUMAN_SCALE) || 1;
+    var r = ((M && M.CAPSULE_R) || 0.3) * _hsStep;
     var nx = Math.max(b.x0, Math.min(b.x1, D.pos.x + dx));
     if (!D.hitSolid(D.plan, nx, D.pos.z, r)) D.pos.x = nx;
     var nz = Math.max(b.z0, Math.min(b.z1, D.pos.z + dz));
@@ -42069,11 +43375,16 @@ if (GAME.reg) {
     if (!D.active) return null;
     var M = G.map3d, cam = M && M._cam;
     if (!cam || !D.frame || typeof THREE === 'undefined') return null;
-    var fr = D.frame, rise = ((M.FOLLOW_DIST || 6) * Math.tan((M.FOLLOW_PITCH || 15) * Math.PI / 180));
-    var fx = Math.sin(D.yaw), fz = -Math.cos(D.yaw);
+    var fr = D.frame;
+    var _hs = (G.DATA && G.DATA.HUMAN_SCALE) || 1;
+    var _fd = (M.FOLLOW_DIST || 6) * _hs;
+    var rise = _fd * Math.tan((M.FOLLOW_PITCH || 15) * Math.PI / 180);
+    /* 步行：相机固定屏幕朝向（人物可原地转身，镜头不甩）；载具：跟车头。 */
+    var vy = (G.vehicle && G.vehicle.mounted) ? D.yaw : (D.camYaw || 0);
+    var fx = Math.sin(vy), fz = -Math.cos(vy);
     var px = D.pos.x, pz = D.pos.z;
-    var eye = 1.7;
-    var camL = [px - fx * (M.FOLLOW_DIST || 6), eye + rise, pz - fz * (M.FOLLOW_DIST || 6)];
+    var eye = 1.7 * _hs;
+    var camL = [px - fx * _fd, eye + rise, pz - fz * _fd];
     var lookL = [px, eye, pz];
     var camW = D.world(fr, camL[0], camL[1], camL[2]);
     var lookW = D.world(fr, lookL[0], lookL[1], lookL[2]);
@@ -42600,6 +43911,8 @@ if (GAME.reg) {
       var tint = [0x8a6f4d, 0x5f7a6a, 0x7d5a5a, 0x4f5f7d].map(npcMat);
       for (var i = 0; i < N.list.length; i++) {
         var np = N.list[i], grp = new THREE.Group();
+        /* 2026-12-06（老板「1m = 调整后的 5m」）：NPC 与主角同一把尺，读 DATA.HUMAN_SCALE=0.2；只缩模型，不改位置/交互 */
+        grp.scale.setScalar((G.DATA && G.DATA.HUMAN_SCALE) || 1);
         var body = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.60, 0.20), tint[np.tint % tint.length]);
         body.position.y = 0.72;
         grp.add(body);
@@ -42913,7 +44226,9 @@ if (GAME.reg) {
     tree: {
       id: 'tree', name: '大树', tag: 'plant', w: 1.0, h: 3.0,
       desc: '一棵能遮阴的树。风一吹，树冠会跟着摆。',
+      lore: '旧世的行道树，灰潮后自己学会了在锈土里扎根；树皮里偶尔能刮出旧年的年轮。',
       cost: { wood: 2 },
+      econ: { prod: { wood: 0.6 }, upkeep: { gold: 0.02 } },
       geo: { parts: [
         { k: 'cyl', r: 0.11, h: 1.30, y: 0.65, c: 0x6b4a2f },
         { k: 'cone', r: 0.62, h: 1.20, y: 1.70, c: 0x3f7a3c },
@@ -42924,7 +44239,9 @@ if (GAME.reg) {
     bush: {
       id: 'bush', name: '灌木', tag: 'plant', w: 0.7, h: 0.9,
       desc: '低矮的一丛，能结野果。放在路边不挡道。',
+      lore: '旧世绿化带里最常见的耐旱灌木。果子酸得皱眉，但幸存者会拿它煮水。',
       cost: { wood: 1 },
+      econ: { prod: { grain: 0.15 } },
       geo: { parts: [
         { k: 'sphere', r: 0.34, y: 0.30, c: 0x3e6f38 },
         { k: 'sphere', r: 0.24, y: 0.42, x: 0.18, c: 0x4a7f40 },
@@ -42934,7 +44251,9 @@ if (GAME.reg) {
     pond: {
       id: 'pond', name: '鱼塘', tag: 'water', w: 1.1, h: 0.5,
       desc: '挖出来的一汪水。能养鱼，也能当景看。',
+      lore: '旧世社区水景的残留。水底沉着半块铭牌，写着“请不要投喂”。',
       cost: { stone: 6 },
+      econ: { prod: { grain: 0.8 } },
       geo: { parts: [
         { k: 'box', w: 1.15, h: 0.12, d: 1.15, y: 0.06, c: 0x8a8577 },
         { k: 'box', w: 1.00, h: 0.06, d: 1.00, y: 0.14, c: 0x3d7fa8 },
@@ -42944,6 +44263,7 @@ if (GAME.reg) {
     fence: {
       id: 'fence', name: '矮栏', tag: 'def', w: 1.0, h: 1.0,
       desc: '一圈矮木栏。划出院子、拦一拦牲口。',
+      lore: '旧世小区围栏的拆解重装。栏杆上还留着褪色的反光条，夜里会亮一下。',
       cost: { wood: 3 },
       geo: { parts: [
         { k: 'box', w: 0.10, h: 0.95, d: 0.10, x: -0.45, y: 0.48, c: 0x6b4a2f },
@@ -42953,9 +44273,11 @@ if (GAME.reg) {
       ] }
     },
     hut: {
-      id: 'hut', name: '木屋', tag: 'live', w: 1.0, h: 1.8,
+      id: 'hut', kit: 'hut', name: '木屋', tag: 'live', w: 1.0, h: 1.8,
       desc: '一间能住人的小木屋。得建在平整的台地上（山地先整平）。',
+      lore: '灰岗最早的一批安置屋。墙板来自旧世广告牌，背面还留着半个洗衣粉商标。',
       cost: { wood: 12, stone: 4 },
+      econ: { prod: { gold: 1.0 }, upkeep: { grain: 0.2 } },
       geo: { parts: [
         { k: 'box', w: 0.86, h: 0.72, d: 0.86, y: 0.36, c: 0x8a6a45 },
         { k: 'cone', r: 0.72, h: 0.62, y: 1.03, c: 0x7a4a34 },
@@ -42965,6 +44287,7 @@ if (GAME.reg) {
     cairn: {
       id: 'cairn', name: '石堆', tag: 'decor', w: 0.9, h: 1.1,
       desc: '几块垒起来的石头。路过的人会加一块，所以它只会越长越高。',
+      lore: '灰潮后的路标习俗：每块石头代表一个还活着的人。没人敢数。',
       cost: { stone: 2 },
       geo: { parts: [
         { k: 'box', w: 0.90, h: 0.30, d: 0.90, y: 0.15, c: 0x8a8577 },
@@ -42976,6 +44299,7 @@ if (GAME.reg) {
     totem: {
       id: 'totem', name: '图腾柱', tag: 'decor', w: 0.8, h: 2.2,
       desc: '一根刻满眼睛的柱子。没人记得它最初刻的是谁。',
+      lore: '旧世社区艺术节的遗留。眼睛原本是彩绘的，灰潮把颜色磨成了骨头白。',
       cost: { wood: 6 },
       geo: { parts: [
         { k: 'cyl', r: 0.34, h: 0.18, y: 0.09, c: 0x6b5f4e },
@@ -42985,9 +44309,11 @@ if (GAME.reg) {
       ] }
     },
     watchtower: {
-      id: 'watchtower', name: '望塔', tag: 'sight', w: 1.1, h: 3.0,
+      id: 'watchtower', kit: 'watchtower', name: '望塔', tag: 'sight', w: 1.1, h: 3.0,
       desc: '四根柱子撑起一个平台。站上去能多看两格 —— 前提是它还没塌。',
+      lore: '旧世消防瞭望塔的民间仿制版。塔顶刻着历任守望者的名字，最后一行是“别学我”。',
       cost: { wood: 14, stone: 4 },
+      econ: { upkeep: { gold: 0.15 } },
       geo: { parts: [
         { k: 'cyl', r: 0.14, h: 2.20, y: 1.10, c: 0x6d5c48, x: -0.32, z: -0.32 },
         { k: 'cyl', r: 0.14, h: 2.20, y: 1.10, c: 0x6d5c48, x: 0.32, z: -0.32 },
@@ -43000,6 +44326,7 @@ if (GAME.reg) {
     banner: {
       id: 'banner', name: '旗标', tag: 'mark', w: 0.7, h: 2.4,
       desc: '一面布。它不挡风，也不挡人，只告诉别人"这儿有人来过"。',
+      lore: '布面裁自旧世广告旗。风大的时候，能看见背面印着半句“欢迎回家”。',
       cost: { wood: 3, cloth: 2 },
       geo: { parts: [
         { k: 'cyl', r: 0.07, h: 2.20, y: 1.10, c: 0x5f5140 },
@@ -43009,7 +44336,9 @@ if (GAME.reg) {
     brazier: {
       id: 'brazier', name: '火盆', tag: 'light', w: 0.8, h: 1.0,
       desc: '夜里能照出一圈光。也照出你不想看见的东西。',
+      lore: '旧世工地照明灯的土法改版。灯罩上有一道焊痕，是某任城主亲手补的。',
       cost: { stone: 3, wood: 2 },
+      econ: { upkeep: { wood: 0.03 } },
       geo: { parts: [
         { k: 'cyl', r: 0.16, h: 0.44, y: 0.22, c: 0x5b544a },
         { k: 'cyl', r: 0.38, h: 0.24, y: 0.56, c: 0x6d6357 },
@@ -43017,8 +44346,9 @@ if (GAME.reg) {
       ] }
     },
     crate: {
-      id: 'crate', name: '补给箱', tag: 'store', w: 0.9, h: 0.8,
+      id: 'crate', name: '补给箱', tag: 'store', w: 0.9, h: 0.8, asset: 'crate',
       desc: '钉死的木箱。里面是什么取决于你最后一次补给还剩什么。',
+      lore: '旧世物流的标准化周转箱。箱侧二维码早糊了，偶尔还能扫出一段停运通知。',
       cost: { wood: 5 },
       geo: { parts: [
         { k: 'box', w: 0.86, h: 0.66, d: 0.86, y: 0.33, c: 0x7a6448 },
@@ -43028,6 +44358,7 @@ if (GAME.reg) {
     palisade: {
       id: 'palisade', name: '木栅', tag: 'def', w: 1.1, h: 1.6,
       desc: '削尖的木桩围一圈。挡不住大军，但能让狼多想两秒。',
+      lore: '灰岗最早的外围防线。桩底埋着旧世路牌的金属杆，挖出来还能卖。',
       cost: { wood: 8 },
       geo: { parts: [
         { k: 'box', w: 1.05, h: 0.14, d: 0.18, y: 0.72, c: 0x6f5c45 },
@@ -43040,7 +44371,9 @@ if (GAME.reg) {
     shrine: {
       id: 'shrine', name: '神龛', tag: 'relic', w: 1.0, h: 1.8,
       desc: '供着没人叫得出名字的东西。香火断了很久，石头还在。',
+      lore: '供桌下压着旧世社区中心的门牌。没人知道为什么供它，但没人敢拆。',
       cost: { stone: 8 },
+      econ: { prod: { gold: 0.25 }, upkeep: { grain: 0.05 } },
       geo: { parts: [
         { k: 'box', w: 1.00, h: 0.22, d: 1.00, y: 0.11, c: 0x6a6559 },
         { k: 'box', w: 0.72, h: 1.00, d: 0.72, y: 0.72, c: 0x827b6c },
@@ -43052,7 +44385,9 @@ if (GAME.reg) {
     pontoon: {
       id: 'pontoon', name: '浮台', tag: 'water', ground: 'water', w: 1.3, h: 0.5,
       desc: '几只空桶扎成的台子。踩上去晃，但能站人、能堆货。',
+      lore: '旧世码头浮桥的应急替代。桶身印着不同公司的标志，像一套没人集的邮票。',
       cost: { wood: 10 },
+      econ: { prod: { grain: 0.2 } },
       geo: { parts: [
         { k: 'box', w: 1.30, h: 0.20, d: 1.00, y: 0.06, c: 0x8a7355 },
         { k: 'cyl', r: 0.20, h: 0.92, y: 0.02, c: 0x6f5c45, x: -0.40, z: -0.30, rx: 90 },
@@ -43064,7 +44399,9 @@ if (GAME.reg) {
     boat: {
       id: 'boat', name: '小舟', tag: 'water', ground: 'water', w: 0.9, h: 0.6,
       desc: '一条只能坐两个人的船。它去不了远海，但足够过一条河。',
+      lore: '旧世公园脚踏船的骨架。船底刻着两个名字，被水泡得只剩姓氏。',
       cost: { wood: 8 },
+      econ: { prod: { grain: 0.3 }, upkeep: { wood: 0.02 } },
       geo: { parts: [
         { k: 'box', w: 0.42, h: 0.26, d: 0.90, y: 0.10, c: 0x7a6244 },
         { k: 'box', w: 0.20, h: 0.30, d: 0.86, y: 0.26, c: 0x6b5439 },
@@ -43074,13 +44411,73 @@ if (GAME.reg) {
     pier: {
       id: 'pier', name: '栈桥', tag: 'water', ground: 'coast', w: 1.2, h: 0.6,
       desc: '从岸边伸出去的几块板。有它，船才知道该停在哪。',
+      lore: '旧世渡口的残桩重建。桩上系着的旧缆绳还没烂，摸上去像一段晒干的蛇。',
       cost: { wood: 12, stone: 4 },
+      econ: { prod: { grain: 0.2 }, upkeep: { wood: 0.02 } },
       geo: { parts: [
         { k: 'box', w: 0.70, h: 0.14, d: 1.20, y: 0.28, c: 0x8a7355 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: -0.22, z: 0.40 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: 0.22, z: 0.40 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: -0.22, z: -0.40 },
         { k: 'cyl', r: 0.08, h: 0.60, y: 0.10, c: 0x6b5439, x: 0.22, z: -0.40 }
+      ] }
+    },
+    /* ---- v161.12 生产链 + 道路 ---- */
+    waystone: {
+      id: 'waystone', name: '路碑', tag: 'mark', w: 0.4, h: 1.6, asset: 'waystone',
+      desc: '一块立在路边的石碑，给后来的人指个方向。',
+      lore: '旧世公路里程碑的仿制。碑背刻着“离旧都 0 km”的旧字，没人知道是谁改的。',
+      cost: { stone: 2 },
+      geo: { parts: [
+        { k: 'box', w: 0.28, h: 1.55, d: 0.24, y: 0.78, c: 0x8a8577 }
+      ] }
+    },
+    road: {
+      id: 'road', name: '土路', tag: 'road', road: 1, w: 1.0, h: 0.12,
+      desc: '压实的土路。把建筑接回城，产出 +25%；一格一格铺，断头路不算通。',
+      lore: '旧世路网的第一层。路基里混着碎砖和骨料，走上去会有很轻的碎响。',
+      cost: { stone: 1 },
+      geo: { parts: [
+        { k: 'box', w: 1.0, h: 0.07, d: 1.0, y: 0.035, c: 0x8a7a5f },
+        { k: 'box', w: 0.82, h: 0.02, d: 0.15, y: 0.075, c: 0x6f624c }
+      ] }
+    },
+    quarry: {
+      id: 'quarry', kit: 'quarry', name: '采石场', tag: 'mine', w: 1.2, h: 0.8,
+      desc: '凿开的石坑。每天出石料，是冶炼链的第一环。',
+      lore: '旧世建材场的采石面。坑壁上留着切割机的弧痕，像一圈圈没写完的年轮。',
+      cost: { wood: 8, stone: 4 },
+      econ: { prod: { stone: 0.8 } },
+      geo: { parts: [
+        { k: 'box', w: 1.15, h: 0.18, d: 1.15, y: 0.09, c: 0x8f8778 },
+        { k: 'box', w: 0.72, h: 0.22, d: 0.72, y: 0.20, c: 0x5c574d },
+        { k: 'box', w: 0.28, h: 0.42, d: 0.28, x: -0.38, z: 0.28, y: 0.28, c: 0x9b9384 },
+        { k: 'box', w: 0.22, h: 0.30, d: 0.22, x: 0.36, z: -0.30, y: 0.24, c: 0x777063 }
+      ] }
+    },
+    smelter: {
+      id: 'smelter', kit: 'smelter', name: '冶炼炉', tag: 'craft', w: 1.0, h: 2.4,
+      desc: '把石料和木头烧成废钢。吃石 1、木 0.5 / 日，出铁 0.5 / 日。',
+      lore: '旧世市政供暖锅炉的改造版。炉门内侧铸着厂家铭牌，还能读出“冬季保供”四个字。',
+      cost: { wood: 12, stone: 12 },
+      econ: { input: { stone: 1.0, wood: 0.5 }, prod: { iron: 0.5 } },
+      geo: { parts: [
+        { k: 'box', w: 0.92, h: 0.78, d: 0.92, y: 0.39, c: 0x6f6455 },
+        { k: 'cyl', r: 0.20, h: 0.72, y: 1.35, c: 0x5b5247 },
+        { k: 'cone', r: 0.24, h: 0.36, y: 1.90, c: 0x8a5c3b },
+        { k: 'box', w: 0.30, h: 0.18, d: 0.06, y: 0.28, z: 0.47, c: 0xff7a2a }
+      ] }
+    },
+    workshop: {
+      id: 'workshop', kit: 'workshop', name: '工坊', tag: 'craft', w: 1.1, h: 1.6,
+      desc: '把木料和废钢做成能卖钱的东西。吃木 0.6、铁 0.3 / 日，出旧币 2 / 日。',
+      lore: '旧世维修车间的骨架。墙上挂着一块没写完的排班表，最后一个名字被灰潮抹掉了。',
+      cost: { wood: 20, stone: 10, iron: 4 },
+      econ: { input: { wood: 0.6, iron: 0.3 }, prod: { gold: 2.0 } },
+      geo: { parts: [
+        { k: 'box', w: 1.02, h: 0.70, d: 1.02, y: 0.35, c: 0x8a6a45 },
+        { k: 'cone', r: 0.82, h: 0.52, y: 0.96, c: 0x6f4a34 },
+        { k: 'box', w: 0.28, h: 0.32, d: 0.06, y: 0.16, z: 0.53, c: 0x4a3020 }
       ] }
     }
   };
@@ -43121,7 +44518,12 @@ if (GAME.reg) {
     bush: { g: 'land', slopeMax: 9.0 },        /* 灌木最不挑地 */
     pond: { g: 'flat', slopeMax: 2.5 },        /* 水面必须端平，不然一边高一边低 */
     fence: { g: 'land', slopeMax: 6.0 },       /* 栅栏顺着坡走 */
-    hut: { g: 'flat', slopeMax: 2.2 }          /* 屋子最挑地：整平过的台地正好 */
+    hut: { g: 'flat', slopeMax: 2.2 },         /* 屋子最挑地：整平过的台地正好 */
+    waystone: { g: 'land', slopeMax: 12.0 },
+    road: { g: 'land', slopeMax: 9.0 },        /* 路能顺着坡爬 */
+    quarry: { g: 'land', slopeMax: 6.0 },
+    smelter: { g: 'flat', slopeMax: 2.5 },
+    workshop: { g: 'flat', slopeMax: 2.5 }
   };
   (function () {
     for (var k in GROUND) {
@@ -43139,6 +44541,73 @@ if (GAME.reg) {
     return out;
   };
   PL.item = function (id) { return (id && ITEMS[id]) || null; };
+
+  /* ============================================================
+   * v161.45 城市/工坊模块 kit（老板「城市模块 kit」）
+   * ------------------------------------------------------------
+   * 不再每栋写死一整组 geo；按模块组合：地基/墙/屋顶/烟囱/管线/堆场/破损件。
+   * map3d.makeProp 有 item.kit 时优先走这里，rec.lv/rec.t 提供等级/种子变化。
+   * ============================================================ */
+  var _KIT = {
+    foundation: [ { k: 'box', w: 1.02, h: 0.10, d: 1.02, y: 0.05, c: 0x6b6255 } ],
+    wall: function (c) { return [
+      { k: 'box', w: 0.86, h: 0.62, d: 0.78, y: 0.36, c: c || 0x8a7a5f },
+      { k: 'box', w: 0.14, h: 0.30, d: 0.04, y: 0.18, z: 0.40, c: 0x4a3a2a }
+    ]; },
+    flatRoof: function (c) { return [ { k: 'box', w: 0.96, h: 0.10, d: 0.88, y: 0.72, c: c || 0x6e5e49 } ]; },
+    gableRoof: function (c) { return [ { k: 'cone', r: 0.72, h: 0.52, y: 0.82, c: c || 0x7a4a34 } ]; },
+    chimney: function (h, c) { return [ { k: 'cyl', r: 0.12, h: h || 0.9, y: 0.48 + (h || 0.9) / 2, c: c || 0x5d554a } ]; },
+    tank: [ { k: 'cyl', r: 0.24, h: 0.46, y: 0.36, c: 0x6f6a5e } ],
+    pipe: [ { k: 'cyl', r: 0.07, h: 1.15, y: 0.42, rx: 90, c: 0x5b544a } ],
+    crates: [ { k: 'box', w: 0.30, h: 0.26, d: 0.30, x: 0.45, y: 0.14, z: -0.36, c: 0x7a6448 } ],
+    rubble: [ { k: 'box', w: 0.16, h: 0.10, d: 0.16, x: -0.46, y: 0.05, z: 0.44, c: 0x6f6a5e, rx: 22 } ],
+    sign: [ { k: 'box', w: 0.30, h: 0.18, d: 0.04, y: 0.60, z: 0.42, c: 0x9a6a3a } ],
+    legs: [ { k: 'box', w: 0.08, h: 1.05, d: 0.08, x: -0.30, y: 0.52, z: -0.30, c: 0x6b5a45 },
+      { k: 'box', w: 0.08, h: 1.05, d: 0.08, x: 0.30, y: 0.52, z: 0.30, c: 0x6b5a45 } ]
+  };
+  PL.KIT = _KIT;
+  PL.kitParts = function (kind, item, rec) {
+    var lv = Math.max(1, Math.min(5, (rec && rec.lv) | 0 || 1));
+    var seed = ((rec && rec.t) | 0) || (item && (item.name || '').length) || 7;
+    var r = function (n) { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed >>> 0) % n; };
+    var wallC = [0x8a7a5f, 0x7d6a52, 0x74695b][r(3)];
+    var roofC = [0x7a4a34, 0x6e5e49, 0x8a5a3a][r(3)];
+    function mul(parts, k, dy) { return parts.map(function (p) { var q = {}; for (var x in p) q[x] = p[x]; q.h = (q.h || 0.1) * k; q.y = (q.y || 0) + (dy || 0); return q; }); }
+    if (kind === 'hut') {
+      var a = _KIT.foundation.concat(_KIT.wall(wallC));
+      a = a.concat(r(2) ? _KIT.gableRoof(roofC) : _KIT.flatRoof(roofC));
+      if (r(3) === 0) a = a.concat(_KIT.rubble);
+      return a;
+    }
+    if (kind === 'smelter') {
+      var b = _KIT.foundation.concat(_KIT.wall(0x74695b));
+      b.push({ k: 'cyl', r: 0.20, h: 0.72, y: 1.08, c: 0x5d554a });
+      b.push({ k: 'cyl', r: 0.22, h: 0.36, y: 1.58, c: 0x8a5c3b });
+      b.push({ k: 'box', w: 0.30, h: 0.18, d: 0.06, y: 0.28, z: 0.44, c: 0xff7a2a });
+      if (lv >= 3) b = b.concat(_KIT.pipe);
+      return b;
+    }
+    if (kind === 'workshop') {
+      var c = _KIT.foundation.concat(_KIT.wall(0x7d6a52)).concat(_KIT.flatRoof(roofC));
+      c = c.concat(_KIT.crates).concat(_KIT.sign);
+      if (lv >= 3) c.push({ k: 'box', w: 0.24, h: 0.55, d: 0.24, x: -0.42, y: 0.28, c: 0x6e6a63 });
+      return c;
+    }
+    if (kind === 'quarry') {
+      var d = [{ k: 'box', w: 1.15, h: 0.18, d: 1.15, y: 0.09, c: 0x8f8778 },
+        { k: 'box', w: 0.72, h: 0.22, d: 0.72, y: 0.20, c: 0x5c574d }];
+      d.push({ k: 'box', w: 0.28, h: 0.42, d: 0.28, x: -0.38, z: 0.28, y: 0.28, c: 0x9b9384 });
+      d.push({ k: 'box', w: 0.22, h: 0.30, d: 0.22, x: 0.36, z: -0.30, y: 0.24, c: 0x777063 });
+      return d;
+    }
+    if (kind === 'watchtower') {
+      return _KIT.legs.concat([
+        { k: 'box', w: 0.96, h: 0.10, d: 0.96, y: 1.08, c: 0x7d6a52 },
+        { k: 'cone', r: 0.60, h: 0.46, y: 1.36, c: 0x8a5c3b }
+      ]);
+    }
+    return null;
+  };
 
   /* 让别处也能走 DATA 这把尺（将来目录搬进 data.js 时不用改调用方）。 */
   if (GAME.DATA) GAME.DATA.PLACEABLES = ITEMS;
@@ -43170,12 +44639,13 @@ if (GAME.reg) {
   PL.fire = _fire;
 
   /* 每月/每日跑一次（P1 无人调用；P2 由 growth.monthly 或主循环接上）。 */
-  PL.tick = function () {
+  PL.tick = function (gameHours) {
     var b = bucket(); if (!b) return 0;
+    if (PL.econTick) PL.econTick(gameHours);
     var n = 0;
     for (var ci in b) {
       if (!b[ci]) continue;
-      _fire('onTick', { ci: +ci, i: b[ci].i, p: b[ci] });
+      _fire('onTick', { ci: +ci, i: b[ci].i, p: b[ci], hours: +gameHours || 0 });
       n++;
     }
     return n;
@@ -43215,6 +44685,196 @@ if (GAME.reg) {
   PL.all = function () { return bucket(false) || {}; };
   /* 方格键：与 GAME.terrain **同一套键**（"i,j"），一条链到底 */
   PL.keyOf = function (i, j) { return (i | 0) + ',' + (j | 0); };
+  /* v161.7 Phase 1：城外建造物的**归属** —— 最近城 + 行政半径；超出 = 前哨（无主）。
+     只读 state.cities，不写 city.cells；旧档没有 cityId 的记录按前哨处理。 */
+  PL.ADMIN_R = 30;
+  PL.adminOf = function (i, j) {
+    var st = GAME.state, best = null, bd = 1e9;
+    var cs = (st && st.cities) || [];
+    for (var k = 0; k < cs.length; k++) {
+      var c = cs[k];
+      if (!c || c.x == null || c.y == null) continue;
+      var d = Math.hypot((+c.x) - (+i), (+c.y) - (+j));
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (!best || bd > PL.ADMIN_R) return { cityId: null, pid: null, dist: best ? +bd.toFixed(1) : null, outpost: true };
+    return { cityId: best.id, pid: (GAME.pidOf ? GAME.pidOf(best) : (best.pid | 0)), dist: +bd.toFixed(1), outpost: false };
+  };
+  PL.cityNameOf = function (i, j) {
+    var a = PL.adminOf(i, j);
+    if (!a.cityId) return '前哨（无主）';
+    var c = GAME.cityById ? GAME.cityById(a.cityId) : null;
+    return c ? c.name : '前哨（无主）';
+  };
+  /* v161.8：收费/统计。目录里 cloth 不是城市资源 → 折成 wood，避免“找不到资源键”。 */
+  PL.REFUND_RATE = 0.5;
+  PL.RES_KEYS = { grain: 1, wood: 1, stone: 1, iron: 1, gold: 1, jewel: 1 };
+  PL.costOf = function (itemId) {
+    var it = PL.item(itemId), out = {};
+    if (!it || !it.cost) return out;
+    for (var k in it.cost) {
+      if (!PL.RES_KEYS[k]) continue;
+      out[k] = (out[k] || 0) + Math.max(0, Math.floor(+it.cost[k] || 0));
+    }
+    if (it.cost.cloth) out.wood = (out.wood || 0) + Math.floor(+it.cost.cloth || 0);
+    return out;
+  };
+  PL.costText = function (itemId) { return PL.costObjText(PL.costOf(itemId)); };
+  PL.costObjText = function (c) {
+    var a = [], rn = {};
+    ((GAME.DATA && GAME.DATA.RESOURCES) || []).forEach(function (r) { if (r && r.key) rn[r.key] = r.name; });
+    for (var k in (c || {})) if (c[k] > 0) a.push((rn[k] || k) + ' ' + c[k]);
+    return a.length ? a.join(' · ') : '免费';
+  };
+  PL.statsOfCity = function (cityId) {
+    var b = bucket(false), total = 0, by = {};
+    if (!b) return { total: 0, by: by };
+    for (var k in b) {
+      var r = b[k];
+      if (!r || r.cityId !== cityId) continue;
+      total++; by[r.i] = (by[r.i] || 0) + 1;
+    }
+    return { total: total, by: by };
+  };
+  /* v161.10：城外建筑经济。速率 = /游戏日；产出先付维护，付不起就停工。 */
+  PL.ECON_DAY_H = 24;
+  PL.econOf = function (itemId) { var it = PL.item(itemId); return (it && it.econ) || null; };
+  PL.econText = function (itemId) {
+    var e = PL.econOf(itemId); if (!e) return '';
+    var a = [], rn = {};
+    ((GAME.DATA && GAME.DATA.RESOURCES) || []).forEach(function (r) { if (r && r.key) rn[r.key] = r.name; });
+    for (var k in (e.prod || {})) if (e.prod[k] > 0) a.push('+' + (rn[k] || k) + ' ' + e.prod[k] + '/日');
+    for (var ki in (e.input || {})) if (e.input[ki] > 0) a.push('耗' + (rn[ki] || ki) + ' ' + e.input[ki] + '/日');
+    for (var k2 in (e.upkeep || {})) if (e.upkeep[k2] > 0) a.push('-' + (rn[k2] || k2) + ' ' + e.upkeep[k2] + '/日');
+    return a.join(' · ');
+  };
+  PL.econStats = function (cityId) {
+    var b = bucket(false), prod = {}, up = {}, inp = {}, n = 0;
+    if (!b) return { prod: prod, upkeep: up, input: inp, count: 0 };
+    for (var k in b) {
+      var r = b[k]; if (!r || r.cityId !== cityId) continue;
+      var e = PL.econOf(r.i); if (!e) continue;
+      n++;
+      var _lv = recLv(r), _ij2 = _parseKey(k), _mul2 = 1 + (PL.roadLinkedOf(_ij2[0], _ij2[1]) ? PL.ROAD_BONUS : 0);
+      inp = inp || {};
+      for (var p in (e.prod || {})) prod[p] = (prod[p] || 0) + (+e.prod[p] || 0) * _lv * _mul2;
+      for (var u in (e.upkeep || {})) up[u] = (up[u] || 0) + (+e.upkeep[u] || 0) * _lv;
+      for (var ii in (e.input || {})) inp[ii] = (inp[ii] || 0) + (+e.input[ii] || 0) * _lv;
+    }
+    return { prod: prod, upkeep: up, input: inp, count: n };
+  };
+  function recLv(p) { return Math.max(1, Math.min(PL.MAX_LV || 5, (p && p.lv) | 0 || 1)); }
+  PL.MAX_LV = 5;
+  /* v161.12：道路连通。从每座城的中心沿 road 记录 BFS；建筑八邻接一条已连路的土路 = 已通。 */
+  PL.ROAD_BONUS = 0.25;
+  var _roadVer = -1, _roadNet = null;
+  function _parseKey(k) { var a = String(k).split(','); return [ +a[0] | 0, +a[1] | 0 ]; }
+  /* v161.52：城市路网节点 —— 城市不是“路网外的一块”，围绕城心给一圈虚拟路格，
+     城外的第一条土路只要接上这一圈，整张网就连通（产出 +25% 同一判据）。 */
+  PL.cityRoadKeys = function (city) {
+    var out = {};
+    if (!city) return out;
+    var cx = Math.round(+city.x || 0), cy = Math.round(+city.y || 0);
+    var r = Math.max(3, Math.min(7, Math.ceil((+city.col || 8) * 0.65)));
+    var rr = Math.max(2, Math.min(5, Math.ceil((+city.row || 6) * 0.55)));
+    for (var dx = -r; dx <= r; dx++) for (var dy = -rr; dy <= rr; dy++) {
+      if (Math.max(Math.abs(dx) / Math.max(1, r), Math.abs(dy) / Math.max(1, rr)) >= 0.62) out[PL.keyOf(cx + dx, cy + dy)] = 1;
+    }
+    return out;
+  };
+  PL.cityRoadSet = function () {
+    var out = {}, cs = (GAME.state && GAME.state.cities) || [];
+    for (var i = 0; i < cs.length; i++) {
+      var m = PL.cityRoadKeys(cs[i]);
+      for (var k in m) out[k] = 1;
+    }
+    return out;
+  };
+  PL.roadNet = function () {
+    if (_roadVer === _ver && _roadNet) return _roadNet;
+    var b = bucket(false), roads = {}, net = {};
+    var _cityRoads = PL.cityRoadSet();
+    for (var _ck in _cityRoads) { roads[_ck] = 1; net[_ck] = 1; }
+    if (b) for (var k in b) { var it = PL.item(b[k] && b[k].i); if (it && it.road) roads[k] = 1; }
+    var q = [], seen = {};
+    function push(i, j) { var k = PL.keyOf(i, j); if (roads[k] && !seen[k]) { seen[k] = 1; net[k] = 1; q.push([i, j]); } }
+    var cities = (GAME.state && GAME.state.cities) || [];
+    for (var c = 0; c < cities.length; c++) {
+      var cx = Math.round(+cities[c].x || 0), cy = Math.round(+cities[c].y || 0);
+      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) push(cx + dx, cy + dy);
+    }
+    for (var qi = 0; qi < q.length; qi++) {
+      var p = q[qi];
+      for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+        if (!ax && !ay) continue; push(p[0] + ax, p[1] + ay);
+      }
+    }
+    _roadVer = _ver; _roadNet = { roads: roads, net: net };
+    return _roadNet;
+  };
+  PL.roadLinkedOf = function (i, j) {
+    var rn = PL.roadNet(), net = rn.net;
+    for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+      if (!ax && !ay) continue;
+      if (net[PL.keyOf(i + ax, j + ay)]) return true;
+    }
+    return false;
+  };
+  function _econTick(gameHours) {
+    var gh = +gameHours || 0;
+    if (gh <= 0) return 0;
+    var b = bucket(false); if (!b) return 0;
+    var n = 0;
+    for (var k in b) {
+      var r = b[k]; if (!r || !r.i) continue;
+      var e = PL.econOf(r.i); if (!e) continue;
+      var city = r.cityId ? (GAME.cityById ? GAME.cityById(r.cityId) : null) : null;
+      if (!city && GAME.currentCity) city = GAME.currentCity();
+      if (!city) continue;
+      r.accP = r.accP || {}; r.accU = r.accU || {}; r.accI = r.accI || {};
+      r.econFull = 0;
+      var _ij = _parseKey(k);
+      r.roadLinked = PL.roadLinkedOf(_ij[0], _ij[1]) ? 1 : 0;
+      var _outMul = 1 + (r.roadLinked ? PL.ROAD_BONUS : 0);
+      var short = false;
+      for (var u in (e.upkeep || {})) {
+        r.accU[u] = (r.accU[u] || 0) + (+e.upkeep[u] || 0) * (recLv(r)) * gh / PL.ECON_DAY_H;
+        var uw = Math.floor(r.accU[u]);
+        if (uw > 0) {
+          r.accU[u] -= uw;
+          if (u === 'gold') { if (GAME.goldOf && GAME.goldOf() < uw) short = true; else GAME.goldAdd(-uw); }
+          else if (GAME.city && GAME.city.sub && GAME.city.sub(city, u, uw) < uw) short = true;
+        }
+      }
+      r.econShort = short ? 1 : 0;
+      if (short) continue;
+      for (var ik in (e.input || {})) {
+        r.accI[ik] = (r.accI[ik] || 0) + (+e.input[ik] || 0) * (recLv(r)) * gh / PL.ECON_DAY_H;
+        var iw = Math.floor(r.accI[ik]);
+        if (iw > 0) {
+          r.accI[ik] -= iw;
+          if (ik === 'gold') { if (!GAME.goldOf || GAME.goldOf() < iw) short = true; else GAME.goldAdd(-iw); }
+          else if (GAME.city && GAME.city.sub && GAME.city.sub(city, ik, iw) < iw) short = true;
+        }
+      }
+      if (short) { r.econShort = 1; continue; }
+      for (var p in (e.prod || {})) {
+        r.accP[p] = (r.accP[p] || 0) + (+e.prod[p] || 0) * (recLv(r)) * _outMul * gh / PL.ECON_DAY_H;
+        var pw = Math.floor(r.accP[p]);
+        if (pw > 0) {
+          r.accP[p] -= pw;
+          if (p === 'gold') { if (GAME.goldAdd) GAME.goldAdd(pw); }
+          else if (GAME.addResCapped) {
+            var _rr = GAME.addResCapped(p, pw, city);
+            if (_rr && _rr.trimmed > 0) r.econFull = 1;
+          } else if (GAME.city && GAME.city.add) GAME.city.add(city, p, pw);
+        }
+      }
+      n++;
+    }
+    return n;
+  }
+  PL.econTick = _econTick;
   PL.at = function (i, j) { var b = bucket(false); return (b && b[PL.keyOf(i, j)]) || null; };
   PL.count = function () { var b = bucket(false), n = 0; if (b) for (var k in b) if (b[k]) n++; return n; };
 
@@ -43345,13 +45005,25 @@ if (GAME.reg) {
     if (!chk.ok) return chk;
     opt = opt || {};
     var b = bucket(true); if (!b) return { ok: false, msg: '世界还没建好。' };
+    var _adm = PL.adminOf(i, j);
+    var _cost = PL.costOf(itemId);
+    var _payer = _adm.cityId ? (GAME.cityById ? GAME.cityById(_adm.cityId) : null) : (GAME.currentCity ? GAME.currentCity() : null);
+    var _hasCost = false; for (var _ck in _cost) if (_cost[_ck] > 0) { _hasCost = true; break; }
+    if (_payer && _hasCost) {
+      if (!GAME.canAffordIn(_payer, _cost)) {
+        return { ok: false, msg: (GAME.costLackMsg ? GAME.costLackMsg(_payer, _cost) : '') || '城市资源不足' };
+      }
+    }
     var rec = {
       i: itemId,
       y: (opt.yaw != null ? +opt.yaw : 0),
       s: (opt.scale != null ? +opt.scale : 1),
       t: Date.now(),
-      ci: (chk.terrain && chk.terrain.ci != null) ? chk.terrain.ci : -1
+      ci: (chk.terrain && chk.terrain.ci != null) ? chk.terrain.ci : -1,
+      cityId: _adm.cityId, pid: _adm.pid,
+      paid: (_payer && _hasCost) ? _cost : null
     };
+    if (_payer && _hasCost) GAME.payCostIn(_payer, _cost);
     b[PL.keyOf(i, j)] = rec;
     _fire('onPlace', { i: i, j: j, ci: rec.ci, it: itemId, p: rec });
     _ver++;
@@ -43363,10 +45035,53 @@ if (GAME.reg) {
     var k = PL.keyOf(i, j);
     if (!b || !b[k]) return { ok: false, msg: '这格没东西可拆。' };
     var rec = b[k];
-    _fire('onRemove', { i: i, j: j, ci: rec.ci, it: rec.i, p: rec });
+    /* v161.8：拆除返还 50%（只退真实付过的资源；旧档没有 paid 不补退） */
+    var _ref = {};
+    if (rec.paid) {
+      var _city = rec.cityId ? (GAME.cityById ? GAME.cityById(rec.cityId) : null) : null;
+      if (!_city && GAME.currentCity) _city = GAME.currentCity();
+      if (_city && GAME.city && GAME.city.add) {
+        for (var _rk in rec.paid) {
+          var _n = Math.floor((+rec.paid[_rk] || 0) * (PL.REFUND_RATE || 0.5));
+          if (_n > 0) {
+            if (_rk === 'gold') { if (GAME.goldAdd) GAME.goldAdd(_n); }
+            else GAME.city.add(_city, _rk, _n);
+            _ref[_rk] = _n;
+          }
+        }
+      }
+    }
+    _fire('onRemove', { i: i, j: j, ci: rec.ci, it: rec.i, p: rec, refund: _ref });
     delete b[k];
     _ver++;
     return { ok: true, msg: '', rec: rec };
+  };
+
+  /* v161.11：城外建筑升级（1~5 级）；产出/维护随等级线性增长。 */
+  PL.upgradeCost = function (i, j) {
+    var b = bucket(false), k = PL.keyOf(i, j), r = b && b[k];
+    if (!r) return null;
+    var lv = recLv(r); if (lv >= (PL.MAX_LV || 5)) return null;
+    var base = PL.costOf(r.i), out = {};
+    for (var ck in base) out[ck] = Math.ceil(base[ck] * (lv + 1) * 0.8);
+    return out;
+  };
+  PL.upgrade = function (i, j) {
+    var b = bucket(false), k = PL.keyOf(i, j), r = b && b[k];
+    if (!r) return { ok: false, msg: '这格没东西可升级。' };
+    var lv = recLv(r); if (lv >= (PL.MAX_LV || 5)) return { ok: false, msg: '已满级' };
+    var cost = PL.upgradeCost(i, j) || {};
+    var city = r.cityId ? (GAME.cityById ? GAME.cityById(r.cityId) : null) : (GAME.currentCity ? GAME.currentCity() : null);
+    var has = false; for (var ck in cost) if (cost[ck] > 0) { has = true; break; }
+    if (city && has) {
+      if (!GAME.canAffordIn(city, cost)) return { ok: false, msg: (GAME.costLackMsg ? GAME.costLackMsg(city, cost) : '') || '资源不足' };
+      GAME.payCostIn(city, cost);
+      r.paid = r.paid || {}; for (var pk in cost) r.paid[pk] = (r.paid[pk] || 0) + cost[pk];
+    }
+    r.lv = lv + 1;
+    r.s = Math.round((r.s || 1) * 1.06 * 1000) / 1000;
+    _ver++;
+    return { ok: true, msg: '已升级 Lv' + r.lv, lv: r.lv, cost: cost };
   };
 
   /* 旋转：默认每次 45°。返回新的朝向（度）。 */

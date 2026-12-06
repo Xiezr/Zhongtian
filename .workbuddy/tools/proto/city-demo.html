@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>200m 示范城 · 5×5 街廓</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#171b1d}
+  body{font:13px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#e4e8ea}
+  canvas{display:block}
+  #hud{position:fixed;left:16px;top:14px;width:310px;padding:13px 15px;background:rgba(13,18,21,.82);border:1px solid rgba(255,255,255,.09);border-radius:12px;backdrop-filter:blur(10px);pointer-events:none}
+  #hud h1{margin:0 0 5px;font-size:15px;letter-spacing:.04em;color:#f1e5cf}
+  #hud .sub{font-size:11px;color:#93a4ad;margin-bottom:9px}
+  #hud .row{display:flex;justify-content:space-between;padding:2px 0;font-size:11px;color:#aab7bf}
+  #hud .row b{color:#e9d5b0;font-weight:500}
+  #bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:7px;padding:7px;border-radius:13px;background:rgba(13,18,21,.84);border:1px solid rgba(255,255,255,.09);backdrop-filter:blur(10px)}
+  button{appearance:none;border:1px solid rgba(255,255,255,.12);border-radius:8px;background:rgba(255,255,255,.055);color:#e6eef5;font:inherit;padding:7px 11px;cursor:pointer}
+  button:hover{background:rgba(255,255,255,.12)}
+  button.on{background:rgba(243,207,132,.16);border-color:rgba(243,207,132,.5);color:#ffe8b8}
+  #legend{position:fixed;right:16px;bottom:20px;font-size:11px;color:#a7b5bd;text-align:right;line-height:1.8}
+  #legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+  #note{position:fixed;right:16px;top:16px;max-width:270px;text-align:right;font-size:11px;color:#8e9da5;line-height:1.6}
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>200m 示范城</h1>
+  <div class="sub">5×5 街廓 · 中央广场 40m · 城墙 190m</div>
+  <div class="row"><span>主街 / 次街 / 巷</span><b>8m / 6m / 3m</b></div>
+  <div class="row"><span>街廓</span><b>24 块 · 28×28m</b></div>
+  <div class="row"><span>地块</span><b>约 96 块 · 建筑退线</b></div>
+  <div class="row"><span>建筑</span><b>1–3 层 · 混合用途</b></div>
+</div>
+<div id="bar">
+  <button id="b-bird" class="on">鸟瞰</button>
+  <button id="b-square">中心广场</button>
+  <button id="b-street">街景</button>
+  <button id="b-label">标签</button>
+</div>
+<div id="legend">
+  <div><i style="background:#3b3d3b"></i>主街/次街</div>
+  <div><i style="background:#b9a67d"></i>人行道 / 广场</div>
+  <div><i style="background:#8c6a45"></i>住宅 / 商铺</div>
+  <div><i style="background:#5f6c6f"></i>工坊 / 仓库</div>
+</div>
+<div id="note">拖动旋转 · 滚轮缩放 · 按钮切换视角</div>
+<script src="../../../vendor/three.min.js"></script>
+<script>
+(function(){
+  'use strict';
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x9aa9b1);
+  scene.fog=new THREE.Fog(0x9aa9b1,260,620);
+  const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.2,1600);
+  const renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+  renderer.setSize(innerWidth,innerHeight);
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0xb9c6cc,.75));
+  scene.add(new THREE.HemisphereLight(0xc9d8dd,0x5b4b38,.55));
+  const sun=new THREE.DirectionalLight(0xffe3bd,1.35);
+  sun.position.set(-120,180,90);
+  sun.castShadow=true;
+  sun.shadow.mapSize.set(2048,2048);
+  sun.shadow.camera.left=-150; sun.shadow.camera.right=150;
+  sun.shadow.camera.top=150; sun.shadow.camera.bottom=-150;
+  sun.shadow.camera.near=1; sun.shadow.camera.far=500;
+  scene.add(sun);
+
+  const matCache={};
+  function mat(color,opts){
+    const key=color+':'+JSON.stringify(opts||{});
+    if(matCache[key]) return matCache[key];
+    const o={color:color};
+    if(opts) for(const k in opts) o[k]=opts[k];
+    const m=new THREE.MeshLambertMaterial(o); matCache[key]=m; return m;
+  }
+  function box(w,h,d,x,y,z,color,opts,parent){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(color,opts));
+    m.position.set(x,y+h/2,z); m.castShadow=true; m.receiveShadow=true;
+    (parent||scene).add(m); return m;
+  }
+  function plane(w,d,x,y,z,color,parent){
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),mat(color));
+    m.rotation.x=-Math.PI/2; m.position.set(x,y,z); m.receiveShadow=true; (parent||scene).add(m); return m;
+  }
+  function cyl(rt,rb,h,x,y,z,color,seg,parent){
+    const m=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,seg||10),mat(color));
+    m.position.set(x,y+h/2,z); m.castShadow=true; m.receiveShadow=true; (parent||scene).add(m); return m;
+  }
+  function cone(r,h,x,y,z,color,seg,parent){
+    const m=new THREE.Mesh(new THREE.ConeGeometry(r,h,seg||4),mat(color));
+    m.position.set(x,y+h/2,z); m.rotation.y=Math.PI/4; m.castShadow=true; (parent||scene).add(m); return m;
+  }
+  function hash(a,b){let x=((a|0)*374761393+(b|0)*668265263)>>>0;x=(x^(x>>>13))*1274126177>>>0;return ((x^(x>>>16))>>>0)/4294967295;}
+
+  const C={dirt:0x8a7657, dirt2:0x9b8564, road:0x3b3d3b, road2:0x464845, walk:0xb9a67d, walk2:0xc9b58a, stone:0x8d8b80,
+    plaster:0xb49b76, plaster2:0x9e8666, brick:0x8c5f45, wood:0x6d5238, metal:0x5f6c6f, rust:0x8a5a3d, roof:0x6b4a36, roof2:0x4f5b5a,
+    dark:0x2e3436, glass:0xffd27a, green:0x62734a, green2:0x77865a, sand:0xc5b08a};
+
+  /* ---------- 地面 / 街道 ---------- */
+  plane(230,230,0,-.02,0,C.dirt);
+  const STREETS=[-51,-17,17,51];
+  for(const x of STREETS){
+    plane(6,190,x,.015,0,C.road);
+    plane(1,190,x-3.5,.03,0,C.walk); plane(1,190,x+3.5,.03,0,C.walk);
+  }
+  for(const z of STREETS){
+    plane(190,6,0,.016,z,C.road);
+    plane(190,1,0,.031,z-3.5,C.walk); plane(190,1,0,.031,z+3.5,C.walk);
+  }
+  /* 路中间褪色线 */
+  for(const x of STREETS){
+    for(let z=-82;z<=82;z+=14) plane(.12,6,x,.04,z,0xb7a06f);
+  }
+  for(const z of STREETS){
+    for(let x=-82;x<=82;x+=14) plane(6,.12,x,.041,z,0xb7a06f);
+  }
+
+  /* ---------- 城墙 / 城门 ---------- */
+  function wallSeg(x,z,w,d){
+    box(w,6.4,d,x,0,z,C.stone);
+    for(let t=-w/2+1;t<w/2;t+=2.4) box(1.2,.8,d+.2,x+t,6.4,z,C.stone);
+  }
+  wallSeg(0,-95,190,1.8);
+  wallSeg(-95,0,1.8,190);
+  wallSeg(95,0,1.8,190);
+  wallSeg(-55,95,80,1.8); wallSeg(55,95,80,1.8);
+  /* 南门 + 塔 */
+  box(7,8,3,-7,0,95,C.stone); box(7,8,3,7,0,95,C.stone);
+  box(20,1.2,2.6,0,8,95,C.dark);
+  box(6,7,6,-14,0,95,C.stone); box(6,7,6,14,0,95,C.stone);
+  cone(4.4,3,-14,7,95,C.roof,4); cone(4.4,3,14,7,95,C.roof,4);
+  box(11,.35,1.1,0,4.4,95,C.wood); /* 门楣 */
+  /* 四角塔 */
+  [[-92,-92],[92,-92],[-92,92],[92,92]].forEach(function(p){
+    box(7,9,7,p[0],0,p[1],C.stone); cone(4.8,3.6,p[0],9,p[1],C.roof,4);
+  });
+
+  /* ---------- 街廓 / 地块建筑 ---------- */
+  const BLOCKS=[-68,-34,0,34,68];
+  const BS=28;
+  function frontOf(px,pz,bx,bz){
+    const dx=px-bx, dz=pz-bz;
+    if(Math.abs(dx)>=Math.abs(dz)) return {nx:dx>0?1:-1,nz:0,ry:dx>0?Math.PI/2:-Math.PI/2};
+    return {nx:0,nz:dz>0?1:-1,ry:dz>0?0:Math.PI};
+  }
+  function windows(px,pz,w,h,story,front,col){
+    const cols=Math.max(2,Math.floor(w/3)), rows=story;
+    for(let r=0;r<rows;r++){
+      for(let c=0;c<cols;c++){
+        const sx=(c+.5)/cols*w-w/2;
+        const y=1.6+r*3.0;
+        let wy=px+front.nx*(w/2+.03), wz=pz+front.nz*(w/2+.03);
+        let wx=px+ (front.nx?0:sx), wz2=pz+(front.nx?sx:0);
+        if(front.nx) { wy=px+front.nx*(w/2+.04); wz2=pz+sx; }
+        else { wy=px+sx; wz2=pz+front.nz*(w/2+.04); }
+        box(front.nx?.08:.9,.7,.08,wy,y,wz2,C.glass,{emissive:0x7a4a18});
+      }
+    }
+  }
+  function house(px,pz,bx,bz,sz,story,tone){
+    const front=frontOf(px,pz,bx,bz), h=story*3.1;
+    box(sz,h,sz*.86,px,0,pz,tone);
+    /* 坡屋顶：中间脊 + 两片斜板（低模） */
+    const rw=sz*1.12;
+    const r1=box(rw,.22,sz*.5,px,h+.35,pz-sz*.2,C.roof,{});
+    r1.rotation.x=.42;
+    const r2=box(rw,.22,sz*.5,px,h+.35,pz+sz*.2,C.roof,{});
+    r2.rotation.x=-.42;
+    box(.42,1.5,.42,px+sz*.28,h+.6,pz-sz*.25,C.brick);
+    /* 门 + 雨棚 */
+    const dx=px+front.nx*(sz*.43+.05), dz=pz+front.nz*(sz*.43+.05);
+    box(front.nx? .06:1.0, 2.1, front.nx?1.0:.06, dx,0,dz,C.wood);
+    box(front.nx? .55:1.5, .12, front.nx?1.5:.55, dx,2.3,dz,C.rust);
+    windows(px,pz,sz*.8,h,story,front,tone);
+    /* 院子围栏（半圈） */
+    box(sz*.9,.55,.12,px,0,pz+sz*.55,C.wood);
+  }
+  function shop(px,pz,bx,bz,sz,tone){
+    const front=frontOf(px,pz,bx,bz), h=3.6;
+    box(sz,h,sz*.82,px,0,pz,tone);
+    box(sz*1.05,.22,sz*.9,px,h,pz,C.roof2);
+    /* 条纹雨棚 */
+    const ax=px+front.nx*(sz*.48+.8), az=pz+front.nz*(sz*.48+.8);
+    box(front.nx?2.0:sz*.9,.12,front.nx?sz*.9:2.0,ax,2.8,az,0xc27a4a);
+    for(let s=-1;s<=1;s++) box(front.nx?.35:.7,.03,.7,ax+(front.nx?0:s*.6),2.9,az+(front.nx?s*.6:0),0xf1d7a2);
+    box(front.nx? .06:1.2,2.0,front.nx?1.2:.06,px+front.nx*(sz*.45),0,pz+front.nz*(sz*.45),C.dark);
+    windows(px,pz,sz*.7,h,1,front,tone);
+    /* 招牌 */
+    box(front.nx? .12:2.2,.5,.12,px+front.nx*(sz*.5),3.1,pz+front.nz*(sz*.5),0xd6b36f);
+  }
+  function workshop(px,pz,bx,bz,sz,tone){
+    const front=frontOf(px,pz,bx,bz), h=4.4;
+    box(sz,h,sz*.82,px,0,pz,tone);
+    box(sz*1.05,.25,sz*.9,px,h,pz,C.metal);
+    cyl(.5,.62,3.2,px+sz*.28,h,pz-sz*.24,C.brick,8);
+    box(.8,.8,.8,px-sz*.3,0,pz+sz*.3,C.rust);
+    box(.7,.7,.7,px-sz*.05,0,pz+sz*.32,C.wood);
+    box(front.nx? .06:2.2,2.4,front.nx?2.2:.06,px+front.nx*(sz*.44),0,pz+front.nz*(sz*.44),C.dark);
+    windows(px,pz,sz*.55,h-1.5,1,front,tone);
+  }
+  function warehouse(px,pz,bx,bz,sz,tone){
+    const front=frontOf(px,pz,bx,bz), h=5.2;
+    box(sz*1.05,h,sz*.92,px,0,pz,tone);
+    box(sz*1.08,.2,sz*.96,px,h,pz,C.metal);
+    box(front.nx? .06:3.0,3.2,front.nx?3.0:.06,px+front.nx*(sz*.53),0,pz+front.nz*(sz*.53),C.dark);
+    box(.8,.7,.8,px-sz*.3,0,pz+sz*.35,C.rust);
+  }
+  function ruin(px,pz,sz,tone){
+    box(sz*.7,1.3,.5,px,0,pz-sz*.3,tone);
+    box(.5,2.1,sz*.6,px-sz*.3,0,pz,tone);
+    box(.7,.7,.7,px+sz*.25,0,pz+sz*.1,C.stone);
+    box(.5,.5,.5,px-sz*.1,0,pz-sz*.05,C.brick);
+  }
+  function lots(px,pz,sz,tone){
+    box(.9,.6,.9,px-sz*.3,0,pz,C.wood);
+    box(.7,.7,.7,px+sz*.3,0,pz+sz*.25,C.rust);
+    box(.5,.5,.5,px,0,pz-sz*.2,C.stone);
+    /* 小树 */
+    tree(px+sz*.25,pz-sz*.25,.6);
+  }
+  function tree(x,z,s){
+    cyl(.18*s,.28*s,2.2*s,x,0,z,0x5d4630,6);
+    cone(1.35*s,2.2*s,x,2.0*s,z,C.green,7);
+    cone(.95*s,1.7*s,x,3.2*s,z,C.green2,7);
+  }
+  function lamp(x,z){
+    cyl(.11,.15,4.2,x,0,z,C.dark,6);
+    box(.8,.25,.8,x,4.0,z,C.rust);
+    box(.34,.3,.34,x,3.85,z,C.glass,{emissive:0x8a5a20});
+  }
+  function person(x,z){
+    const s=.37/1.2;
+    const g=new THREE.Group();
+    const b=new THREE.Mesh(new THREE.BoxGeometry(.42,.62,.26),mat(0x6d7f91)); b.position.y=.62;
+    const h=new THREE.Mesh(new THREE.BoxGeometry(.3,.3,.3),mat(0xd8b58f)); h.position.y=1.06;
+    const l1=new THREE.Mesh(new THREE.BoxGeometry(.14,.32,.16),mat(0x2e3436)); l1.position.set(-.11,.16,0);
+    const l2=l1.clone(); l2.position.x=.11;
+    g.add(b,h,l1,l2); g.scale.setScalar(s); g.position.set(x,0,z); g.castShadow=true; scene.add(g);
+  }
+
+  /* 24 块街廓 */
+  for(const bx of BLOCKS) for(const bz of BLOCKS){
+    if(bx===0&&bz===0) continue;
+    plane(BS,BS,bx,.045,bz,C.walk2);
+    const P=7;
+    const plots=[[-P,-P],[P,-P],[-P,P],[P,P]];
+    plots.forEach(function(pp,pi){
+      const px=bx+pp[0], pz=bz+pp[1];
+      const r=hash(bx*17+pi,bz*31+pi*7);
+      if(r<.13){ lots(px,pz,11,C.stone); return; }
+      if(r<.22){ ruin(px,pz,11,C.plaster2); return; }
+      if(r<.44) house(px,pz,bx,bz,7.2+r*2.4,1+(r*3|0),r>.3?C.plaster:C.brick);
+      else if(r<.62) shop(px,pz,bx,bz,7.8,C.plaster2);
+      else if(r<.82) workshop(px,pz,bx,bz,8.4,C.metal);
+      else warehouse(px,pz,bx,bz,9.2,C.plaster);
+      /* 地块角落的小物件 */
+      if(hash(px,pz)<.5) box(.8,.8,.8,px+3.6,0,pz-3.4,C.wood);
+    });
+    /* 块内巷子 */
+    plane(1.6,BS-4,bx,.05,bz,C.dirt2);
+    plane(BS-4,1.6,bx,.051,bz,C.dirt2);
+  }
+
+  /* ---------- 中央广场 40×40 ---------- */
+  plane(40,40,0,.07,0,C.walk);
+  plane(36,36,0,.075,0,C.walk2);
+  /* 广场边石 */
+  [[0,-20,40,1],[0,20,40,1],[-20,0,1,40],[20,0,1,40]].forEach(function(p){ box(p[2],.25,p[3],p[0],.06,p[1],C.stone); });
+  /* 井 */
+  cyl(1.5,1.7,.9,0,.1,0,C.stone,12);
+  cyl(1.35,1.35,.12,0,1.0,0,C.dark,12);
+  cyl(.14,.16,2.4,-1.3,.9,0,C.wood,6); cyl(.14,.16,2.4,1.3,.9,0,C.wood,6);
+  box(3.0,.16,2.8,0,3.1,0,C.roof);
+  /* 摊位 */
+  function stall(x,z,col){
+    [[-1.6,-1.1],[1.6,-1.1],[-1.6,1.1],[1.6,1.1]].forEach(function(p){ cyl(.08,.1,2.1,x+p[0],0,z+p[1],C.wood,5); });
+    const aw=box(3.8,.12,2.8,x,2.0,z,col); aw.rotation.z=.08;
+    box(3.2,.55,.8,x,0,z,C.wood); box(.7,.7,.7,x-1.0,0,z+.3,C.rust);
+  }
+  stall(-9,7,0xc27a4a); stall(9,7,0x6f8a7a); stall(-9,-7,0xd6b36f); stall(9,-7,0x8c5f45);
+  /* 树 / 长椅 / 旗杆 */
+  tree(-14,-14,.9); tree(14,-14,.9); tree(-14,14,.9); tree(14,14,.9);
+  box(2.2,.35,.55,-13,0,4,C.wood); box(2.2,.35,.55,13,0,-4,C.wood);
+  cyl(.12,.16,8,0,0,-16,C.dark,6);
+  const flag=box(3.4,1.6,.08,1.7,6.4,-16,0xd6b36f); flag.rotation.y=.1;
+  /* 广场人 */
+  person(-4,4); person(6,-3); person(1,11); person(-10,-2);
+
+  /* ---------- 地标 ---------- */
+  function hall(x,z){
+    box(18,8,9,x,0,z,C.plaster);
+    box(19,.5,10,x,8,z,C.roof);
+    box(11,2.2,2.2,x,8.5,z+1.5,C.brick);
+    box(3.2,3.6,3.2,x,10,z,C.plaster2);
+    cone(2.4,2.2,x,13.6,z,C.roof,4);
+    for(let q=-6;q<=6;q+=3) box(.1,3.4,1.2,x+q,2,z+4.55,C.glass,{emissive:0x7a4a18});
+    box(3.2,3.3,.25,x,0,z+4.6,C.wood);
+    box(6,.3,2.8,x,4.6,z+4.2,C.rust);
+  }
+  hall(0,-27);
+  function waterTower(x,z){
+    [[-1.4,-1.4],[1.4,-1.4],[-1.4,1.4],[1.4,1.4]].forEach(function(p){ cyl(.16,.2,10,x+p[0],0,z+p[1],C.metal,5); });
+    cyl(3.0,2.6,4.2,x,9.5,z,C.metal,10);
+    cone(3.3,2.2,x,13.7,z,C.roof2,10);
+    cyl(.16,.16,1.5,x,13.6,z,C.dark,5);
+  }
+  waterTower(-72,-72);
+  function chimney(x,z){
+    cyl(1.3,1.6,15,x,0,z,C.brick,10);
+    cyl(1.5,1.5,.8,x,15,z,C.dark,10);
+    box(10,5,8,x+6,0,z+2,C.metal);
+    box(10.4,.3,8.4,x+6,5,z+2,C.roof2);
+    box(2.2,2.8,2.2,x+6,0,z-2,C.rust);
+  }
+  chimney(64,64);
+  /* 街上的箱/桶/车 */
+  for(const p of [[-24,28],[-23,31],[-26,54],[22,-46],[47,-22],[52,20]]){
+    box(1.0,.8,1.0,p[0],0,p[1],C.wood);
+    cyl(.35,.35,.9,p[0]+1.2,0,p[1],C.rust,8);
+  }
+  /* 城门外的废车 */
+  box(4.2,1.3,2.0,0,0,104,C.rust); box(2.0,1.0,1.8,0,1.3,104,C.dark);
+  cyl(.5,.5,.7,-1.4,.2,105,C.dark,8); cyl(.5,.5,.7,1.4,.2,105,C.dark,8);
+  /* 路灯 */
+  [[-10,15],[10,-15],[-10,-15],[10,15],[-52,8],[52,-8],[8,-52],[-8,52]].forEach(function(p){ lamp(p[0],p[1]); });
+
+  /* 城外零星树/草 */
+  for(let i=0;i<40;i++){
+    const a=hash(i,77)*Math.PI*2, rr=100+hash(i,91)*18;
+    const x=Math.cos(a)*rr,z=Math.sin(a)*rr;
+    if(Math.abs(x)<92&&Math.abs(z)<92) continue;
+    tree(x,z,.55+hash(i,13)*.35);
+  }
+
+  /* ---------- 标签 ---------- */
+  function label(text,x,y,z,color){
+    const c=document.createElement('canvas'); c.width=256; c.height=64;
+    const g=c.getContext('2d'); g.font='bold 32px "Microsoft YaHei",sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+    g.fillStyle='rgba(10,14,16,.6)'; g.fillRect(0,10,256,44);
+    g.fillStyle=color||'#f2dfb0'; g.fillText(text,128,33);
+    const t=new THREE.CanvasTexture(c); t.minFilter=THREE.LinearFilter;
+    const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,depthTest:false,transparent:true}));
+    s.position.set(x,y,z); s.scale.set(18,4.5,1); scene.add(s); return s;
+  }
+  const labels=[label('中央广场',0,18,0,'#fff0c8'),label('市政厅',0,19,-27,'#ffe0a0'),label('南门',0,16,96,'#ffd0a0'),label('水塔',-72,20,-72,'#cfe6ff'),label('工坊',64,20,64,'#ffd0a0')];
+  labels.forEach(function(l){l.visible=false;});
+
+  /* ---------- 相机 ---------- */
+  const target=new THREE.Vector3(0,6,0);
+  let yaw=-.72,pitch=.72,radius=205;
+  function updateCam(){
+    const cy=Math.cos(pitch), sy=Math.sin(pitch);
+    camera.position.set(target.x+Math.sin(yaw)*cy*radius,target.y+sy*radius,target.z+Math.cos(yaw)*cy*radius);
+    camera.lookAt(target);
+  }
+  function go(tx,ty,tz,r,p,y){ target.set(tx,ty,tz); radius=r; pitch=p; yaw=y; updateCam(); }
+  updateCam();
+  let drag=null;
+  renderer.domElement.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,yaw,pitch};renderer.domElement.setPointerCapture(e.pointerId);});
+  renderer.domElement.addEventListener('pointermove',e=>{
+    if(!drag) return;
+    yaw=drag.yaw-(e.clientX-drag.x)*.006;
+    pitch=Math.max(.06,Math.min(1.4,drag.pitch+(e.clientY-drag.y)*.005));
+    updateCam();
+  });
+  renderer.domElement.addEventListener('pointerup',()=>{drag=null;});
+  renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();radius=Math.max(18,Math.min(360,radius*(1+Math.sign(e.deltaY)*.08)));updateCam();},{passive:false});
+  document.getElementById('b-bird').onclick=function(){go(0,6,0,205,.72,-.72);setOn(this);};
+  document.getElementById('b-square').onclick=function(){go(0,5,0,78,.4,-.5);setOn(this);};
+  document.getElementById('b-street').onclick=function(){go(0,2,45,28,.12,0);setOn(this);};
+  let lv=false;
+  document.getElementById('b-label').onclick=function(){lv=!lv;labels.forEach(l=>l.visible=lv);this.classList.toggle('on',lv);};
+  function setOn(el){document.querySelectorAll('#bar button').forEach(b=>{if(b.id!=='b-label')b.classList.remove('on');});el.classList.add('on');}
+  window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+  function loop(){requestAnimationFrame(loop);renderer.render(scene,camera);}
+  loop();
+})();
+</script>
+</body>
+</html>

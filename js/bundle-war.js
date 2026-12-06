@@ -186,6 +186,7 @@
           aoMap: texUrl(_occTi),
           emissiveMap: texUrl(_emiTi),
           emissiveFactor: (mat.emissiveFactor && mat.emissiveFactor.length === 3) ? mat.emissiveFactor : null,
+          baseColorFactor: (pbr.baseColorFactor && pbr.baseColorFactor.length >= 3) ? pbr.baseColorFactor : null,
           metalness: (pbr.metallicFactor != null ? pbr.metallicFactor : 0),
           roughness: (pbr.roughnessFactor != null ? pbr.roughnessFactor : 0.7),
           doubleSided: !!mat.doubleSided,
@@ -230,7 +231,7 @@
   };
 
   /* 建材质并把 webp **立即加载**（blob URL 在后续重建可能失效 → 载完即可 revoke）。 */
-  GTF.buildMaterial = function (THREE, part, onReady) {
+  GTF.buildMaterial = function (THREE, part, onReady, opts) {
     /* ⚠️ 材质**先建**、再在贴图 onload 里**直接改 material.map**（不能改 mopt —— 构造时已拷贝）。 */
     /* ============================================================
      * v91.38（老板「奇观表面糊成一片，色彩无层次」）——
@@ -241,10 +242,13 @@
      *   但**保留明暗层次**（不再满亮平贴）。
      * 回退：无 MeshStandardMaterial（极旧 three）时退回 Basic（行为同改前）。
      * ============================================================ */
-    var _std = !!THREE.MeshStandardMaterial;
+    var _std = !!THREE.MeshStandardMaterial && !(opts && opts.unlit);
     var mat = new (_std ? THREE.MeshStandardMaterial : THREE.MeshBasicMaterial)({
       side: part.doubleSided ? THREE.DoubleSide : THREE.FrontSide, color: 0xffffff,
     });
+    if (part.baseColorFactor) {
+      mat.color.setRGB(part.baseColorFactor[0], part.baseColorFactor[1], part.baseColorFactor[2]);
+    }
     if (_std) {
       /* v157.58：有程序化 env（scene.environment）时金属才有东西可反射，放开 metalness 上限到 1.0；
          无 env（map3d/duel3d 等无 PMREM 场景）仍夹 0.25 防发黑——v91.38 铁律的保守兜底。 */
@@ -265,7 +269,8 @@
       bmp.onload = function () {
         try {
           var tx = new THREE.Texture(bmp); tx.needsUpdate = true;
-          if (THREE.SRGBColorSpace && _isColor) tx.colorSpace = THREE.SRGBColorSpace;
+          if (THREE.SRGBColorSpace && _isColor && !(opts && opts.noSRGB)) tx.colorSpace = THREE.SRGBColorSpace;
+          else if (THREE.LinearSRGBColorSpace && _isColor) tx.colorSpace = THREE.LinearSRGBColorSpace;
           apply(tx); mat.needsUpdate = true;
         } catch (e) { }
         try { URL.revokeObjectURL(url); } catch (e) { }

@@ -55,13 +55,29 @@ const SCENES = {
   mapdock: {
     desc: '地图页底栏（导航按钮）',
     clip: null,
-    setup: (G) => { G.ui.setView('map'); },
+    /* G7（2026-12-05）：本场景只测底栏，不需要 3D 星球。
+       开着 map3d 时，SwiftShader 读回整页会让 page.screenshot 30s 超时；
+       关掉后走 2D 兜底，底栏仍是同一份 DOM。 */
+    setup: (G) => { if (G.map3d) G.map3d.enabled = false; G.ui.setView('map'); },
     afterClip: '#bottom-bar',
   },
   city: {
     desc: '城池页全景',
     clip: null,
     setup: (G) => { G.ui.setView('city'); },
+  },
+  /* G7（2026-12-05）：高频面板补两条 —— 城池页已有，缺的是「出征 / 背包」。
+     两者在新局都是**空态 + 静态列表**：无倒计时、无随机天气（天气由下方统一钉 clear），
+     属于"同输入必然同像素"的场景，不进 3D。 */
+  marches: {
+    desc: '军务 · 出征总览',
+    clip: null,
+    setup: (G) => { G.ui._marchTab = 'over'; G.ui.setView('marches'); },
+  },
+  bag: {
+    desc: '背包 · 装备页',
+    clip: null,
+    setup: (G) => { G.ui._bagTab = 'equip'; G.ui.setView('bag'); },
   },
 };
 
@@ -145,10 +161,18 @@ function diffRatio(a, b) {
       const file = path.join(OUT_DIR, name + '.png');
       if (sc.afterClip) {
         const el = await page.$(sc.afterClip);
-        if (el) await el.screenshot({ path: file });
-        else await page.screenshot({ path: file, clip: sc.clip || undefined });
+        if (el) {
+          /* G7（2026-12-05）：element.screenshot 会等"元素稳定"，而底栏随主循环每秒重绘，
+             永远等不到稳定 → 30s 超时。改成**先取 boundingBox 再整页裁剪**，
+             同时禁掉 CSS 动画（闪烁类动效不再参与像素比对）。 */
+          const box = await el.boundingBox();
+          if (box) await page.screenshot({ path: file, clip: box, animations: 'disabled' });
+          else await page.screenshot({ path: file, clip: sc.clip || undefined, animations: 'disabled' });
+        } else {
+          await page.screenshot({ path: file, clip: sc.clip || undefined, animations: 'disabled' });
+        }
       } else {
-        await page.screenshot({ path: file, clip: sc.clip || undefined });
+        await page.screenshot({ path: file, clip: sc.clip || undefined, animations: 'disabled' });
       }
 
       const cur = PNG.sync.read(fs.readFileSync(file));

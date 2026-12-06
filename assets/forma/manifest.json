@@ -1,0 +1,21 @@
+{
+  "generator": "forma",
+  "assets": [
+    {
+      "name": "crate",
+      "source": "assets_src/forma/crate.forma",
+      "glb": "assets/forma/crate.glb",
+      "js": "assets/forma/crate.glb.js",
+      "bytes": 4420,
+      "sha256": "0c442a486cec9bc00da919ae5886d50e3925d78d3f0677241ef12808363a8773"
+    },
+    {
+      "name": "waystone",
+      "source": "assets_src/forma/waystone.forma",
+      "glb": "assets/forma/waystone.glb",
+      "js": "assets/forma/waystone.glb.js",
+      "bytes": 4424,
+      "sha256": "7b912ee77e73b9af70ef62fbbd419c4ff0615abf7f50393604f2bdaf3b5566b3"
+    }
+  ]
+}

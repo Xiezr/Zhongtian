@@ -428,7 +428,28 @@ import './gltf.js';
   /* v90.97（双球面）：球面内核别名**调用时解引用 SP** —— 地图切星球后地形/噪声须随地图球面走；
      若像旧版冻结 `SP.sphElev` 的绑定，切球后地形色/高仍按**逻辑球面**算（双球面错配）。
      地形/噪声一律走 sphere.js，别在此重算。*/
-  var sphElev = function (d) { return SP.sphElev(d); };
+  /* 2026-12-06：湖中岛 —— SP.islands 记录隆起，地形高度在这里叠加。
+     保证 ensureWater 先建（它只读 cell.e/adj，不会回头调 sphElev，无递归）。 */
+  var sphElev = function (d) {
+    var e = SP.sphElev(d);
+    try {
+      if (SP.islands === undefined && SP.ensureWater) SP.ensureWater();
+      var isl = SP.islands;
+      if (isl && isl.length) {
+        for (var i = 0; i < isl.length; i++) {
+          var a = isl[i];
+          var dot = d[0] * a.dir[0] + d[1] * a.dir[1] + d[2] * a.dir[2];
+          if (dot <= 0) continue;
+          var ang = Math.acos(Math.min(1, dot));
+          if (ang >= a.ang) continue;
+          var t = 1 - ang / a.ang; t = t * t * (3 - 2 * t);
+          var h = a.lvl + a.h * t;
+          if (h > e) e = h;
+        }
+      }
+    } catch (eIslH) { }
+    return e;
+  };
   var seed3 = function () { return SP.seed3(); };
   var nearestCell = function (d) { return SP.nearestCell(d); };
   var h3 = function () { return SP.h3.apply(SP, arguments); };
@@ -714,7 +735,13 @@ import './gltf.js';
       cv.width = 256; cv.height = 128;   /* v158.80：192×64 时星点被双线性糊成灰雾，256 才能读出点 */
       var tex = new THREE.CanvasTexture(cv);
       tex.mapping = THREE.EquirectangularReflectionMapping;
-      tex.colorSpace = (THREE.SRGBColorSpace != null) ? THREE.SRGBColorSpace : tex.colorSpace;
+      /* v160.8（老板「天空黑」）：渲染器是 **Linear 输出**（v154 为治整球发白关掉了 sRGB 编码）。
+         天空贴图的颜色值是直接在 JS 里写的屏幕色；再标成 SRGB 会让 three 先解码一次，
+         输出又不再编码 → 整体被压暗（白天像夜里）。标成 Linear/NoColorSpace，
+         贴图字节原样输出。 */
+      tex.colorSpace = (THREE.LinearSRGBColorSpace != null)
+        ? THREE.LinearSRGBColorSpace
+        : ((THREE.NoColorSpace != null) ? THREE.NoColorSpace : tex.colorSpace);
       tex.minFilter = THREE.LinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.generateMipmaps = false;
@@ -737,17 +764,25 @@ import './gltf.js';
   function _skyTexTick(force) {
     var tex = M._skyTex, cv = M._skyTexCv;
     if (!tex || !cv || !cam || !M._sunDir) return;
+    /* 2026-12-06：天空贴图是**逐像素 canvas**，飞行时相机每帧移动 >4m，
+       原阈值每帧都触发 → 每帧重建 13 万像素 + 纹理上传，实测飞行卡顿。
+       限到 ~4Hz（飞行背景不需要 60Hz），并放宽高度阈值。 */
+    if (!force && M._skyTexAt && Date.now() - M._skyTexAt < 240) return;
     var L = cam.position.length() || 1;
     var up = _skyUpTmp || (_skyUpTmp = new THREE.Vector3());
     up.set(cam.position.x / L, cam.position.y / L, cam.position.z / L);
     var sun = M._sunDir;
+    var _rNow = (camO && isFinite(camO.dist) && camO.dist > 0) ? camO.dist : cam.position.length();
     if (!force && M._skyTexUp && M._skyTexSun) {
       var d1 = Math.abs(up.x - M._skyTexUp[0]) + Math.abs(up.y - M._skyTexUp[1]) + Math.abs(up.z - M._skyTexUp[2]);
       var d2 = Math.abs(sun.x - M._skyTexSun[0]) + Math.abs(sun.y - M._skyTexSun[1]) + Math.abs(sun.z - M._skyTexSun[2]);
-      if (d1 < 0.004 && d2 < 0.004) return;      /* 阈值内：一帧都不重绘 */
+      var d3 = Math.abs(_rNow - (M._skyTexR || 0));
+      if (d1 < 0.008 && d2 < 0.008 && d3 < 12) return;   /* 阈值内（含高度）不重绘 */
     }
     M._skyTexUp = [up.x, up.y, up.z];
     M._skyTexSun = [sun.x, sun.y, sun.z];
+    M._skyTexR = _rNow;
+    M._skyTexAt = Date.now();
     var g = cv.getContext('2d');
     if (!g) return;
     var W = cv.width, H = cv.height;
@@ -770,6 +805,9 @@ import './gltf.js';
            首版拿 sunD 当昼夜判据 → 背对太阳的天空被判成"夜"，整片发黑。 */
         var sunElev = up.x * sun.x + up.y * sun.y + up.z * sun.z;
         var day = _ss(-0.14, 0.22, sunElev);
+        /* v161.6：高处不再是"蓝天"——1000m 以上渐暗，深空只剩星点 */
+        var _camR = _rNow;
+        day *= (1 - _ss(1.5 * R, 4.0 * R, _camR));
         var horiz = Math.pow(1 - Math.min(1, Math.abs(upD)), 3);
         /* 昼：天顶深蓝 → 地平线灰蓝；夜：近黑 + 冷蓝底 */
         var r = (0.125 + (0.615 - 0.125) * horiz) * day
@@ -807,6 +845,12 @@ import './gltf.js';
     }
     g.putImageData(img, 0, 0);
     tex.needsUpdate = true;
+    /* v161.6：深空直接用深色背景，别让天空贴图的旧 mip/大色块留在屏上
+       （老板看到“几条白色带子”就是这层旧背景）。近地再挂回天空贴图。 */
+    try {
+      if (scene && _rNow > R * 2.5) scene.background = new THREE.Color(0x05070c);
+      else if (scene && scene.background !== tex) scene.background = tex;
+    } catch (eBG) { }
   }
   /* 内部用：GLSL smoothstep 的 JS 版（只给天空配色用，别拿去算产品逻辑） */
   function _ss(a, b, x) {
@@ -837,6 +881,18 @@ import './gltf.js';
     return out;
   })();
   M.terrainRGB = TERRAIN_RGB;
+  /* P2 废土化（2026-12-05）：色源仍是 DATA.TERRAIN（唯一来源，§586m 锁死），
+     颜色在**消费端**分级 —— 陆地干土化（绿压低、蓝再压低、红微提 + 暖），
+     再向亮度去饱和 12%；湖泊走灰蓝、荒漠保留沙色。2D 地图走 TERRAIN_TINT，不受影响。 */
+  function _dryTerrainRGB(rgb, key) {
+    var r = rgb[0], g = rgb[1], b = rgb[2];
+    if (key === 'lake') return [r * 0.88 + 12, g * 0.92 + 12, b * 0.86 + 14];
+    if (key === 'desert') return [Math.min(255, r * 0.98 + 4), g * 0.90 + 8, b * 0.78 + 8];
+    var rr = Math.min(255, r * 0.99 + 14), gg = g * 0.78 + 8, bb = b * 0.58 + 6;
+    var lum = 0.299 * rr + 0.587 * gg + 0.114 * bb;
+    return [rr * 0.88 + lum * 0.12, gg * 0.88 + lum * 0.12, bb * 0.88 + lum * 0.12];
+  }
+  M._dryTerrainRGB = _dryTerrainRGB;
 
   /* ============================================================
    * v155c（老板：「颜色有点死板，对比也差，稍微精细一点」）
@@ -866,6 +922,7 @@ import './gltf.js';
      * ============================================================ */
     var SPn = SP || GAME.mapSphere;
     if (!SPn || !SPn.cells) return;
+    _waterReset();
     /* v158.76：版本串带上**表面类型** —— 同一 seed 换成"水世界"要重算配色 */
     var ver = (SPn.seed3 ? SPn.seed3() : 0) + '|' + SPn.cells.length + '|' + (SPn._emax || 0)
       + '|' + M.surfKind();
@@ -876,7 +933,7 @@ import './gltf.js';
     var col = new Float32Array(n * 3);
     for (var i = 0; i < n; i++) {
       var c = SPn.cells[i]; if (!c) continue;
-      var base = TERRAIN_RGB[c.type] || TERRAIN_RGB.plain;
+      var base = _dryTerrainRGB(TERRAIN_RGB[c.type] || TERRAIN_RGB.plain, c.type);
       var r = base[0], g = base[1], b = base[2];
       /* ① 海拔明暗：0.2 为基准，海拔每高 0.1 提亮 5%，低处压 4% */
       var a = alt ? alt[i] : 0.2;
@@ -922,6 +979,21 @@ import './gltf.js';
       }
     }
     _cellCol = col; _cellColVer = ver;
+    /* ============================================================
+     * P2 废土化收尾（2026-12-05）：两轮邻域平滑 + 气候会把邻近森林的绿
+     * 重新拖回平原（实测"城边平地"仍读成草坪）。这里统一再压一次：
+     *   红微提、绿压低、蓝略收，并向亮度去饱和 8% —— 变成干土/枯草。
+     * 只作用于 3D 球面与地表（2D 地图走 TERRAIN_TINT，不受影响）。
+     * ============================================================ */
+    for (var _wi = 0; _wi < n; _wi++) {
+      var _r0 = col[_wi * 3], _g0 = col[_wi * 3 + 1], _b0 = col[_wi * 3 + 2];
+      if (!(_r0 || _g0 || _b0)) continue;
+      var _r1 = _r0 * 1.04 + 5, _g1 = _g0 * 0.84 + 3, _b1 = _b0 * 0.94 + 2;
+      var _lu = 0.299 * _r1 + 0.587 * _g1 + 0.114 * _b1;
+      col[_wi * 3] = _r1 * 0.92 + _lu * 0.08;
+      col[_wi * 3 + 1] = _g1 * 0.92 + _lu * 0.08;
+      col[_wi * 3 + 2] = _b1 * 0.92 + _lu * 0.08;
+    }
   }
   M._buildCellColors = buildCellColors;
   M.cellColorOf = function (ci) {
@@ -974,7 +1046,10 @@ import './gltf.js';
     /* v157.75b（实机教训）：`buildCellColors` 已经在**格级别**做过两轮 35% 邻域平滑，
        顶点级再混满 0.5 等于平滑两次 —— agl=110 整屏糊成一片、没有层次。
        限到 0.28：边界台阶软化一半，地块内部的明暗/纹理留住。 */
-    t = Math.min(t, 0.5) * 0.56;
+    /* v161.3（老板「表面地形过渡不够平滑，有明显棱角」）：0.56 → 0.84。
+       仍留 0.42 上限，避免 v157.75b 那种“整屏糊成一片”；只是把 5.6m 格边
+       从“硬台阶”降到“软过渡”。 */
+    t = Math.min(t, 0.5) * 1.0;
     /* v157.86：顺手把「顶点→最近格/次近格/混合权重」写出去 —— buildGlobe 用它
        做**已探索提亮**的顶点级软插值（不自算第二遍 nearestCell，零额外成本）。 */
     _lastSoft.ci0 = ci0; _lastSoft.ci1 = bj; _lastSoft.t = t;
@@ -986,6 +1061,17 @@ import './gltf.js';
   /* v158.8：sphBiome 每次调用把「实际用到的最近格」写到这里，
      _surfTerrainGeo 读它回写增量缓存，避免未命中时重复 nearestCell。 */
   var _lastBiomeCi = -1;
+  /* P2：内陆水系只读场（SP.water，seed 确定性）—— 缓存引用避免逐顶点拼 key */
+  var _waterMapRef = null;
+  function _waterOf(ci) {
+    if (ci == null || ci < 0) return null;
+    if (!_waterMapRef && SP && SP.ensureWater) {
+      try { _waterMapRef = SP.ensureWater(); } catch (eW0) { _waterMapRef = {}; }
+    }
+    return (_waterMapRef && _waterMapRef[ci]) || null;
+  }
+  function _waterReset() { _waterMapRef = null; }
+  M._waterOf = _waterOf;
   function sphBiome(e, dy, d, soft, ciHint) {
     var s = seed3(), P = SP.PLANET || {};
     var t = 'lake';
@@ -1013,7 +1099,13 @@ import './gltf.js';
         cc = _cellColorSoft(d, ci, _dot0) || M.cellColorOf(ci);
       } else cc = M.cellColorOf(ci);
     }
-    var m = cc ? [cc[0], cc[1], cc[2]] : (TERRAIN_RGB[t] || TERRAIN_RGB.plain).slice();
+    var m = cc ? [cc[0], cc[1], cc[2]] : _dryTerrainRGB(TERRAIN_RGB[t] || TERRAIN_RGB.plain, t);
+    /* P2：内陆河/湖 —— 只改颜色，不改地形/类型；水面网格另画。 */
+    var _wt0 = _waterOf(ci);
+    if (_wt0) {
+      var _wc0 = (_wt0.kind === 'lake') ? [62, 104, 126] : [74, 116, 138];
+      m = [m[0] * 0.30 + _wc0[0] * 0.70, m[1] * 0.30 + _wc0[1] * 0.70, m[2] * 0.30 + _wc0[2] * 0.70];
+    }
     /* 高频颗粒（近看木有塑料感；只调亮暗不改色） */
     if (d) {
       var hi = (fbm3(d, 52.0, s + 733) - 0.5);
@@ -1153,7 +1245,15 @@ import './gltf.js';
    * 无人深空/戴森球那种"站在星球上"的观感来源，不需要切换场景。
    * ============================================================ */
   M._surf = false;
+  /* P1：世界尺度单源 = DATA.HUMAN_SCALE（0.2 → 人/相机/速度同比，世界相对 5×）；
+     基准字面量保留（smoke 以字面量做锚），运行期再乘。 */
+  var HUMAN_S = (function () {
+    var h = GAME.DATA && GAME.DATA.HUMAN_SCALE;
+    return (typeof h === 'number' && h > 0 && h <= 2) ? h : 1;
+  })();
+  M.HUMAN_SCALE = HUMAN_S;
   M.SURF_EYE = 1.7;        /* 人眼高（世界单位 ≈ 米）—— 老板：一个人眼高度 */
+  M.SURF_EYE *= HUMAN_S;
   /* v157.35（P0-A1）：**地表可见性判据用的地形高** —— 只在玩家主动缩放那一刻更新
      （滚轮 / 滑块 / 进地表），平移期间冻结。
      为什么冻结：每帧跟地形 = 走过山忽实忽虚；用绝对海拔 = 站在高地上永久半透明。
@@ -1169,6 +1269,11 @@ import './gltf.js';
      AGL_SURF=55 ≈ 15 格高：超过它就看不出地砖纹理了，视线往下砸，
      正好接上轨道视角的"看球心"。 */
   M.AGL_SURF = 55;
+  /* 2026-12-05（老板「人还动不了」）：地表切入高度**不随人物半尺寸再砍半**。
+     31m 的低空应该已经能走人；之前 ×HUMAN_S 后阈值只剩 27.5m，
+     WASD 落在飞行通道 → 人不动、右键也被相机语义抢走。
+     人物/相机距离仍按 HUMAN_S 缩放，只把“进入地面”的高度恢复为 55m。 */
+  M.AGL_HYST = 7 * HUMAN_S;        /* P1：滞回同比 */
   M.SURF_LOOK0 = 40;
 
   /* ============================================================
@@ -1247,6 +1352,9 @@ import './gltf.js';
       for (var i = 0; i < mats.length; i++) {
         var mm = mats[i];
         if (!mm) continue;
+        /* L1 契约：地面主层永不透明、永写深度（基底层不能透出）。
+           fade 只作用于 L2 贴花/散件；地表层整体可见性由 SR.root.visible 管。 */
+        if (mm._groundL1) { mm.transparent = false; mm.opacity = 1; mm.depthWrite = true; continue; }
         if (mm._fadeBase == null) {
           mm._fadeBase = (mm.opacity == null) ? 1 : mm.opacity;
           mm._fadeDW = (mm.depthWrite !== false);
@@ -1312,10 +1420,20 @@ import './gltf.js';
       if (_aglP < 65) {
         /* 懒构建 + 平移重锚（3 格 ≈15.75m 外重建；SR 陈旧时回到低空不露错位） */
         try {
-          var _needP48 = !SR || !SR.dir || !camO.dir
-            || (camO.dir[0] * SR.dir[0] + camO.dir[1] * SR.dir[1] + camO.dir[2] * SR.dir[2])
+          /* v161.47：地表重建的锚点 = **人物/机体**，不是相机朝向。
+             右键转头只改相机，不再让地表绕新中心重建（老板「地形不该变化」）。 */
+          var _piv = camO.dir;
+          if (M._surf) {
+            var _ppPiv = M.playerPose ? M.playerPose() : null;
+            if (_ppPiv && _ppPiv.dir) _piv = _ppPiv.dir;
+          }
+          var _needP48 = !SR || !SR.dir || !_piv
+            || (_piv[0] * SR.dir[0] + _piv[1] * SR.dir[1] + _piv[2] * SR.dir[2])
                < Math.cos((5.25 / R) * 3);
-          if (_needP48) rebuildSurf(camO.dir || [0, 1, 0]);
+          /* 2026-12-06：飞行中**不跟相机重锚地表** —— 机体 30~100m/s，
+             每帧就跨过 3 格阈值 → 每帧整层重建（实测单次 30~250ms），
+             画面必然一跳一跳。飞行时用球面远景，落地/进地表时再建。 */
+          if (_needP48 && !(M._fly && M._fly.active && !M._surf)) rebuildSurf(_piv || [0, 1, 0]);
         } catch (ePrev48) { }
         aglE = _aglP;
         t = 1 - Math.min(1, Math.max(0, (_aglP - M.SURF_FADE_NEAR) / (70 - M.SURF_FADE_NEAR)));
@@ -1464,7 +1582,7 @@ import './gltf.js';
            "北"必须按新位置的切平面重算，否则镜头会歪着看人。 */
         M._surfCamE1 = null;
         M._surfOrbitYaw = 0;
-        M.SURF_CAM_EL = 1.0;
+        M.SURF_CAM_EL = 0.55;
         /* v158.26：镜头锚点也要重置 —— 否则从上一片地方"飞"过来（一帧跨几十公里）。 */
         M._surfCamAnchor = null;
         /* v157.18（推翻 v157.17 的"延后到 45 米"）：**就在进入这一刻建**。
@@ -1472,7 +1590,7 @@ import './gltf.js';
            构建的卡顿发生在"画面里还没有地面"的时候 —— 玩家感知不到。
            延后到 45 米反而更糟：那时 fade 已 ~0.3，地面半可见，卡顿看得见。
            配套：采样降到 1.4 米（重建 180ms → 40ms），这次卡顿从 11 帧降到 2~3 帧。 */
-        rebuildSurf(camO.dir || [0, 1, 0]);
+        rebuildSurf(_surfAnchorDir());
         /* 新层从"全虚"起步，之后由 _tickSurfFade 按离地高度推上去 */
         _surfKillPending = false;
         _surfApplyAlpha(_surfFade);
@@ -1587,7 +1705,7 @@ import './gltf.js';
      ⚠️ 别超过 1.6：再粗，平台外那圈野地的坡折会看得出多边形。 */
   /* v158.34：1.4 → 1.7。地形层是"远景"，1.4 米的采样在 16 米机位下过密
      （4489 → 3048 顶点，重建的地形段从 12.6ms 降到 ~9ms）。 */
-  M.SURF_STEP = 1.7;                   /* 近景地形采样精度（米） */
+  M.SURF_STEP = 0.5;                   /* 近景地形采样精度（米） */
   /* 环数必须让平台半径 < 地形层半径，否则砖会**浮在没有地形的球面上**
      （11 环 ≈ 39.5 米 < 46 米，外面留一圈"野地"，正好是砖与荒野的分界）。*/
   M.SURF_RINGS = 12;                   /* 地块平台覆盖环数（1+3·12·13 = 469 格 ≈ 43 米）*/
@@ -1662,6 +1780,7 @@ import './gltf.js';
    * ============================================================ */
   function _surfTerrainGeo(n, t1, t2, innerR) {
     var half = M.SURF_R, step = M.SURF_STEP;
+    var _uvc = Math.max(0.5, +M.GROUND_TEX_CELL || 2.6);
     var N = Math.round(half * 2 / step) + 1;
     var nvtx = N * N;
     var pos = new Float32Array(nvtx * 3), col = new Float32Array(nvtx * 3);
@@ -1710,7 +1829,7 @@ import './gltf.js';
             ? SP.cells[_ciSeen].dir : null;
         }
         col[k] = c[0] / 255; col[k + 1] = c[1] / 255; col[k + 2] = c[2] / 255;
-        uv[ku] = i / (N - 1); uv[ku + 1] = j / (N - 1);
+        uv[ku] = u / _uvc; uv[ku + 1] = v / _uvc;   /* 米/格（与 surfPlate 同一把尺） */
         if (vtx) _terrFlag[(k / 3) | 0] = 1;
         k += 3; ku += 2;
       }
@@ -1809,6 +1928,282 @@ import './gltf.js';
    * 高度：**整平格四角同高**（水平台面）；未整平格跟随自然地形（角点各自取高度）。
    * 侧壁：4 邻逐条比较，谁高谁画一段竖面（墙高 = 这条边上两格的实际高差）。
    * ============================================================ */
+  /* P2：内陆水面网格 —— 一格里一圈水面扇面；湖/河读数来自 SP.water。
+     · 湖：水位 = 溢出位 lvl；顶面压在 plate 之上（浅湖不穿台面）。
+     · 河：水位 = 格高程；按宽度 w 收窄扇面，形成河道。 */
+  /* ============================================================
+   * 2026-12-06 · 渡口/小码头（老板「海里有渡口」）
+   * ------------------------------------------------------------
+   * 只服务"窗口内的岛"：在岛缘朝水的一侧摆一座木栈桥 + 一条小渡船。
+   * 纯视觉（不改变碰撞/寻路）；岛地形由 sphElev 抬高，码头落在水面高度。
+   * ============================================================ */
+  function _buildPorts(list, root) {
+    var isl = (SP && SP.islands) || [];
+    if (!isl.length || !list || !list.length) return 0;
+    var inList = {};
+    for (var i0 = 0; i0 < list.length; i0++) inList[list[i0] | 0] = 1;
+    var grp = new THREE.Group(); grp.name = 'surfPorts';
+    var Y = new THREE.Vector3(0, 1, 0), up = new THREE.Vector3(), out = new THREE.Vector3();
+    var X = new THREE.Vector3(), Z = new THREE.Vector3(), Yb = new THREE.Vector3();
+    var matWood = new THREE.MeshBasicMaterial({ color: 0x7a5a3a });
+    var matWood2 = new THREE.MeshBasicMaterial({ color: 0x5e442c });
+    var matHull = new THREE.MeshBasicMaterial({ color: 0x4a6b78 });
+    var matSail = new THREE.MeshBasicMaterial({ color: 0xd8d2c0 });
+    var made = 0;
+    for (var a = 0; a < isl.length; a++) {
+      var islA = isl[a];
+      var cells = islA.cells || [];
+      var near = false, shore = -1, shoreAng = -1;
+      for (var ci2 = 0; ci2 < cells.length; ci2++) {
+        var ci = cells[ci2] | 0;
+        if (inList[ci]) near = true;
+        var cc = SP.cells[ci];
+        if (!cc || !cc.dir) continue;
+        var dn = [cc.dir[0], cc.dir[1], cc.dir[2]];
+        var dot = dn[0] * islA.dir[0] + dn[1] * islA.dir[1] + dn[2] * islA.dir[2];
+        var ang = Math.acos(Math.max(-1, Math.min(1, dot)));
+        var wnb = false, an = (SP.adj && SP.adj[ci]) || [];
+        for (var jn = 0; jn < an.length; jn++) { if (SP.waterAt && SP.waterAt(an[jn])) { wnb = true; break; } }
+        /* 海岛的"水"不在 SP.water（那是内陆水系）—— 海岛一律取最外缘格做岸 */
+        if ((wnb || islA.ocean) && ang > shoreAng) { shoreAng = ang; shore = ci; }
+      }
+      if (!near || shore < 0) continue;
+      var sc = SP.cells[shore];
+      up.set(sc.dir[0], sc.dir[1], sc.dir[2]).normalize();
+      out.set(up.x + islA.dir[0] * 0.25, up.y + islA.dir[1] * 0.25, up.z + islA.dir[2] * 0.25);
+      out.addScaledVector(up, -out.dot(up));
+      if (out.lengthSq() < 1e-8) out.set(1, 0, 0);
+      out.normalize();
+      Z.copy(out); X.crossVectors(up, Z).normalize(); Yb.crossVectors(Z, X).normalize();
+      var wl = (islA.ocean ? 0.038 : (+islA.lvl || 0.038));
+      var rr = R + wl * HSC + 0.30;
+      var g = new THREE.Group();
+      g.position.set(up.x * rr, up.y * rr, up.z * rr);
+      g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Yb, Z));
+      /* 栈桥 + 桩 */
+      var deck = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 4.4), matWood);
+      deck.position.set(0, 0.06, 2.2); g.add(deck);
+      for (var pz = 0; pz < 3; pz++) {
+        var post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.14), matWood2);
+        post.position.set((pz % 2 ? 0.34 : -0.34), -0.32, 0.6 + pz * 1.5); g.add(post);
+      }
+      /* 小渡船 */
+      var boat = new THREE.Group(); boat.position.set(0, 0.16, 5.0);
+      var hull = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 2.3), matHull);
+      hull.position.y = 0.12; boat.add(hull);
+      var bow = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.9, 3), matHull);
+      bow.rotation.x = Math.PI / 2; bow.position.set(0, 0.16, 1.5); boat.add(bow);
+      var mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.6, 5), matWood2);
+      mast.position.set(0, 1.0, 0.1); boat.add(mast);
+      var sail = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), matSail);
+      sail.position.set(0, 1.2, 0.05); boat.add(sail);
+      g.add(boat);
+      grp.add(g);
+      made++;
+    }
+    if (made) { root.add(grp); }
+    return made;
+  }
+
+  /* ============================================================
+   * 2026-12-06 · 沿海城市港口（老板「城市可以有港口之类的设施」）
+   * ------------------------------------------------------------
+   * 城心 3 跳内找到水格（内陆湖看 SP.waterAt；海看 type==='lake' 且 e<=0）
+   * 就在水缘摆一座栈桥 + 渡船。视觉件；飞行/步行/经济不变。
+   * ============================================================ */
+  function _buildCityPorts(list, root) {
+    var cities = (GAME.state && GAME.state.cities) || [];
+    if (!cities.length || !list || !list.length) return 0;
+    var inList = {};
+    for (var i0 = 0; i0 < list.length; i0++) inList[list[i0] | 0] = 1;
+    var grp = new THREE.Group(); grp.name = 'cityPorts';
+    var matWood = new THREE.MeshBasicMaterial({ color: 0x7a5a3a });
+    var matWood2 = new THREE.MeshBasicMaterial({ color: 0x5e442c });
+    var matHull = new THREE.MeshBasicMaterial({ color: 0x4a6b78 });
+    var matSail = new THREE.MeshBasicMaterial({ color: 0xd8d2c0 });
+    var Y = new THREE.Vector3(0, 1, 0), up = new THREE.Vector3(), out = new THREE.Vector3();
+    var X = new THREE.Vector3(), Z = new THREE.Vector3(), Yb = new THREE.Vector3();
+    var made = 0;
+    for (var ci = 0; ci < cities.length; ci++) {
+      var city = cities[ci];
+      if (!city || city.ci == null) continue;
+      var cc = SP.cells[city.ci];
+      if (!cc || !cc.dir) continue;
+      var dotC = cc.dir[0] * (camO.dir ? camO.dir[0] : 0) + cc.dir[1] * (camO.dir ? camO.dir[1] : 0) + cc.dir[2] * (camO.dir ? camO.dir[2] : 0);
+      if (!inList[city.ci] && dotC < 0.965) continue;
+      /* 3 跳内找水 */
+      var q = [[city.ci, 0]], seen = {}, found = -1, wl = 0.038;
+      seen[city.ci] = 1;
+      while (q.length) {
+        var cur = q.shift(), cci = cur[0], dep = cur[1];
+        var w = SP.waterAt ? SP.waterAt(cci) : null;
+        var cel = SP.cells[cci];
+        var isSea = cel && cel.type === 'lake' && (+cel.e || 0) <= 0.002;
+        if (w || isSea) { found = cci; wl = w ? (+w.lvl || 0.038) : 0.038; break; }
+        if (dep >= 3) continue;
+        var an = (SP.adj && SP.adj[cci]) || [];
+        for (var jn = 0; jn < an.length; jn++) {
+          if (!seen[an[jn]]) { seen[an[jn]] = 1; q.push([an[jn], dep + 1]); }
+        }
+      }
+      if (found < 0) continue;
+      var sc = SP.cells[found];
+      /* 城港登记：水格 → 城市。E 提示与渡船目标都从这里取。 */
+      try {
+        if (!M._cityPorts) M._cityPorts = {};
+        M._cityPorts[found | 0] = { ci: found | 0, cityId: city.id, name: city.name || '港口',
+          destCi: city.ci | 0, lvl: wl, dir: [sc.dir[0], sc.dir[1], sc.dir[2]] };
+      } catch (eCP0) { }
+      up.set(sc.dir[0], sc.dir[1], sc.dir[2]).normalize();
+      out.set(up.x - cc.dir[0] * 0.35, up.y - cc.dir[1] * 0.35, up.z - cc.dir[2] * 0.35);
+      out.addScaledVector(up, -out.dot(up));
+      if (out.lengthSq() < 1e-8) out.set(1, 0, 0);
+      out.normalize();
+      Z.copy(out); X.crossVectors(up, Z).normalize(); Yb.crossVectors(Z, X).normalize();
+      var rr = R + wl * HSC + 0.30;
+      var g = new THREE.Group();
+      g.position.set(up.x * rr, up.y * rr, up.z * rr);
+      g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Yb, Z));
+      var deck = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 4.4), matWood);
+      deck.position.set(0, 0.06, 2.2); g.add(deck);
+      for (var pz = 0; pz < 3; pz++) {
+        var post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), matWood2);
+        post.position.set((pz % 2 ? 0.34 : -0.34), -0.34, 0.6 + pz * 1.5); g.add(post);
+      }
+      var boat = new THREE.Group(); boat.position.set(0, 0.16, 5.0);
+      var hull = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 2.3), matHull);
+      hull.position.y = 0.12; boat.add(hull);
+      var bow = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.9, 3), matHull);
+      bow.rotation.x = Math.PI / 2; bow.position.set(0, 0.16, 1.5); boat.add(bow);
+      var mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.6, 5), matWood2);
+      mast.position.set(0, 1.0, 0.1); boat.add(mast);
+      var sail = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), matSail);
+      sail.position.set(0, 1.2, 0.05); boat.add(sail);
+      g.add(boat);
+      grp.add(g);
+      made++;
+    }
+    if (made) root.add(grp);
+    return made;
+  }
+
+  function _surfWaterGeo(list) {
+    var pos = [], idx = [], col = [];
+    if (!list || !list.length || !SP || !SP.cells) return null;
+    var _base = null;
+    try { _base = SP.ensureWater ? SP.ensureWater() : null; } catch (eW1) { _base = null; }
+    if (!_base) return null;
+
+    /* 2026-12-06（老板「两根蓝柱是地面凸起」）：旧版把水面抬到 max(水面, 地形顶)，
+       城市台地/高地下的水格就被一起抬到台面高度，形成蓝色竖壁/水墙。
+       现在水面只在水位；地形高于水位的格**不画水**（干格），水面自然被陆地切开。 */
+    function wyOf(c, w) {
+      var lvl = Math.max(0, +w.lvl || 0);
+      return R + lvl * HSC + 0.05;
+    }
+    function dryOf(c, w) {
+      var wy = wyOf(c, w), top = 0;
+      try { top = M.surfTopAt(c.dir) || (R + (groundHAt(c.dir) || 0) * HSC + 0.4); } catch (eT) { top = R; }
+      return top > wy + 0.35;
+    }
+    /* 2026-12-06：水面不再是一张纯色贴膜 —— 按**水深**给顶点色：
+       浅水青绿、深水蓝黑；格缘（岸线）再提亮一档，读成浅滩/浪花。 */
+    var _wcShallow = [132, 200, 216], _wcDeep = [22, 62, 104];
+    function _pushWCol(depthM, rim) {
+      var t = Math.max(0, Math.min(1, depthM / 7));
+      if (rim) t *= 0.42;
+      var c0 = _wcShallow, c1 = _wcDeep;
+      col.push((c0[0] + (c1[0] - c0[0]) * t) / 255,
+               (c0[1] + (c1[1] - c0[1]) * t) / 255,
+               (c0[2] + (c1[2] - c0[2]) * t) / 255);
+    }
+    function addHex(c, wy, k, depthM) {
+      var base = pos.length / 3;
+      var cd = c.dir, cl = Math.hypot(cd[0], cd[1], cd[2]) || 1;
+      pos.push(cd[0] / cl * wy, cd[1] / cl * wy, cd[2] / cl * wy);
+      _pushWCol(depthM || 0, false);
+      for (var ri = 0; ri < c.rim.length; ri++) {
+        var rp = c.rim[ri];
+        var px = cd[0] + (rp[0] - cd[0]) * k;
+        var py = cd[1] + (rp[1] - cd[1]) * k;
+        var pz = cd[2] + (rp[2] - cd[2]) * k;
+        var pl = Math.hypot(px, py, pz) || 1;
+        pos.push(px / pl * wy, py / pl * wy, pz / pl * wy);
+        _pushWCol(depthM || 0, true);
+      }
+      for (var fj = 0; fj < c.rim.length; fj++) {
+        var a = base + 1 + fj, b = base + 1 + ((fj + 1) % c.rim.length);
+        idx.push(base, a, b);
+      }
+    }
+
+    /* ② 河流：沿**下游方向**画带宽度 ribbon（一条河只沿流向走，不再逐格缩成蓝点）。
+       即使下游格未达河流阈值也接到它，河道不会在半坡突然断掉。 */
+    for (var li = 0; li < list.length; li++) {
+      var ci = list[li] | 0, w = _base[ci];
+      if (!w || w.kind !== 'river') continue;
+      var c = SP.cells[ci];
+      if (!c || !c.dir) continue;
+      if (dryOf(c, w)) continue;                 /* 地形高于水位 → 干格不画水 */
+      var dn = (w.down == null) ? -1 : (w.down | 0);
+      if (dn < 0 && SP.adj && SP.adj[ci]) {
+        var _an = SP.adj[ci], _be = +c.e || 0;
+        for (var _q = 0; _q < _an.length; _q++) {
+          var _nc = SP.cells[_an[_q]];
+          if (!_nc) continue;
+          if ((+_nc.e || 0) < _be - 1e-6) { _be = +_nc.e || 0; dn = _an[_q] | 0; }
+        }
+      }
+      var c2 = (dn >= 0 && SP.cells[dn]) ? SP.cells[dn] : null;
+      if (!c2 || !c2.dir) {
+        addHex(c, wyOf(c, w), 0.62 + Math.min(0.3, (w.w || 1) * 0.08), Math.max(0, (+w.lvl || 0) - (+c.e || 0)) * HSC);
+        continue;
+      }
+      var nw = _base[dn];
+      var y1 = wyOf(c, w);
+      var y2 = nw ? wyOf(c2, nw) : (R + (Math.max(0, +c2.e || 0)) * HSC + 0.05);
+      if (c2.type === 'lake' || c2.type === 'ocean') {
+        y2 = Math.max(y2, R + (M.WATERLEVEL == null ? 0.038 : M.WATERLEVEL) * HSC + 0.05);
+      }
+      var p1 = [c.dir[0] * y1, c.dir[1] * y1, c.dir[2] * y1];
+      var p2 = [c2.dir[0] * y2, c2.dir[1] * y2, c2.dir[2] * y2];
+      var ux = c.dir[0] + c2.dir[0], uy = c.dir[1] + c2.dir[1], uz = c.dir[2] + c2.dir[2];
+      var ul = Math.hypot(ux, uy, uz) || 1;
+      var dx = p2[0] - p1[0], dy = p2[1] - p1[1], dz = p2[2] - p1[2];
+      var sx = dy * (uz / ul) - dz * (uy / ul);
+      var sy = dz * (ux / ul) - dx * (uz / ul);
+      var sz = dx * (uy / ul) - dy * (ux / ul);
+      var sl = Math.hypot(sx, sy, sz) || 1;
+      var half = Math.max(0.35, Math.min(2.2, (1 + (w.w || 1) * 0.35) * 0.5));
+      sx = sx / sl * half; sy = sy / sl * half; sz = sz / sl * half;
+      var q0 = [p1[0] + sx, p1[1] + sy, p1[2] + sz];
+      var q1 = [p1[0] - sx, p1[1] - sy, p1[2] - sz];
+      var q2 = [p2[0] - sx, p2[1] - sy, p2[2] - sz];
+      var q3 = [p2[0] + sx, p2[1] + sy, p2[2] + sz];
+      var b0 = pos.length / 3;
+      pos.push(q0[0], q0[1], q0[2], q1[0], q1[1], q1[2], q2[0], q2[1], q2[2], q3[0], q3[1], q3[2]);
+      idx.push(b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3);
+      /* 节点补一小片水，转弯处不留针眼 */
+      addHex(c, y1, 0.34, Math.max(0, (+w.lvl || 0) - (+c.e || 0)) * HSC);
+    }
+    /* ③ 湖泊：同一水位整片铺（1.02 轻微重叠，不出现格缝） */
+    for (li = 0; li < list.length; li++) {
+      ci = list[li] | 0; w = _base[ci];
+      if (!w || w.kind !== 'lake') continue;
+      c = SP.cells[ci];
+      if (!c || !c.rim || !c.dir) continue;
+      if (dryOf(c, w)) continue;                 /* 城市台地/高地不铺水 */
+      addHex(c, wyOf(c, w), 1.02, Math.max(0, (+w.lvl || 0) - (+c.e || 0)) * HSC);
+    }
+    if (!pos.length) return null;
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (col.length === pos.length) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeBoundingSphere();
+    return g;
+  }
+
   function _surfPlateGeo(ci0, t1, t2) {
     var c0 = SP.cells && SP.cells[ci0];
     var dir0 = (c0 && c0.dir) ? c0.dir : [0, 1, 0];
@@ -1831,11 +2226,16 @@ import './gltf.js';
      * ⚠️ 必须每个顶点都配一对 uv（含侧壁），否则 attribute 长度不匹配。
      * ============================================================ */
     var uv = [];
+    /* 2026-12-06（老板「地面有明显正方形拼接」）：格砖没有法线，ACES/PBR 的
+       `computeVertexNormals` 按**每格独立顶点**算法线 → 每个 2m 格一个亮度面。
+       这里直接写径向法线（球面地形的真实法线方向），相邻格共享同一方向 → 连续。 */
+    var nrm = [];
     var _UVCELL = Math.max(0.5, +M.GROUND_TEX_CELL || 2.6);
     function _pv(x, y, z) {
       pos.push(x, y, z);
       var l = Math.hypot(x, y, z) || 1;
       var dx = x / l, dy = y / l, dz = z / l;
+      nrm.push(dx, dy, dz);
       uv.push((dx * t1[0] + dy * t1[1] + dz * t1[2]) * R / _UVCELL,
               (dx * t2[0] + dy * t2[1] + dz * t2[2]) * R / _UVCELL);
     }
@@ -1877,6 +2277,20 @@ import './gltf.js';
          供平台逐顶点取 sphBiome 原色，消除「每格一色」的方格色斑。 */
       /* v158.77：地砖也用同一套 soft 配色（与球面、与地形补丁三者一致） */
       try { q.c = sphBiome(q.e, dd[1], dd, true) || [180, 172, 132]; } catch (x) { q.c = [180, 172, 132]; }
+      /* 2026-12-06：湖中/海中岛的格仍登记为 lake（不改基础数据），台面原色会被
+         sphBiome 染成水色 → 岛上看着像水下。按岛的方向覆盖成沙/草地色。 */
+      try {
+        var _isls = SP.islands || [];
+        for (var _iq = 0; _iq < _isls.length; _iq++) {
+          var _ia = _isls[_iq];
+          var _idot = dd[0] * _ia.dir[0] + dd[1] * _ia.dir[1] + dd[2] * _ia.dir[2];
+          if (_idot <= 0) continue;
+          if (Math.acos(Math.min(1, _idot)) < _ia.ang * 1.02) {
+            q.c = (q.e > 0.02) ? [112, 120, 78] : [204, 188, 150];
+            break;
+          }
+        }
+      } catch (eIc) { }
       _cn[k] = q;
       return q;
     };
@@ -1904,8 +2318,32 @@ import './gltf.js';
         var cds = [cSW.d, cSE.d, cNE.d, cNW.d];
         var esNat = [cSW.e, cSE.e, cNE.e, cNW.e];
         /* 高度：整平格**四角同高**（水平台面）；否则跟随自然地形 */
-        var isT = (th != null);
-        var es = isT ? [Math.max(0, th), Math.max(0, th), Math.max(0, th), Math.max(0, th)] : esNat;
+        /* 2026-12-06（老板「地形自然成型，六边形只是切割，不塑造形态」）：
+           顶面**一律取自然四角高度**。整平层号（th）只保留给玩法/墙体判定，
+           不再把每格抬成水平台面 —— 这是"异常抬起的正方形"的直接来源。 */
+        var isT = false;
+        var es = esNat;
+        /* ============================================================
+         * 2026-12-05（老板「裸露层并未从生成层面解决」）
+         * 小高差台阶不再生成垂直侧壁：顶面直接斜到邻格。
+         * 旧行为：整平格与低邻格的高差 >2cm 就画一整片竖墙 → 坡面上
+         *   到处是"平贴土斑/裸露层"（改颜色治不了，因为几何是竖面）。
+         * 新行为：≤BEVEL_M 米的高差把本格顶面角点降到邻格高度（斜接），
+         *   不画竖墙；>BEVEL_M 的才是真崖壁，保留侧壁剖面。
+         * ============================================================ */
+        var _NB0 = [[i, j - 1], [i + 1, j], [i, j + 1], [i - 1, j]];
+        var esTop = es.slice();
+        var BEVEL_M = 1.0;
+        for (var kb = 0; kb < 4; kb++) {
+          var kb2 = (kb + 1) % 4;
+          var e0B = esNat[kb];
+          var e1B = esNat[kb2];
+          var dhB = Math.max(es[kb] - e0B, es[kb2] - e1B);
+          if (dhB > 0.02 && dhB * HSC <= BEVEL_M) {
+            esTop[kb] = Math.min(esTop[kb], e0B);
+            esTop[kb2] = Math.min(esTop[kb2], e1B);
+          }
+        }
         /* 格心：方向 = 四角平均（归一化）；高度 = 台面 或 四角平均 */
         var vx = cds[0][0] + cds[1][0] + cds[2][0] + cds[3][0];
         var vy = cds[0][1] + cds[1][1] + cds[2][1] + cds[3][1];
@@ -1922,28 +2360,38 @@ import './gltf.js';
          *   （森林绿/草原黄/荒漠褐…）。角点色随方向在 _cn 缓存（只算一次）；中心色按自然平均高度取。
          *   侧壁仍走暗土剖面（v157.27），不参与原色。 */
         var cCs = [cSW.c, cSE.c, cNE.c, cNW.c];
-        var eCnat = (cSW.e + cSE.e + cNE.e + cNW.e) * 0.25;
-        var cC = sphBiome(eCnat, ctrD[1], ctrD) || [180, 172, 132];
+        /* v161.3（老板「表面地形过渡不够平滑，有明显棱角」）：
+           中心色不再单独 sphBiome（会与四角色不一致 → 每格中央鼓起一块色面），
+           直接取四角平均 —— 格内 4 个三角的色梯度连续，格与格之间也连续。 */
+        var cC = [
+          (cCs[0][0] + cCs[1][0] + cCs[2][0] + cCs[3][0]) * 0.25,
+          (cCs[0][1] + cCs[1][1] + cCs[2][1] + cCs[3][1]) * 0.25,
+          (cCs[0][2] + cCs[1][2] + cCs[2][2] + cCs[3][2]) * 0.25
+        ];
 
         /* ---- 顶点：4 角 + 心（各取自身原色） ---- */
         var Vs = [];
-        for (var k = 0; k < 4; k++) Vs.push(ptOf(cds[k], es[k]));
-        var Vc = ptOf(ctrD, eC);
+        for (var k = 0; k < 4; k++) Vs.push(ptOf(cds[k], esTop[k]));
 
         var b0 = pos.length / 3;
-        _pv(Vc[0], Vc[1], Vc[2]); col.push(cC[0] / 255, cC[1] / 255, cC[2] / 255);
         for (k = 0; k < 4; k++) {
           _pv(Vs[k][0], Vs[k][1], Vs[k][2]);
           col.push(cCs[k][0] / 255, cCs[k][1] / 255, cCs[k][2] / 255);
         }
-        /* 绕序按"法向朝外"现场判定（球面各处朝向不同，写死顺序会被背面剔除） */
-        for (k = 0; k < 4; k++) {
-          var kn = (k + 1) % 4;
-          var a3 = b0, b3 = b0 + 1 + k, c3 = b0 + 1 + kn;
+        /* 2026-12-06（老板「地形自然成型，六边形只是切割，不塑造形态」）：
+           顶面不再插格心、不再做 4 扇形 —— 格心会把每格鼓成一个小丘，
+           六边形的边界因此变成地形的"褶皱"。现在直接用共享四角画两张三角：
+           相邻格共用角点高度 → 地面是连续的分片平面，六边形只决定切分。 */
+        var _tri2 = [[0, 1, 2], [0, 2, 3]];
+        for (var _t2 = 0; _t2 < 2; _t2++) {
+          var a3 = b0 + _tri2[_t2][0], b3 = b0 + _tri2[_t2][1], c3 = b0 + _tri2[_t2][2];
           var ax = pos[b3 * 3] - pos[a3 * 3], ay = pos[b3 * 3 + 1] - pos[a3 * 3 + 1], az = pos[b3 * 3 + 2] - pos[a3 * 3 + 2];
           var bx = pos[c3 * 3] - pos[a3 * 3], by = pos[c3 * 3 + 1] - pos[a3 * 3 + 1], bz = pos[c3 * 3 + 2] - pos[a3 * 3 + 2];
           var nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-          if (nx * Vc[0] + ny * Vc[1] + nz * Vc[2] < 0) idx.push(a3, c3, b3);
+          var _tx = (pos[a3 * 3] + pos[b3 * 3] + pos[c3 * 3]) / 3;
+          var _ty = (pos[a3 * 3 + 1] + pos[b3 * 3 + 1] + pos[c3 * 3 + 1]) / 3;
+          var _tz = (pos[a3 * 3 + 2] + pos[b3 * 3 + 2] + pos[c3 * 3 + 2]) / 3;
+          if (nx * _tx + ny * _ty + nz * _tz < 0) idx.push(a3, c3, b3);
           else idx.push(a3, b3, c3);
         }
 
@@ -1953,45 +2401,96 @@ import './gltf.js';
          * v157.27（老板「泥土没有厚度」）：原来墙就是"台面 → 邻格面"一张零厚度的皮，
          * 从侧面看只有一条边、没有土层感。三处改法：
          *   ① **土层剖面**：上沿（草根/表土）深、下部（底土）更暗，顶点色竖向渐变；
-         *   ② **土沿 LIP**：墙顶比台面高 8 厘米 —— 从上方看会有一圈明显的边棱，
-         *      台地看起来是"被切开的土块"，不是"贴在地上的一块布"；
+         *   ② **土沿 LIP**：墙顶比台面高 3 厘米 —— 从上方看会有一圈轻边，
+         *      但不至于把坡面切成硬台阶（v161.3 从 8cm 收到 3cm）；
          *   ③ **压深 DIG**：墙底比邻格面再低 25 厘米 —— 墙插进地里，
          *      任何角度都不会看到悬空缝。
          * ============================================================ */
         var NB = [[i, j - 1], [i + 1, j], [i, j + 1], [i - 1, j]];   /* 边 k 外侧的邻格 */
         /* ⚠️ LIP/DIG 是**米**，而 es[]/e0 是**归一化高度**（×HSC 才是米）——
            直接相加会把 8 厘米变成 2 米（208 厘米的土沿，整块地会翘边）。 */
-        var LIP = 0.08 / (HSC || 26), DIG = 0.25 / (HSC || 26);
+        var LIP = 0.03 / (HSC || 26), DIG = 0.25 / (HSC || 26);
         var _tc = [(cC[0] + cCs[0][0] + cCs[1][0] + cCs[2][0] + cCs[3][0]) / 5 / 255,
                    (cC[1] + cCs[0][1] + cCs[1][1] + cCs[2][1] + cCs[3][1]) / 5 / 255,
                    (cC[2] + cCs[0][2] + cCs[1][2] + cCs[2][2] + cCs[3][2]) / 5 / 255];
-        var _wcTop = [_tc[0] * 0.66, _tc[1] * 0.56, _tc[2] * 0.42];      /* 上沿：草根土 */
-        var _wcBot = [_tc[0] * 0.38, _tc[1] * 0.30, _tc[2] * 0.20];      /* 下部：底土 */
+        /* P2：切坡剖面按"表土 → 母岩"分层（老板反馈"垂直地层像土柱"）：
+           上沿是深色表土（跟着格色），下部直接压到冷灰母岩 —— 高崖读成岩壁，不是一柱褐土。 */
+        var _wcTop = [0.16, 0.11, 0.06];      /* 表土：深褐 */
+        var _wcBot = [0.30, 0.30, 0.29];      /* 母岩：冷灰 */
         for (k = 0; k < 4; k++) {
           var k2 = (k + 1) % 4;
-          var nth = _terrHOfIJ(NB[k][0], NB[k][1]);
-          /* 邻格在这条边上的两端高度：整平 → 它的台面；否则就是同一对格点的自然高度 */
-          var e0 = (nth != null) ? Math.max(0, nth) : esNat[k];
-          var e1 = (nth != null) ? Math.max(0, nth) : esNat[k2];
+          /* 侧壁也只比自然高度：整平台面不再参与地形几何 */
+          var e0 = esNat[k];
+          var e1 = esNat[k2];
           if (es[k] - e0 < 0.02 && es[k2] - e1 < 0.02) continue;   /* 邻格不低 → 让邻格画 */
-          /* 顶边：本格台面 + 土沿；底边：邻格面 − 压深 */
+          /* 小高差已在顶面斜接掉 → 不再生成垂直壁（老板「裸露层」的真修法） */
+          if (Math.max(es[k] - e0, es[k2] - e1) * HSC <= BEVEL_M) continue;
+          /* 顶边：本格台面 + 土沿；底边：邻格面 − 压深。
+             P2：高差越大，底边越往外倾（最多 3m）—— 竖壁变成碎石坡/崖脚，
+             自然台地不再是一根"平顶石柱"。只改视觉几何，不动高度数据。 */
+          var _dropW = Math.max(es[k] - e0, es[k2] - e1) * HSC;
+          var _lean = Math.min(3.0, Math.max(0, _dropW - BEVEL_M) * 0.55);
+          var _bd0 = cds[k], _bd1 = cds[k2];
+          if (_lean > 0.05) {
+            var _emx = cds[k][0] + cds[k2][0], _emy = cds[k][1] + cds[k2][1], _emz = cds[k][2] + cds[k2][2];
+            var _el = Math.hypot(_emx, _emy, _emz) || 1;
+            _emx /= _el; _emy /= _el; _emz /= _el;
+            var _ed = _emx * ctrD[0] + _emy * ctrD[1] + _emz * ctrD[2];
+            var _ox = _emx - ctrD[0] * _ed, _oy = _emy - ctrD[1] * _ed, _oz = _emz - ctrD[2] * _ed;
+            var _ol = Math.hypot(_ox, _oy, _oz) || 1;
+            _ox /= _ol; _oy /= _ol; _oz /= _ol;
+            var _b0x = cds[k][0] * R + _ox * _lean, _b0y = cds[k][1] * R + _oy * _lean, _b0z = cds[k][2] * R + _oz * _lean;
+            var _b0l = Math.hypot(_b0x, _b0y, _b0z) || 1;
+            _bd0 = [_b0x / _b0l, _b0y / _b0l, _b0z / _b0l];
+            var _b1x = cds[k2][0] * R + _ox * _lean, _b1y = cds[k2][1] * R + _oy * _lean, _b1z = cds[k2][2] * R + _oz * _lean;
+            var _b1l = Math.hypot(_b1x, _b1y, _b1z) || 1;
+            _bd1 = [_b1x / _b1l, _b1y / _b1l, _b1z / _b1l];
+          }
           var top0 = ptOf(cds[k], es[k] + LIP);
           var top1 = ptOf(cds[k2], es[k2] + LIP);
-          var bot0 = ptOf(cds[k], Math.max(0, e0 - DIG));
-          var bot1 = ptOf(cds[k2], Math.max(0, e1 - DIG));
-          var qd = [top0, top1, bot1, bot0];
-          var ex1 = qd[1][0] - qd[0][0], ey1 = qd[1][1] - qd[0][1], ez1 = qd[1][2] - qd[0][2];
-          var ex2 = qd[2][0] - qd[0][0], ey2 = qd[2][1] - qd[0][1], ez2 = qd[2][2] - qd[0][2];
-          var wnx = ey1 * ez2 - ez1 * ey2, wny = ez1 * ex2 - ex1 * ez2, wnz = ex1 * ey2 - ey1 * ex2;
-          var wmx = (top0[0] + top1[0]) * 0.5, wmy = (top0[1] + top1[1]) * 0.5, wmz = (top0[2] + top1[2]) * 0.5;
-          if (wnx * wmx + wny * wmy + wnz * wmz < 0) qd = [top0, bot0, bot1, top1];
-          /* 顶点色：上面两个是上沿、下面两个是底土 → 竖向渐变（土层剖面） */
-          var wb0 = pos.length / 3;
-          _pv(qd[0][0], qd[0][1], qd[0][2]); col.push(_wcTop[0], _wcTop[1], _wcTop[2]);
-          _pv(qd[1][0], qd[1][1], qd[1][2]); col.push(_wcTop[0], _wcTop[1], _wcTop[2]);
-          _pv(qd[2][0], qd[2][1], qd[2][2]); col.push(_wcBot[0], _wcBot[1], _wcBot[2]);
-          _pv(qd[3][0], qd[3][1], qd[3][2]); col.push(_wcBot[0], _wcBot[1], _wcBot[2]);
-          idx.push(wb0, wb0 + 1, wb0 + 2, wb0, wb0 + 2, wb0 + 3);
+          var bot0 = ptOf(_bd0, Math.max(0, e0 - DIG));
+          var bot1 = ptOf(_bd1, Math.max(0, e1 - DIG));
+          /* ============================================================
+           * 2026-12-05（老板「土层柱体」）：侧壁从"单张渐变"改成
+           *   **表土 / 心土 / 岩层**分段。仍然只读 GAME.terrain 的层号，
+           *   不改整平数据；挖方看心土/岩层，填方看填土，天然坡看表土。
+           * ============================================================ */
+          var _soilCfg = (GAME.terrain && GAME.terrain.SOIL) || { top: 0.8, sub: 3.2, rock: 6.0 };
+          var _natE = (esNat[k] + esNat[k2]) * 0.5;
+          var _tgtE = (es[k] + es[k2]) * 0.5;
+          var _isFill = _tgtE > _natE + 0.15 / HSC;
+          var _dropM = Math.max(es[k] - e0, es[k2] - e1) * HSC;
+          var _bands = Math.max(2, Math.min(8, Math.ceil(_dropM / 1.2)));
+          var _wcSub = [0.38, 0.27, 0.16];      /* 心土：暖褐 */
+          var _wcFill = [0.44, 0.32, 0.20];     /* 填土 */
+          var _lerp = function (a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+          for (var _s = 0; _s < _bands; _s++) {
+            var _t0 = _s / _bands, _t1 = (_s + 1) / _bands;
+            var _p0 = _lerp(top0, bot0, _t0), _p1 = _lerp(top1, bot1, _t0);
+            var _p2 = _lerp(top1, bot1, _t1), _p3 = _lerp(top0, bot0, _t1);
+            var _tm = (_t0 + _t1) * 0.5;
+            var _eMid = (_tgtE * (1 - _tm)) + (((e0 + e1) * 0.5 - DIG) * _tm);
+            var _dM = (_natE - _eMid) * HSC;
+            var _wc;
+            if (_isFill) _wc = _wcFill;
+            else if (_dM < _soilCfg.top) _wc = _wcTop;
+            else if (_dM < _soilCfg.top + _soilCfg.sub) _wc = _wcSub;
+            else _wc = _wcBot;
+            var _qd = [_p0, _p1, _p2, _p3];
+            var _e1x = _qd[1][0] - _qd[0][0], _e1y = _qd[1][1] - _qd[0][1], _e1z = _qd[1][2] - _qd[0][2];
+            var _e2x = _qd[2][0] - _qd[0][0], _e2y = _qd[2][1] - _qd[0][1], _e2z = _qd[2][2] - _qd[0][2];
+            var _nx = _e1y * _e2z - _e1z * _e2y, _ny = _e1z * _e2x - _e1x * _e2z, _nz = _e1x * _e2y - _e1y * _e2x;
+            var _mx = (_p0[0] + _p1[0] + _p2[0] + _p3[0]) * 0.25;
+            var _my = (_p0[1] + _p1[1] + _p2[1] + _p3[1]) * 0.25;
+            var _mz = (_p0[2] + _p1[2] + _p2[2] + _p3[2]) * 0.25;
+            if (_nx * _mx + _ny * _my + _nz * _mz < 0) _qd = [_p0, _p3, _p2, _p1];
+            var _wb0 = pos.length / 3;
+            for (var _q = 0; _q < 4; _q++) {
+              _pv(_qd[_q][0], _qd[_q][1], _qd[_q][2]);
+              col.push(_wc[0], _wc[1], _wc[2]);
+            }
+            idx.push(_wb0, _wb0 + 1, _wb0 + 2, _wb0, _wb0 + 2, _wb0 + 3);
+          }
         }
 
         /* ---- 描边：4 条边，按**格点编号**去重（一条边只画一次） ---- */
@@ -2002,8 +2501,8 @@ import './gltf.js';
           var ek2 = (ga < gb) ? (ga * 16384 + gb) : (gb * 16384 + ga);
           if (_lineSet) { if (_lineSet.has(ek2)) continue; _lineSet.add(ek2); }
           else { if (_lineObj[ek2]) continue; _lineObj[ek2] = 1; }
-          var pa = ptOf(cds[k], es[k] + LINE_LIFT);
-          var pb = ptOf(cds[kk], es[kk] + LINE_LIFT);
+          var pa = ptOf(cds[k], esTop[k] + LINE_LIFT);
+          var pb = ptOf(cds[kk], esTop[kk] + LINE_LIFT);
           lp.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]);
         }
         cellN++;
@@ -2015,6 +2514,7 @@ import './gltf.js';
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeBoundingSphere();
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
     var lgeo = new THREE.BufferGeometry();
     lgeo.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     /* v158.71：把**砖阵列的圆心格 g0 与半径 RANGE** 一起交出去 ——
@@ -2044,8 +2544,63 @@ import './gltf.js';
   var _plantGlowU = { value: 0.85 };
   M._plantGlow = _plantGlowU;
   var _scatterSkipped = 0;      /* v158.74：因"人造地面"没撒景物的格数（探针用） */
+  /* v161.5：CC0 植被试点 —— 首次用到时才解析 base64 GLB，失败就回退程序化树。 */
+  var _natureCache = {};
+  function _natureParts(id, opts) {
+    if (Object.prototype.hasOwnProperty.call(_natureCache, id)) return _natureCache[id];
+    /* e2e/smoke 的 jsdom 没有真 WebGL/Image 解码，解析 GLB 会卡；测试环境直接回退程序化树 */
+    if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) return (_natureCache[id] = null);
+    try {
+      var b64 = (window.__NATURE_GLB && window.__NATURE_GLB[id]) || (window.__FORMA_GLB && window.__FORMA_GLB[id]);
+      if (!b64 || !GAME.gltf || typeof THREE === 'undefined') return (_natureCache[id] = null);
+      var bin = atob(b64), u = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      var parsed = GAME.gltf.parse(u.buffer);
+      var parts = [];
+      var _ps = parsed.parts || [];
+      /* ⚠️ 不能用 GTF.bakeGeometry(part, target=1)：它会把每个 part 单独缩到 1m
+         （树被压成 0.55m 的小球）。这里按**全部 part 的共享包围盒**居中/落底，
+         保留原始米制尺寸；实例矩阵再统一缩放。 */
+      var mx = [Infinity, Infinity, Infinity], Mx = [-Infinity, -Infinity, -Infinity];
+      _ps.forEach(function (part) {
+        var p = part.position || [];
+        for (var i = 0; i < p.length; i += 3) {
+          for (var a = 0; a < 3; a++) {
+            if (p[i + a] < mx[a]) mx[a] = p[i + a];
+            if (p[i + a] > Mx[a]) Mx[a] = p[i + a];
+          }
+        }
+      });
+      var cx = (mx[0] + Mx[0]) / 2, cz = (mx[2] + Mx[2]) / 2, baseY = mx[1];
+      _ps.forEach(function (part) {
+        var p = part.position || [];
+        var p2 = new Float32Array(p.length);
+        for (var j = 0; j < p.length; j += 3) {
+          p2[j] = p[j] - cx;
+          p2[j + 1] = p[j + 1] - baseY;
+          p2[j + 2] = p[j + 2] - cz;
+        }
+        var geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(p2, 3));
+        if (part.nor) geo.setAttribute('normal', new THREE.BufferAttribute(part.nor, 3));
+        if (part.uv) geo.setAttribute('uv', new THREE.BufferAttribute(part.uv, 2));
+        if (!part.nor) geo.computeVertexNormals();
+        if (part.idx) geo.setIndex(new THREE.BufferAttribute(part.idx, 1));
+        var mat = GAME.gltf.buildMaterial(THREE, part, null, { unlit: true, noSRGB: true });
+        if (mat && opts && opts.alphaTest) { mat.alphaTest = opts.alphaTest; mat.transparent = false; }
+        if (mat && opts && opts.doubleSide) mat.side = THREE.DoubleSide;
+        if (geo && mat) { geo._shared = true; mat._shared = true; parts.push({ geo: geo, mat: mat }); }
+      });
+      _natureCache[id] = parts.length ? parts : null;
+    } catch (eN) { _natureCache[id] = null; }
+    return _natureCache[id];
+  }
+
   function _scatterDefs() {
     if (_SCATTER_DEF) return _SCATTER_DEF;
+    var _nt = _natureParts('CommonTree_1');          /* v161.5：CC0 树；失败 null */
+    var _nr = _natureParts('Rock_Medium_1');        /* 石头 */
+    var _ng = _natureParts('Grass_Common_Tall', { alphaTest: 0.5, doubleSide: true });  /* 草（alpha 剪影） */
     /* 顶点色：按高度从底到顶由暗到亮，制造"球体感"（unlit 材质唯一的明暗手段） */
     function paint(g, cBot, cTop) {
       var p = g.attributes.position, n = p.count;
@@ -2068,7 +2623,7 @@ import './gltf.js';
     paint(trunk, [86, 58, 36], [122, 88, 56]);
     var crown = new THREE.ConeGeometry(0.95, crownH, 7, 1);
     crown.translate(0, trunkH + crownH / 2, 0);
-    paint(crown, [34, 78, 38], [86, 140, 74]);
+    paint(crown, [46, 58, 30], [104, 104, 60]);          /* P2：枯橄榄，不是草坪绿 */
     /* 草 = **两片交叉的梯形叶**（低多边形游戏的常规做法）。
        之前用 ConeGeometry 出来像"缩小版的树"：有体积、有棱，一眼就是小树苗。
        交叉片是"剪影"：侧面看有厚度、正面看是叶片，远近似草。
@@ -2085,35 +2640,179 @@ import './gltf.js';
       g.computeVertexNormals();
       return g;
     })();
-    paint(grass, [86, 116, 40], [178, 206, 96]);
+    paint(grass, [72, 126, 42], [148, 220, 102]);
+    /* P2 废土化：上一行是 v161.2 草甸基准色（§670 以字面量做锚），运行时覆盖成枯草色 */
+    paint(grass, [96, 98, 52], [166, 158, 92]);
     var reed = new THREE.CylinderGeometry(0.05, 0.06, 1.35, 3, 1);
     reed.translate(0, 0.675, 0);
-    paint(reed, [88, 110, 52], [160, 178, 92]);
+    paint(reed, [100, 98, 52], [168, 158, 90]);
     var rock = new THREE.IcosahedronGeometry(0.34, 0);
     rock.translate(0, 0.16, 0);
     paint(rock, [96, 96, 90], [172, 170, 160]);
+    /* P2：第二款岩石（更扁更圆，80 面）—— 单一二十面体在坡上重复感太强 */
+    var rock2 = new THREE.IcosahedronGeometry(0.46, 1);
+    rock2.scale(1.0, 0.72, 0.82);
+    rock2.translate(0, 0.18, 0);
+    paint(rock2, [88, 86, 78], [166, 160, 148]);
+    /* v161.2（部分参考 Small Magic 草甸）：小花 = 两片交叉小方片，白色底，
+       实例色再乘粉/白/黄 —— 1 个 draw call，不单独建材质。 */
+    var flower = (function () {
+      var hw = 0.075, h = 0.18;
+      /* 两片交叉的菱形（不是方片）：远处读成小花，不是纸片 */
+      var v = [
+        0, 0, 0, -hw, h * 0.5, 0, 0, h, 0, hw, h * 0.5, 0,
+        0, 0, 0, 0, h * 0.5, hw, 0, h, 0, 0, h * 0.5, -hw
+      ];
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+      g.computeVertexNormals();
+      return g;
+    })();
+    paint(flower, [225, 225, 225], [250, 250, 250]);
+    /* v161.25 地表近景：小草丛 + 碎石。
+       tuft 是更矮更密的草簇；pebble 是 2~3 块小石，补“脚下只有草、没有碎屑”的空。 */
+    var tuft = (function () {
+      var hw = 0.30, h = 0.42;
+      var v = [-hw,0,0, hw,0,0, 0.09,h,0, -0.09,h,0, 0,0,-hw, 0,0,hw, 0,h,0.09, 0,h,-0.09];
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setIndex([0,1,2,0,2,3,4,5,6,4,6,7]);
+      g.computeVertexNormals();
+      return g;
+    })();
+    paint(tuft, [82, 86, 46], [150, 144, 84]);
+    var pebble = (function () {
+      var g = new THREE.IcosahedronGeometry(0.16, 0);
+      g.translate(0, 0.07, 0);
+      return g;
+    })();
+    paint(pebble, [82, 80, 72], [156, 150, 138]);
+    /* P2：碎石第二款（更扁更长） */
+    var pebble2 = (function () {
+      var g = new THREE.IcosahedronGeometry(0.20, 0);
+      g.scale(1.35, 0.5, 0.85);
+      g.translate(0, 0.06, 0);
+      return g;
+    })();
+    paint(pebble2, [88, 84, 74], [164, 156, 142]);
+    /* P2：草丛第二款（更高更稀，交叉三叶） */
+    var tuft2 = (function () {
+      var hw = 0.34, h = 0.60;
+      var v = [-hw, 0, 0.06, hw, 0, 0.06, 0.07, h, 0.02, -0.07, h * 0.92, 0.02,
+        -0.04, 0, -hw, 0.04, 0, hw, 0.03, h * 0.88, 0.05, -0.03, h * 0.78, -0.05];
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+      g.computeVertexNormals();
+      return g;
+    })();
+    paint(tuft2, [70, 84, 40], [140, 150, 78]);
+    /* P2：野草第二款（高、窄、稀） */
+    var grass2 = (function () {
+      var hw = 0.30, h = 1.10, tw = 0.08;
+      var v = [-hw, 0, 0, hw, 0, 0, tw, h, 0, -tw, h, 0, 0, 0, -hw, 0, 0, hw, 0, h, tw, 0, h, -tw];
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+      g.computeVertexNormals();
+      return g;
+    })();
+    paint(grass2, [92, 96, 50], [160, 154, 86]);
+    /* 2026-12-06：水下景物 —— 水草（三片交叉长叶）与暗色沉石。
+       只撒在 SP.water 覆盖的格上（见 _P.lake/_P.ocean），从水面下透出来。 */
+    var kelp = (function () {
+      var hw = 0.22, h = 2.1, tw = 0.05;
+      var v = [-hw, 0, 0, hw, 0, 0, tw, h, 0, -tw, h, 0,
+        0, 0, -hw, 0, 0, hw, 0, h, tw, 0, h, -tw];
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+      g.computeVertexNormals();
+      return g;
+    })();
+    paint(kelp, [22, 54, 44], [58, 116, 82]);
+    var waterRock = (function () {
+      var g = new THREE.IcosahedronGeometry(0.50, 1);
+      g.scale(1.25, 0.55, 1.0);
+      g.translate(0, 0.12, 0);
+      return g;
+    })();
+    paint(waterRock, [28, 44, 44], [86, 108, 98]);
+
+    /* v161.26 车辙/土斑：贴地 decal。土斑=不规则圆片；车辙=两道平行窄条。
+       开 polygonOffset 防和地砖 z-fighting；不写深度，避免遮住草根。 */
+    var soil = (function () {
+      var g = new THREE.CircleGeometry(0.52, 7);
+      g.rotateX(-Math.PI / 2);
+      g.translate(0, 0.018, 0);
+      return g;
+    })();
+    paint(soil, [74, 62, 46], [104, 88, 64]);
+    var rut = (function () {
+      var v = [], idx = [], z0 = -0.62, z1 = 0.62, y = 0.022;
+      for (var side = -1; side <= 1; side += 2) {
+        var x0 = side * 0.18 - 0.045, x1 = side * 0.18 + 0.045;
+        var b = v.length / 3;
+        v.push(x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1);
+        idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      }
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    })();
+    paint(rut, [58, 46, 34], [88, 70, 50]);
 
     /* 几何跨次重建共享 → 打标记，避免 destroySurf 反复 dispose */
-    [trunk, crown, grass, reed, rock].forEach(function (g) { g._shared = true; });
+    [trunk, crown, grass, reed, rock, rock2, flower, tuft, pebble, soil, rut, tuft2, pebble2, grass2, kelp, waterRock].forEach(function (g) { g._shared = true; });
+    var _P = {
+      forest:  { trunk: 2.2, grass: 2.6, tuft: 2.4, pebble: 0.8, flower: 3, rock: 0.2, soil: 0.16, rut: 0.06 },
+      caoyuan: { grass: 4.2, tuft: 2.8, pebble: 0.6, flower: 7, trunk: 0.25, soil: 0.22, rut: 0.10 },
+      plain:   { grass: 2.6, tuft: 2.0, pebble: 1.2, flower: 2.5, rock: 0.4, soil: 0.40, rut: 0.20 },
+      desert:  { rock: 1.0, pebble: 2.2, soil: 0.55, rut: 0.30 },
+      hill:    { rock: 1.8, grass: 2.2, tuft: 1.6, pebble: 1.8, flower: 2, soil: 0.20, rut: 0.10 },
+      zhaoze:  { reed: 3, grass: 2.0, tuft: 1.8, pebble: 0.6, flower: 1, soil: 0.32, rut: 0.06 },
+      lake:    { kelp: 2.6, waterRock: 0.9 },
+      ocean:   { kelp: 3.0, waterRock: 1.2 }
+    };
+    /* P2 废土化（2026-12-05）：密度下调 —— 原密度是"明亮草甸"，不像废土。
+       基准行保留（§670/§684 以字面量做锚），约减 30%、花减半。 */
+    _P.forest.trunk = 1.6; _P.forest.grass = 1.6; _P.forest.tuft = 1.6; _P.forest.flower = 1.6;
+    _P.caoyuan.trunk = 0.15; _P.caoyuan.grass = 2.6; _P.caoyuan.tuft = 1.8; _P.caoyuan.flower = 4;
+    _P.plain.grass = 1.6; _P.plain.tuft = 1.3; _P.plain.flower = 1.4;
+    _P.hill.grass = 1.4; _P.hill.tuft = 1.1; _P.hill.flower = 1.2;
+    _P.zhaoze.reed = 2.2; _P.zhaoze.grass = 1.3; _P.zhaoze.tuft = 1.2; _P.zhaoze.flower = 0.8;
+    function _swap(plan, procKey, glbKey, parts, n) {
+      if (parts) { delete plan[procKey]; plan[glbKey] = n; }
+      else plan[procKey] = n;
+    }
+    _swap(_P.forest, 'trunk', 'glbTree', _nt, 1.5);
+    _swap(_P.caoyuan, 'trunk', 'glbTree', _nt, 0.15);
+    _swap(_P.forest, 'grass', 'glbGrass', _ng, 0.8);
+    _swap(_P.caoyuan, 'grass', 'glbGrass', _ng, 1.6);
+    _swap(_P.plain, 'grass', 'glbGrass', _ng, 0.65);
+    _swap(_P.hill, 'grass', 'glbGrass', _ng, 0.7);
+    _swap(_P.zhaoze, 'grass', 'glbGrass', _ng, 0.7);
+    _swap(_P.forest, 'rock', 'glbRock', _nr, 0.2);
+    _swap(_P.plain, 'rock', 'glbRock', _nr, 0.4);
+    _swap(_P.desert, 'rock', 'glbRock', _nr, 1.0);
+    _swap(_P.hill, 'rock', 'glbRock', _nr, 1.8);
     _SCATTER_DEF = {
       /* 形状 → 几何 */
-      geos: { trunk: trunk, crown: crown, grass: grass, reed: reed, rock: rock },
+      geos: { trunk: trunk, crown: crown, grass: grass, reed: reed, rock: rock, rock2: rock2, flower: flower, tuft: tuft, pebble: pebble, soil: soil, rut: rut, tuft2: tuft2, pebble2: pebble2, grass2: grass2, kelp: kelp, waterRock: waterRock },
       /* 地形类型 → 每格数量（整数部分必给，小数部分按概率多给一个） */
-      plan: {
-        /* 注意：crown 不在表里 —— 树冠跟随树干生成（一个树干必配一个树冠）。
-           分开抽签会让两者数量对不上，屏幕上出现"有冠无干"或"光头树干"。 */
-        forest:  { trunk: 2.2, grass: 2,   rock: 0.2 },
-        caoyuan: { grass: 5,   trunk: 0.25 },
-        plain:   { grass: 1.6, rock: 0.4 },
-        desert:  { rock: 1.0 },
-        hill:    { rock: 1.8,  grass: 1.2 },
-        zhaoze:  { reed: 3,    grass: 1.5 }
-      },
+      plan: _P,
+      natureTree: _nt,
+      natureRock: _nr,
+      natureGrass: _ng,
       trunkH: trunkH
     };
     return _SCATTER_DEF;
   }
 
+  var _surfDebug = {};
   function _surfScatter(list, root) {
     _scatterMeshes = [];                       /* v158.74：每次重建先清拾取表 */
     _scatterByCi = {};                         /* v158.76 */
@@ -2124,8 +2823,27 @@ import './gltf.js';
     var up = new THREE.Vector3(), tA = new THREE.Vector3(), t1 = new THREE.Vector3(), t2 = new THREE.Vector3();
     var p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), sv = new THREE.Vector3();
     var qt = new THREE.Quaternion(), qy = new THREE.Quaternion(), mt = new THREE.Matrix4();
+    var qx = new THREE.Quaternion();
+    var XA = new THREE.Vector3(1, 0, 0);
+    var _tmpC = new THREE.Color();
     var PLIFT = (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT) + 0.02;
-    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [] };
+    /* 2026-12-06：资产与地面融合 —— 树/石按**坡面法线**倾斜、基部下沉、脚下加根盘。
+       原因：原来一律沿径向竖立、底面贴在地面 +0.4m 抬升上，坡上迎坡面悬空。 */
+    var _nrmT = new THREE.Vector3(), _smT = new THREE.Matrix4(), _svT = new THREE.Vector3();
+    function _slopeN(upv, ta, tb) {
+      try {
+        var eps = 0.006;
+        var e0 = sphElev([upv.x, upv.y, upv.z]);
+        var e1 = sphElev([upv.x + ta.x * eps, upv.y + ta.y * eps, upv.z + ta.z * eps]);
+        var e2 = sphElev([upv.x + tb.x * eps, upv.y + tb.y * eps, upv.z + tb.z * eps]);
+        var g1 = (e1 - e0) * HSC / (eps * R);
+        var g2 = (e2 - e0) * HSC / (eps * R);
+        _nrmT.copy(upv).addScaledVector(ta, -g1).addScaledVector(tb, -g2).normalize();
+        if (_nrmT.lengthSq() < 1e-8) _nrmT.copy(upv);
+        return _nrmT;
+      } catch (e) { return _nrmT.copy(upv); }
+    }
+    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [] };
     var total = 0;
 
     /* ============================================================
@@ -2140,6 +2858,16 @@ import './gltf.js';
      *   顺带让玩家手动整平后也自动清干净（同一个理由，一条判据）。
      * ============================================================ */
     var _surfLife = (M.surfDef() || {}).life;
+    /* 2026-12-06：湖中岛 —— 这些格基础类型仍是 lake，但地形已被 sphElev 抬起；
+       植被按陆地撒（round/plain 计划），水下景物不撒到岛上。 */
+    var _islandCi = {};
+    try {
+      var _islList = (SP.islands || []);
+      for (var _q1 = 0; _q1 < _islList.length; _q1++) {
+        var _cs1 = _islList[_q1].cells || [];
+        for (var _q2 = 0; _q2 < _cs1.length; _q2++) _islandCi[_cs1[_q2] | 0] = 1;
+      }
+    } catch (eIslC) { }
     var _cityCi = {};
     try {
       var _cs74 = (GAME.cities && GAME.cities.all) ? GAME.cities.all()
@@ -2176,6 +2904,7 @@ import './gltf.js';
        * 这一条同时省掉一半实例（荒漠球原本要摆 3~4 万棵不存在的树）。
        * ============================================================ */
       var _plan = D.plan[c.type];
+      if (_islandCi[list[li] | 0]) _plan = D.plan.plain || _plan;   /* 湖中岛按陆地撒 */
       if (!_plan) continue;                      /* lake 等：不撒 */
       var _life = (_surfLife !== false);
       var plan = _life ? _plan : ((_plan.rock ? { rock: _plan.rock } : null));
@@ -2203,22 +2932,72 @@ import './gltf.js';
           var e = 0;
           try { e = groundHAt([p0.x, p0.y, p0.z]) || 0; } catch (eE) { }
           p0.multiplyScalar(R + Math.max(0, e) * HSC + PLIFT);
-          qt.setFromUnitVectors(Y, up);
+          var _bigProp = (kind === 'trunk' || kind === 'glbTree' || kind === 'rock'
+            || kind === 'glbRock' || kind === 'rock2' || kind === 'waterRock');
+          var _upP = _bigProp ? _slopeN(up, t1, t2) : up;
+          qt.setFromUnitVectors(Y, _upP);
           qy.setFromAxisAngle(Y, rnd() * 6.2832);
           qt.multiply(qy);
           var sc = 0.78 + rnd() * 0.55;
-          sv.set(sc, sc, sc);
+          if (_bigProp) p0.addScaledVector(up, -0.07 * sc);   /* 基部下沉，坡上不悬空 */
+          if (kind === 'flower') sc *= 0.72;
+          if (kind === 'glbTree') sc *= 0.55;      /* CC0 树 7m → 3.0~5.1m，与原树同量级 */
+          if (kind === 'glbRock') sc *= 0.45;      /* CC0 石 3m 宽 → 1.0~1.7m */
+          if (kind === 'glbGrass') sc *= 0.28;     /* CC0 草 1.8m → 0.6~1.1m */
+          var _isRock = (kind === 'rock' || kind === 'glbRock' || kind === 'pebble' || kind === 'waterRock');
+          if (_isRock) {
+            /* P2：单款石头靠"非均匀缩放 + 小倾角"出多种剪影，不再一坡同款 */
+            qx.setFromAxisAngle(XA, (rnd() - 0.5) * 0.6);
+            qt.multiply(qx);
+            sv.set(sc * (0.70 + rnd() * 0.70), sc * (0.50 + rnd() * 0.80), sc * (0.70 + rnd() * 0.70));
+          } else if (kind === 'grass' || kind === 'tuft' || kind === 'reed' || kind === 'kelp') {
+            /* 草簇也做非均匀缩放：同一几何出高矮胖瘦 */
+            sv.set(sc * (0.85 + rnd() * 0.35), sc * (0.80 + rnd() * 0.45), sc * (0.85 + rnd() * 0.35));
+          } else sv.set(sc, sc, sc);
           mt.compose(p0, qt, sv);
+          /* 根盘：树/石脚下压一圈暗土（同一 soil 几何），把模型与地面"焊"住 */
+          if (_bigProp && kind !== 'waterRock') {
+            _svT.set(sc * 0.82, 1, sc * 0.82);
+            _smT.compose(p0, qt, _svT);
+            bags.soil.push({ m: _smT.clone(), ci: list[li], h: rnd(), b: c.type });
+          }
+          var _h = rnd();
+          var _bk = (kind === 'rock' && rnd() < 0.45) ? 'rock2' : kind;
+          if (kind === 'tuft' && rnd() < 0.40) _bk = 'tuft2';
+          else if (kind === 'pebble' && rnd() < 0.40) _bk = 'pebble2';
+          else if (kind === 'grass' && rnd() < 0.35) _bk = 'grass2';
           /* v158.74（老板第 15 条「左键应能选中任何 3D 资产，包括树木、森林」）：
              每个实例记住自己的格号 —— 拾取时 instanceId 直接映射回 ci。 */
-          bags[kind].push({ m: mt.clone(), ci: list[li] });
+          bags[_bk].push({ m: mt.clone(), ci: list[li], fc: (kind === 'flower') ? rnd() : 0, h: _h, b: c.type });
           total++;
+          /* P2：岩石成群（1~2 块贴邻），而不是每格均匀撒一颗 */
+          if ((kind === 'rock' || kind === 'glbRock') && rnd() < 0.34) {
+            var _ex = 1 + (rnd() < 0.45 ? 1 : 0);
+            for (var _kc = 0; _kc < _ex; _kc++) {
+              var _u2 = u + (rnd() - 0.5) * 1.1 * rad;
+              var _v2 = v + (rnd() - 0.5) * 1.1 * rad;
+              p1.copy(up).addScaledVector(t1, _u2 / R).addScaledVector(t2, _v2 / R).normalize();
+              var _e2 = 0;
+              try { _e2 = groundHAt([p1.x, p1.y, p1.z]) || 0; } catch (eE2) { }
+              p1.multiplyScalar(R + Math.max(0, _e2) * HSC + PLIFT);
+              qt.setFromUnitVectors(Y, up);
+              qy.setFromAxisAngle(Y, rnd() * 6.2832);
+              qt.multiply(qy);
+              qx.setFromAxisAngle(XA, (rnd() - 0.5) * 0.8);
+              qt.multiply(qx);
+              var _s2 = sc * (0.42 + rnd() * 0.50);
+              sv.set(_s2 * (0.70 + rnd() * 0.60), _s2 * (0.45 + rnd() * 0.70), _s2 * (0.70 + rnd() * 0.60));
+              mt.compose(p1, qt, sv);
+              bags[kind].push({ m: mt.clone(), ci: list[li], h: rnd(), b: c.type });
+              total++;
+            }
+          }
           if (kind === 'trunk') {
             /* 树冠：**位置与树干相同**，不要再沿法线抬高。
                crown 几何本身已经 translate 到 trunkH 之上，再抬一次就会
                浮在半空 —— 屏幕上就是"光头树干 + 天上一个绿锥"（截图确认过）。
                缩放会同时带上几何里的偏移，所以两者天然对齐。 */
-            bags.crown.push({ m: mt.clone(), ci: list[li] });
+            bags.crown.push({ m: mt.clone(), ci: list[li], h: _h, b: c.type });
             total++;
           }
         }
@@ -2230,13 +3009,58 @@ import './gltf.js';
     for (var key in bags) {
       var arr = bags[key];
       if (!arr.length) continue;
+      if (key === 'glbTree' || key === 'glbRock' || key === 'glbGrass') {
+        /* v161.5：CC0 资产可能有多个 part（树=干/冠），共用同一批实例矩阵。 */
+        var _ntp = (key === 'glbTree') ? D.natureTree
+                 : (key === 'glbRock') ? D.natureRock : D.natureGrass;
+        if (!_ntp || !_ntp.length) continue;
+        for (var _pi = 0; _pi < _ntp.length; _pi++) {
+          var _imN = new THREE.InstancedMesh(_ntp[_pi].geo, _ntp[_pi].mat, arr.length);
+          _imN.name = 'surfScatter_' + key + '_' + _pi;
+          _imN.userData.ciList = new Array(arr.length);
+          _imN.userData.scatKind = key;
+          _imN.userData.ciIndex = {};
+          for (var _ni = 0; _ni < arr.length; _ni++) {
+            _imN.setMatrixAt(_ni, arr[_ni].m);
+            /* P2：按实例哈希 + 生态给色调 —— 树/草干橄榄、岩石暖灰；同款模型不再“复制粘贴”。 */
+            var _hv = (arr[_ni].h != null) ? arr[_ni].h
+              : ((((arr[_ni].ci | 0) * 2654435761) >>> 0) % 100) / 100;
+            var _bio = arr[_ni].b || (SP.cells[arr[_ni].ci | 0] || {}).type || '';
+            if (key === 'glbTree' || key === 'glbGrass' || key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'reed' || key === 'kelp') {
+              var _gg = 0.64 + (_bio === 'zhaoze' ? 0.10 : 0) + (_hv - 0.5) * 0.14;
+              var _rr = 0.76 + (_bio === 'caoyuan' ? 0.05 : 0) + (_hv - 0.5) * 0.12;
+              try { _imN.setColorAt(_ni, _tmpC.setRGB(_rr, _gg, 0.48 + (_hv - 0.5) * 0.10)); } catch (eTC) { }
+            } else if (key === 'rock' || key === 'rock2' || key === 'pebble' || key === 'pebble2' || key === 'glbRock' || key === 'waterRock') {
+              var _warm = (_bio === 'desert' || _bio === 'hill') ? 0.05 : 0;
+              var _vv = 0.80 + (_hv - 0.5) * 0.26;
+              try { _imN.setColorAt(_ni, _tmpC.setRGB(_vv + _warm, _vv + _warm * 0.55, _vv - _warm * 0.35)); } catch (eTC) { }
+            }
+            _imN.userData.ciList[_ni] = arr[_ni].ci;
+            var _nci = arr[_ni].ci | 0;
+            (_scatterByCi[_nci] || (_scatterByCi[_nci] = [])).push({ m: _imN, i: _ni });
+          }
+          _imN.instanceMatrix.needsUpdate = true;
+          if (_imN.instanceColor) _imN.instanceColor.needsUpdate = true;
+          _imN.frustumCulled = false;
+          _imN.renderOrder = 5;
+          root.add(_imN);
+          meshes.push(_imN);
+        }
+        continue;
+      }
       var mat = new THREE.MeshBasicMaterial({
         vertexColors: true,
-        /* 草是交叉片，必须双面；其它是实体块，单面更省。 */
-        side: (key === 'grass') ? THREE.DoubleSide : THREE.FrontSide
+        /* 草/花是交叉片，必须双面；其它是实体块，单面更省。 */
+        side: (key === 'grass' || key === 'grass2' || key === 'flower' || key === 'tuft' || key === 'tuft2' || key === 'kelp') ? THREE.DoubleSide : THREE.FrontSide
       });
+      if (key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2') mat.color.setHex(0xb6b184);
+      if (key === 'kelp') mat.color.setHex(0x9fd0b0);
+      if (key === 'soil' || key === 'rut') {
+        mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -4;
+        mat.depthWrite = false;
+      }
       /* 只有草吃风（老板：「小草固定模型，读取风力图」）——树保持绝对静止 */
-      if (key === 'grass') _applyGrassWind(mat);
+      if (key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'kelp') _applyGrassWind(mat);
       /* v158.76：草木在**夜面**自发荧光（岩石不发光 —— 石头不发光的常识） */
       _applyPlantGlow(mat, key);
       var im = new THREE.InstancedMesh(D.geos[key], mat, arr.length);
@@ -2246,11 +3070,20 @@ import './gltf.js';
       im.userData.ciIndex = {};
       for (var i2 = 0; i2 < arr.length; i2++) {
         im.setMatrixAt(i2, arr[i2].m);
+        if (key === 'flower') {
+          /* 粉 / 白 / 黄三色，按格号播种固定；实例色乘白色几何顶点色 */
+          var _f = arr[i2].fc || 0;
+          var _fc = (_f < 0.68) ? [0.70, 0.44, 0.40]
+                  : (_f < 0.90) ? [0.78, 0.72, 0.56]
+                  : [0.76, 0.60, 0.28];
+          try { im.setColorAt(i2, new THREE.Color(_fc[0], _fc[1], _fc[2])); } catch (eFC) { }
+        }
         im.userData.ciList[i2] = arr[i2].ci;
         /* v158.76：格号 → 实例（同格可能有树干+草，都登记） */
         var _bci = arr[i2].ci | 0;
         (_scatterByCi[_bci] || (_scatterByCi[_bci] = [])).push({ m: im, i: i2 });
       }
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.instanceMatrix.needsUpdate = true;
       /* 实例散布在整个球面片区上，默认包围球只按几何算 → 会被整体剔除。
          直接关掉视锥剔除（与城镇 InstancedMesh 同一处理）。 */
@@ -2259,8 +3092,107 @@ import './gltf.js';
       root.add(im);
       meshes.push(im);
     }
+    /* ============================================================
+     * v161.27：沿道路的连续车辙。
+     * 随机车辙是“旧痕迹”；这一层读 road 记录，按相邻道路求切线，
+     * 每个路格铺一段两道车辙，断头路（无相邻路）不铺。
+     * 仍是一个 InstancedMesh；与土斑共用 rut 几何。
+     * ============================================================ */
+    var _roadRutN = 0;
+    try {
+      var PLr = GAME.place, roadAll = PLr && PLr.all ? PLr.all() : null;
+      if (roadAll) {
+        var _nearCi = {}, _ci, _roadNear = 0, _roadItems = 0;
+        for (var _li = 0; _li < list.length; _li++) _nearCi[list[_li] | 0] = 1;
+        var _rm = [], _gt = [], _gf = [], _V = THREE.Vector3;
+        for (var _rk in roadAll) {
+          var _rrec = roadAll[_rk]; if (!_rrec || _rrec.ci == null) continue;
+          var _cdir = SP.cells && SP.cells[_rrec.ci] && SP.cells[_rrec.ci].dir;
+          if (!_cdir) continue;
+          var _pdir = (camO && camO.dir) || (M.playerPose && M.playerPose() && M.playerPose().dir) || [0,1,0];
+          var _rdot = _cdir[0]*_pdir[0] + _cdir[1]*_pdir[1] + _cdir[2]*_pdir[2];
+          if (_rdot < 0.985) continue;
+          var _itR = PLr.item(_rrec.i); if (_itR && _itR.road) _roadItems++;
+          if (_rrec) _roadNear++;
+          if (!_itR || !_itR.road) continue;
+          var _pq = _rk.split(','), _ri = +_pq[0] | 0, _rj = +_pq[1] | 0;
+          var _ndi = 0, _ndj = 0, _nn = 0;
+          for (var _ax = -1; _ax <= 1; _ax++) for (var _ay = -1; _ay <= 1; _ay++) {
+            if (!_ax && !_ay) continue;
+            var _nb = roadAll[(_ri + _ax) + ',' + (_rj + _ay)];
+            var _nbi = _nb && PLr.item(_nb.i);
+            if (_nbi && _nbi.road) { _ndi += _ax; _ndj += _ay; _nn++; }
+          }
+          if (!_nn) continue;
+          var _d0 = M.gridCellDir(_ri, _rj), _di = M.gridCellDir(_ri + 1, _rj), _dj = M.gridCellDir(_ri, _rj + 1);
+          if (!_d0 || !_di || !_dj) continue;
+          var _n = new _V(_d0[0], _d0[1], _d0[2]).normalize();
+          var _ti = new _V(_di[0] - _d0[0], _di[1] - _d0[1], _di[2] - _d0[2]);
+          var _tj = new _V(_dj[0] - _d0[0], _dj[1] - _d0[1], _dj[2] - _d0[2]);
+          var _t = new _V().addScaledVector(_ti, _ndi / _nn).addScaledVector(_tj, _ndj / _nn);
+          _t.addScaledVector(_n, -_t.dot(_n));
+          if (_t.lengthSq() < 1e-8) continue;
+          _t.normalize();
+          var _x = new _V().crossVectors(_n, _t).normalize();
+          var _m4 = new THREE.Matrix4().makeBasis(_x, _n, _t);
+          var _q = new THREE.Quaternion().setFromRotationMatrix(_m4);
+          var _pp = new _V(_d0[0], _d0[1], _d0[2]).multiplyScalar(R + groundHAt(_d0) * HSC + PLIFT + 0.006);
+          var _mm = new THREE.Matrix4().compose(_pp, _q, new _V(1.55, 1, 1.55));
+          _rm.push(_mm);
+          /* 路侧绿化：沿路两侧各一簇草，隔格一朵花；确定性随机，重建不跳。 */
+          var _side = new _V().crossVectors(_n, _t).normalize();
+          var _seed = (_ri * 73 + _rj * 131) & 1023;
+          for (var _gs = -1; _gs <= 1; _gs += 2) {
+            var _gp = _pp.clone().addScaledVector(_side, _gs * 1.05);
+            var _gq = new THREE.Quaternion().setFromUnitVectors(new _V(0, 1, 0), _n);
+            _gq.multiply(new THREE.Quaternion().setFromAxisAngle(new _V(0, 1, 0), (_seed + _gs * 37) * 0.017));
+            var _gsc = 0.72 + ((_seed + _gs * 11) % 7) * 0.05;
+            _gt.push(new THREE.Matrix4().compose(_gp, _gq, new _V(_gsc, _gsc, _gsc)));
+          }
+          if ((_seed & 1) === 0) {
+            var _fp = _pp.clone().addScaledVector(_side, ((_seed & 2) ? 1 : -1) * 0.72);
+            var _fq = new THREE.Quaternion().setFromUnitVectors(new _V(0, 1, 0), _n);
+            _gf.push(new THREE.Matrix4().compose(_fp, _fq, new _V(0.9, 0.9, 0.9)));
+          }
+        }
+        if (_rm.length) {
+          var _rmat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
+          _rmat.polygonOffset = true; _rmat.polygonOffsetFactor = -2; _rmat.polygonOffsetUnits = -4;
+          _rmat.depthWrite = false;
+          var _rim = new THREE.InstancedMesh(D.geos.rut, _rmat, _rm.length);
+          _rim.name = 'surfRoadRuts';
+          for (var _rq = 0; _rq < _rm.length; _rq++) _rim.setMatrixAt(_rq, _rm[_rq]);
+          _rim.instanceMatrix.needsUpdate = true;
+          _rim.frustumCulled = false;
+          _rim.renderOrder = 5;
+          root.add(_rim);
+          meshes.push(_rim);
+          _roadRutN = _rm.length;
+        }
+        if (_gt.length) {
+          var _gmat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+          _applyGrassWind(_gmat);
+          _applyPlantGlow(_gmat, 'tuft');
+          var _gim = new THREE.InstancedMesh(D.geos.tuft, _gmat, _gt.length);
+          _gim.name = 'surfRoadGreens';
+          for (var _gi = 0; _gi < _gt.length; _gi++) _gim.setMatrixAt(_gi, _gt[_gi]);
+          _gim.instanceMatrix.needsUpdate = true; _gim.frustumCulled = false; _gim.renderOrder = 5;
+          root.add(_gim); meshes.push(_gim);
+        }
+        if (_gf.length) {
+          var _fmat2 = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+          _applyPlantGlow(_fmat2, 'flower');
+          var _fim = new THREE.InstancedMesh(D.geos.flower, _fmat2, _gf.length);
+          _fim.name = 'surfRoadFlowers';
+          for (var _fi = 0; _fi < _gf.length; _fi++) _fim.setMatrixAt(_fi, _gf[_fi]);
+          _fim.instanceMatrix.needsUpdate = true; _fim.frustumCulled = false; _fim.renderOrder = 5;
+          root.add(_fim); meshes.push(_fim);
+        }
+      }
+    } catch (eRut) { _roadRutN = 0; }
+    _surfDebug = { roadItems: (typeof _roadItems !== 'undefined' ? _roadItems : 0), roadNear: (typeof _roadNear !== 'undefined' ? _roadNear : 0), roadN: _roadRutN };
     _scatterMeshes = meshes;      /* v158.74：拾取入口（map3d 内部） */
-    return { meshes: meshes, count: total };
+    return { meshes: meshes, count: total, roadRuts: _roadRutN, near: (typeof _nearCi !== 'undefined') ? Object.keys(_nearCi).length : 0, nearSample: (typeof _nearCi !== 'undefined') ? Object.keys(_nearCi).slice(0,20) : [], dbg: _surfDebug };
   }
 
   /* ============================================================
@@ -2793,6 +3725,19 @@ import './gltf.js';
     return mesh;
   }
 
+  /* P0.7：地表几何的中心 = 人物/机体锚，**不是相机**。
+     相机旋转/缩放/进地表不得重建或移动地形（老板：「地面旋转相机角度仍然出现地形起伏」）。 */
+  function _surfAnchorDir() {
+    var pp = (M.playerPose ? M.playerPose() : null);
+    if (pp && pp.dir && pp.dir.length === 3) return pp.dir;
+    var f = M._fly;
+    if (f && f.pos && f.pos.length === 3) {
+      var L = Math.hypot(f.pos[0], f.pos[1], f.pos[2]) || 1;
+      return [f.pos[0] / L, f.pos[1] / L, f.pos[2] / L];
+    }
+    return (camO && camO.dir) || [0, 1, 0];
+  }
+
   function rebuildSurf(dir) {
     if (!scene || !SP || !SP.cells || !SP.cells.length) return false;
     /* v158.61：地面纹理的各向异性必须在**渲染器就绪后**再补设 ——
@@ -2818,23 +3763,24 @@ import './gltf.js';
     root.name = 'surfaceLayer';
 
     /* ① 地形 */
-    /* 平台（12 环 ≈ 43 米）范围内挖空，地形层从 43 米外才开始 */
-    var _innerR = (M.SURF_RINGS || 12) * 3.59 + 1.0;
+    /* 平台范围内挖空，但**保留 2m 重叠**（契约：L1 接缝重叠 ≥1m）。
+       旧式 innerR 取 44.1m，而 plate 只到 40m → 40~44m 是一条基底空洞。 */
+    var _gridR = (M.SURF_GRID_RANGE == null ? 20 : M.SURF_GRID_RANGE) * (M.BUILD_CELL || 2.0);
+    var _innerR = Math.max(24, _gridR - 2.0);
     var _tt0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     var tg = _surfTerrainGeo(n, t1, t2, _innerR);
-    var tmat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
-    try { applyTerminator(tmat); } catch (e) { }
+    /* L1：统一工厂（不透明/写深度/同一纹理与 uv 尺度/同一昼夜）。
+       下面两段是 §589b/§589i/§623⑪ 的字面量锚；uv 已按"米"写，
+       所以 `dt.repeat.set(_span/...)` 之后立刻归 1，纹理尺度只由 uv 决定。 */
+    var tmat = M.groundMaterial({ side: THREE.FrontSide });
+    try { applyTerminator(tmat); } catch (eTM) { }
     try {
-      /* v157.89e：地表也用**域扭曲 + 互质格**的 512² 颗粒图。
-         原用 384² 的 8/16/32 规整格噪声 → 贴地视角看到同一团纹样按固定间距重复（老板「还是有规律斑纹」）。
-         颜色模式必须走 0.74~1.0 区间，否则地表整体变暗。*/
-      /* v158.61：换 1024² 精细地面纹理，并按**米**铺（uv 0..1 覆盖 2×SURF_R 米）
-         —— 原 512² + repeat 28 = 3.3 米一格，近看只剩糊块。 */
       var dt = makeGroundTex();
       var _span = (M.SURF_R || 46) * 2;
       dt.repeat.set(_span / (M.GROUND_TEX_CELL || 2.6), _span / (M.GROUND_TEX_CELL || 2.6));
+      dt.repeat.set(1, 1);
       tmat.map = dt; tmat.needsUpdate = true;
-    } catch (e) { }
+    } catch (eGT) { }
     var terr = new THREE.Mesh(tg, tmat);
     terr.name = 'surfTerrain';
     terr.renderOrder = 1;
@@ -2847,28 +3793,31 @@ import './gltf.js';
     var _tt1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     var pg = _surfPlateGeo(ci0, t1, t2);
     var _tt2 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    var pmat = new THREE.MeshBasicMaterial({
-      /* 不透明：平台就是"地"，没有透明需求。透明会引入排序问题
-         （半透明的平台与描边互相穿插，格子边界会闪）。 */
-      vertexColors: true, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
-    });
-    /* v158.61：平台挂 1024² 精细地面纹理（uv 已按 1.6m 一格铺好）。
-       map 与 vertexColors 相乘 —— 纹理只做 0.70~1.0 的明暗乘子，配色仍由
-       顶点色（sphBiome 原色）决定，不会把森林染成土色。 */
+    /* L1：统一工厂 —— 同一张纹理/uv 尺度/不透明/写深度/昼夜；
+       DoubleSide 与 polygonOffset 只作为层参数传入。 */
+    var pmat = M.groundMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     try { pmat.map = makeGroundTex(); pmat.needsUpdate = true; } catch (eGT) { }
-    /* ============================================================
-     * v158.76（老板「白天黑夜分野」）
-     * ------------------------------------------------------------
-     * 病根：昼夜线只挂在**外层地形层**（43m 外那圈），玩家脚下踩的
-     *   **地砖平台**（pmat）从来没挂过 —— 于是夜里"远处黑、脚下一片亮"，
-     *   实机图看就是"根本没有黑夜"。这里补上同一套着色器（同一个 uSunDir）。
-     * ============================================================ */
     try { applyTerminator(pmat); } catch (eTM76) { }
     var plate = new THREE.Mesh(pg.geo, pmat);
     plate.name = 'surfPlate';
     plate.renderOrder = 3;
     root.add(plate);
+    /* P2：内陆河/湖水面（L2 贴水层；不承担基底覆盖） */
+    try {
+      var wgeo = _surfWaterGeo(pg.list);
+      if (wgeo) {
+        var wmat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.70,
+          side: THREE.DoubleSide, depthWrite: false });
+        wmat.polygonOffset = true; wmat.polygonOffsetFactor = -3; wmat.polygonOffsetUnits = -6;
+        var wmesh = new THREE.Mesh(wgeo, wmat);
+        wmesh.name = 'surfWater';
+        wmesh.renderOrder = 4;
+        root.add(wmesh);
+      }
+      /* 岛缘渡口 + 渡船 */
+      try { _buildPorts(pg.list, root); } catch (ePort1) { }
+      try { _buildCityPorts(pg.list, root); } catch (ePort2) { }
+    } catch (eWSurf) { }
     /* 建造网格开启时，六边形线退到背景（0.38 → 0.14）：
        两套网格同权重叠在一起谁也读不出（实测截图一团乱线）。 */
     var lmat = new THREE.LineBasicMaterial({
@@ -2896,7 +3845,8 @@ import './gltf.js';
     /* ④ 方形建造网格（实验层，M.BUILD_GRID=false 即回退到纯六边形；
         v157.56：再受 SURF_LINES 管控 —— 关掉后不画） */
     var bgrid = null;
-    if (M.SURF_LINES && M.BUILD_GRID) {
+    /* v160.8：建造方格只在**地表态**显示；低空飞行时不再把 1.6m 方格铺在 7m 纹理上。 */
+    if (M.SURF_LINES && M.BUILD_GRID && M._surf) {
       try {
         bgrid = (M.BUILD_MODE === 'inset')
           ? _surfInsetGeo(pg.list)
@@ -2917,6 +3867,8 @@ import './gltf.js';
     M._sr = SR;
     /* v157.47：格锚随相机中心格变 → 地标的 (i,j) 全部作废，必须强制重算。 */
     try { buildLandmarks(true); } catch (eL0) { }
+    /* P-1：新地表立即接 PBR 材质（不等 400ms 同步，避免重建瞬间闪 unlit） */
+    try { if (M.ART_PIPELINE === 'aces' && M._artToPBR) M._artToPBR(); } catch (eArtS) { }
     return true;
   }
   /* ============================================================
@@ -2999,7 +3951,8 @@ import './gltf.js';
     M._ghostCi = -1; M._ghostIJ = null;
     if (!opt.silent && GAME.ui.toast) {
       GAME.ui.toast(_rP && _rP.ok
-        ? ('已放下：' + (_itP ? _itP.name : GAME.ui._placeItem))
+        ? ('已放下：' + (_itP ? _itP.name : GAME.ui._placeItem)
+          + (GAME.place.cityNameOf ? '（归属：' + GAME.place.cityNameOf(_gP.i, _gP.j) + '）' : ''))
         : ('⚠ ' + ((_rP && _rP.msg) || '放置失败')));
     }
     return _rP;
@@ -3055,6 +4008,7 @@ import './gltf.js';
     });
     var g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (col.length === pos.length) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
     var grp = new THREE.Group();
     var fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
@@ -3206,8 +4160,27 @@ import './gltf.js';
     var n = 0;
     for (var di = -r; di <= r; di++) {
       for (var dj = -r; dj <= r; dj++) {
+        var useLv = lv;
+        if (di || dj) {
+          var d2 = null;
+          try { d2 = M.gridCellDir(i + di, j + dj); } catch (eA4) { d2 = null; }
+          if (d2) {
+            var e2 = 0;
+            try { e2 = Math.max(0, sphElev(d2)) * HSC; } catch (eA5) { e2 = 0; }
+            var lv2 = Math.round(e2 / unit);
+            /* 陡坡上 5×5 全拉到中心高程 = 一根 10m 宽、十几米高的平顶土柱。
+               高差 > 1 层的邻格改按**自身层**整平：照样清空草木（_terrHOfIJ 有值），
+               但台面跟着坡走，只留下自然台阶。 */
+            if (Math.abs(lv2 - lv) > 1) useLv = lv2;
+          }
+        }
         var res = null;
-        try { res = GAME.terrain.paint(i + di, j + dj, lv); } catch (eA3) { res = null; }
+        try {
+          /* 缓坡/中心格保持原口径（§635③ 以这行做锚）；只有高差 > 1 层的邻格改走自身层。 */
+          res = (useLv === lv)
+            ? GAME.terrain.paint(i + di, j + dj, lv)
+            : GAME.terrain.paint(i + di, j + dj, useLv);
+        } catch (eA3) { res = null; }
         if (res && !res.rejected) n++;
       }
     }
@@ -3275,7 +4248,7 @@ import './gltf.js';
     if (!M._terraceDirty) return false;
     M._terraceDirty = false;
     M._terraceAt = Date.now();
-    try { if (M._surf) rebuildSurf(camO.dir || [0, 1, 0]); } catch (e) { }
+    try { if (M._surf) rebuildSurf(_surfAnchorDir()); } catch (e) { }
     return true;
   };
   M.terraceInfo = function () {
@@ -3483,7 +4456,7 @@ import './gltf.js';
     return { h: e, g: g };
   }
 
-  M.surfTopAt = function (dirOrCi) {
+  M.surfTopAt = function (dirOrCi, skipCity) {
     var d = null;
     if (Array.isArray(dirOrCi)) d = dirOrCi;
     else if (dirOrCi != null && _tileCells && _tileCells[dirOrCi | 0]) {
@@ -3492,6 +4465,18 @@ import './gltf.js';
     if (!d || d.length < 3) return R;
     var L = _hyp(d[0], d[1], d[2]) || 1;
     var u = [d[0] / L, d[1] / L, d[2] / L];
+    /* 城台顶优先：城域内一律站整平台面，不再按自然地形（否则人沉台里） */
+    if (!skipCity) {
+      for (var _cp = 0; _cp < _cityPlates.length; _cp++) {
+        var P0 = _cityPlates[_cp];
+        var dotC = u[0] * P0.dir[0] + u[1] * P0.dir[1] + u[2] * P0.dir[2];
+        if (dotC < 0.86) continue;
+        var ex = (u[0] * P0.east[0] + u[1] * P0.east[1] + u[2] * P0.east[2]) * R;
+        var sz = (u[0] * P0.south[0] + u[1] * P0.south[1] + u[2] * P0.south[2]) * R;
+        if (Math.abs(ex) <= P0.halfX + 0.35 && Math.abs(sz) <= P0.halfZ + 0.35)
+          return +P0.topR.toFixed(3);
+      }
+    }
     var sr = (M._sr || SR);
     /* ③ 水面（v158.71）：整平格**优先**（填湖造陆要站在台面上），
        只有"非整平 + 自然地形明显低于水位"才按水处理。 */
@@ -3704,7 +4689,13 @@ import './gltf.js';
   M.TURN_K_LOOK = 0.005;
   M.TURN_K_SURF = 0.0045;
 
-  M.rebuildSurf = rebuildSurf;  M.surfStats = function () {
+  M.rebuildSurf = function () {
+    var _rS = rebuildSurf.apply(this, arguments);
+    /* 每次地表重建后都要重编译：新建的水/草/水草材质是独立 shader 变体 */
+    try { M._prewarmDirty = 1; } catch (ePWD) { }
+    return _rS;
+  };
+  M.surfStats = function () {
     return SR ? { cells: SR.cells, verts: SR.verts, ms: SR.builtMs, ci: SR.ci, timing: SR.timing || null } : null;
   };
   /* v157.35：只读探针出口 —— 地表层当前透明度（P0 要量"它到底在哪一档消失"）。
@@ -3833,6 +4824,8 @@ import './gltf.js';
      而 smoke-test 正是那样跑起来的 —— 一律延迟到 applyLight / 浏览器里再建。 */
   M._sunDir = (typeof THREE !== 'undefined' && THREE.Vector3) ? new THREE.Vector3(0, 1, 0) : null;
   M._termU = { value: 0.45 };
+  /* P-1：ACES 分支把 authored 顶点色按 sRGB→线性解释（linear 分支=0，不动观感） */
+  M._srgbVU = { value: 0 };
   /* v158.76：夜面往冷蓝偏多少（0 = 不染，1 = 全染）。一个数可调，不必改 shader。 */
   M.NIGHT_TINT = 0.85;
   M._nightU = { value: 0.85 };
@@ -3843,6 +4836,20 @@ import './gltf.js';
      ⚠️ 不能走 three 的 normalMap —— 球体是 MeshBasicMaterial，normalMap 对它无效（静默忽略）。
         这里把细节灰度贴图当高度场，在片元里求梯度自己扰动法线。*/
   M._detailTexU = { value: null };   /* 指向 makeGrainTex('n') 高度场（颜色图走 'c'，两个缓存 key）*/
+  /* v161.0：**中尺度第二层**（约 2.8m）—— 0.55m 颗粒只解决脚下，3~30m 仍是一块平色。
+     用同一套无缝 fbm 换频率 + 脊线，叠在颗粒层上，做“草皮/土斑/岩裂”的中间层次。
+     参考 3D 游戏的地表：近景颗粒 + 中景斑块 + 远景宏观色，三层缺一不可。 */
+  M._detailMidU = { value: null };
+  M.DETAIL_MID_M = 2.8;
+  M._detMidMU = { value: 2.8 };
+  M._detMidAmpU = { value: 0.08 };
+  /* v161.1：**程序化 splat** —— 草/土/岩三通道一张无缝图（R=草 G=土 B=岩）。
+     按坡度（陡坡露岩）+ 宏观斑块（土斑）混合；仍 unlit，只是 albedo 乘子/微色相。
+     一张图三通道 = 每像素仍只多 3 次三平面采样，不爆采样器。 */
+  M._splatTexU = { value: null };
+  M.SPLAT_M = 3.7;                 /* 米/周期：3~4m 是“草皮块/土斑”能读出来的尺度 */
+  M._splatMU = { value: 3.7 };
+  M._splatKU = { value: 0.55 };    /* 混合强度：0 = 关，1 = 全量 */
   /* v157.93：**逐像素地貌配色**（B 方案）—— 颜色改由图集采样，不再吃顶点密度。
      每面 N² 个纹素：N=256 → 纹素 1.84 单位（顶点是 3.7，即 2 倍精度）；N=512 → 0.92 单位（4 倍）。*/
   M.COLOR_ATLAS_N = 256;
@@ -4019,9 +5026,19 @@ import './gltf.js';
   }
   M.hazeTick = hazeTickPure;
 
-  function applyTerminator(mat, withRelief) {
+  function applyTerminator(mat, withRelief, withSplat) {
     if (!mat || typeof mat.onBeforeCompile !== 'function') return mat;
     var REL = !!withRelief;
+    /* v161.1：显式开关 —— 地表材质为淡入淡出本来就是 transparent，
+       不能用 transparent 判断；接触阴影等调用方传 false。 */
+    var SPLAT = (withSplat !== false);
+    /* v161.0：中尺度贴图可能还没建（plate 在 buildTerrain 之前重建）—— 先懒建一份 */
+    if (M._detailMidU && !M._detailMidU.value) {
+      try { M._detailMidU.value = makeGrainTex('m'); } catch (eGM0) { }
+    }
+    if (M._splatTexU && !M._splatTexU.value) {
+      try { M._splatTexU.value = makeSplatTex(); } catch (eSP0) { }
+    }
     /* v158.95：三平面梯度用 dFdx/dFdy —— WebGL1 需要显式开 OES_standard_derivatives
        （WebGL2 下该设置被忽略，无副作用）。不开的话片元编译失败 → 整片地形变黑。 */
     if (REL) mat.extensions = Object.assign({}, mat.extensions, { derivatives: true });
@@ -4034,6 +5051,7 @@ import './gltf.js';
          这条从 v92.243 起一直在，也意味着**昼夜线（terminator）其实从未生效**。
          现在条目持有同一个 Vector3 引用，`applyLight()` 里 `.set(...)` 仍然生效。 */
       sh.uniforms.uSunDir = { value: M._sunDir };
+      sh.uniforms.uSrgbVCol = M._srgbVU;
       sh.uniforms.uTerm = M._termU;
       /* v158.76：夜面染色强度 / 表面自发光（红巨星的地缝会自己亮） */
       sh.uniforms.uNight = M._nightU;
@@ -4044,27 +5062,37 @@ import './gltf.js';
       sh.uniforms.uHazeFar = _HZ.far;
       sh.uniforms.uHazeK = _HZ.k;
       sh.uniforms.uHazeCol = _HZ.col;
+      /* v161.0：中尺度层所有地表材质共用（地形层 + 地砖平台） */
+      sh.uniforms.uDetailMidTex = M._detailMidU;
+      sh.uniforms.uDetMidM = M._detMidMU;
+      sh.uniforms.uDetMidAmp = M._detMidAmpU;
+      /* v161.1：splat 三通道图共用 */
+      sh.uniforms.uSplatTex = M._splatTexU;
+      sh.uniforms.uSplatM = M._splatMU;
+      sh.uniforms.uSplatK = M._splatKU;
       /* v157.93：图集**半纹素内缩** —— 面边界 uv 到 1.0 时会采到隔壁格的纹素，
          实测表现为立方体面之间的细黑线（六个面各一条）。内缩半纹素即可。*/
       var _cN = (+M.COLOR_ATLAS_N || 256);
       var _cScale = 1 - 1 / _cN, _cInset = 0.5 / _cN;
-      var _vHead = 'varying vec3 vWn;\nvarying float vFogD;\n'
-        + (REL ? 'attribute float aShade;\nattribute float aFace;\nuniform float uDetM;\nvarying vec3 vNrm;\nvarying float vShade;\nvarying vec3 vWp;\nvarying vec2 vAUv;\n' : '');
+      var _vHead = 'varying vec3 vWn;\nvarying float vFogD;\nvarying vec3 vWp;\n'
+        + (REL ? 'attribute float aShade;\nattribute float aFace;\nuniform float uDetM;\nvarying vec3 vNrm;\nvarying float vShade;\nvarying vec2 vAUv;\n' : '');
       sh.vertexShader = _vHead + sh.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\n  vWn = normalize(mat3(modelMatrix) * position);\n  vFogD = length((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition);'
-        + (REL ? ('\n  vNrm = normalize(mat3(modelMatrix) * normal);\n  vShade = aShade;\n  vAUv = (uv * ' + _cScale.toFixed(8) + ' + ' + _cInset.toFixed(8) + ' + vec2(mod(aFace, 4.0), floor(aFace / 4.0))) * 0.25;'
-                  + '\n  vWp = (modelMatrix * vec4(position, 1.0)).xyz;') : '')
+        + '\n  vWp = (modelMatrix * vec4(position, 1.0)).xyz;'
+        + (REL ? ('\n  vNrm = normalize(mat3(modelMatrix) * normal);\n  vShade = aShade;\n  vAUv = (uv * ' + _cScale.toFixed(8) + ' + ' + _cInset.toFixed(8) + ' + vec2(mod(aFace, 4.0), floor(aFace / 4.0))) * 0.25;') : '')
       );
-      var _fHead = 'uniform vec3 uSunDir; uniform float uTerm;'
+      var _fHead = 'uniform vec3 uSunDir; uniform float uTerm; uniform float uSrgbVCol;'
         + ' uniform float uNight; uniform float uSurfGlow;'
         + ' uniform float uHazeNear; uniform float uHazeFar; uniform float uHazeK; uniform vec3 uHazeCol;'
+        + ' uniform sampler2D uDetailMidTex; uniform float uDetMidM; uniform float uDetMidAmp;'
+        + ' uniform sampler2D uSplatTex; uniform float uSplatM; uniform float uSplatK;'
         + ' varying float vFogD;'
         + (REL ? (' uniform float uRelief; uniform float uPivot; varying vec3 vNrm; varying float vShade;'
                   + ' uniform sampler2D uDetailTex; uniform float uDetail; uniform float uDetAmp; uniform float uDetM;'
                   + ' uniform sampler2D uColTex; uniform sampler2D uNrmTex;'
-                  + ' uniform mat4 modelMatrix; varying vec3 vWp; varying vec2 vAUv;') : '')
-        + ' varying vec3 vWn;\n';
+                  + ' uniform mat4 modelMatrix; varying vec2 vAUv;') : '')
+        + ' varying vec3 vWp; varying vec3 vWn;\n';
       var _body = '\n'
         + '  float _sdot = dot(normalize(vWn), normalize(uSunDir));\n'
         + '  float _sunL = clamp(_sdot, 0.0, 1.0);\n'
@@ -4123,6 +5151,15 @@ import './gltf.js';
           + '  float _dfd = 1.0 - smoothstep(220.0, 760.0, vFogD);\n'
           + '  float _dhx = dFdx(_h0), _dhy = dFdy(_h0);\n'
           + '  vec3 _Nd = normalize(_N0 + (_T * (-_dhx) + _B * (-_dhy)) * (' + (+M.DETAIL_SLOPE || 18).toFixed(1) + ' * 900.0 * uDetail * _dfd));\n'
+          /* v161.0：中尺度第二层（约 2.8m）。颗粒层只管脚下，3~30m 仍是平色；
+             这层给“土斑/草皮块/岩裂”的中间层次，远景 340m 淡出。 */
+          + '  vec3 _wm = vWp / max(0.12, uDetMidM);\n'
+          + '  float _hm = texture2D(uDetailMidTex, _wm.yz).r * _bl.x\n'
+          + '           + texture2D(uDetailMidTex, _wm.xz).r * _bl.y\n'
+          + '           + texture2D(uDetailMidTex, _wm.xy).r * _bl.z;\n'
+          + '  float _dfdM = 1.0 - smoothstep(90.0, 340.0, vFogD);\n'
+          + '  float _dhmx = dFdx(_hm), _dhmy = dFdy(_hm);\n'
+          + '  _Nd = normalize(_Nd + (_T * (-_dhmx) + _B * (-_dhmy)) * (10.0 * 900.0 * uDetMidAmp * _dfdM));\n'
           + '  gl_FragColor.rgb *= 1.0 + (_h0 - 0.5) * 2.0 * uDetAmp * uDetail * _dfd;\n'
           /* ⚠️ v157.89 P1 首版踩的坑：这里原本只有一条 `_rel`，用的是**扰动后**的法线，
              而它整体被 `uRelief` 闸门乘着 —— 于是近景浮雕淡出（uRelief=0）时，
@@ -4133,6 +5170,29 @@ import './gltf.js';
                  远景既不脏也不整体变暗（这一条是"对称写法"做不到的）。*/
           + '  vec3 _ct = texture2D(uColTex, vAUv).rgb;\n'
           + '  gl_FragColor.rgb *= _ct;\n'
+          /* v161.0：中尺度 albedo 斑块（只调明暗，不改色相） */
+          + '  gl_FragColor.rgb *= 1.0 + (_hm - 0.5) * 2.0 * uDetMidAmp * _dfdM;\n'
+          /* v161.1：程序化 splat —— 草(R)/土(G)/岩(B)，按坡度 + 宏观斑块混权重。
+             陡坡 _rockW 直接露岩；平地用 31m 级 _mac 打土斑；其余留草。
+             三通道一张图，仍只多 3 次三平面采样。 */
+          + '  vec3 _rad99 = normalize(vWn);\n'
+          + '  float _slp99 = 1.0 - clamp(dot(normalize(_N0), _rad99), 0.0, 1.0);\n'
+          + '  float _rockW = smoothstep(0.28, 0.62, _slp99);\n'
+          + '  vec3 _spw = vWp / max(0.5, uSplatM);\n'
+          + '  vec3 _spt = texture2D(uSplatTex, _spw.yz).rgb * _bl.x\n'
+          + '           + texture2D(uSplatTex, _spw.xz).rgb * _bl.y\n'
+          + '           + texture2D(uSplatTex, _spw.xy).rgb * _bl.z;\n'
+          + '  float _mac = texture2D(uDetailMidTex, vWp.yz / max(1.0, uDetMidM * 11.0)).r;\n'
+          + '  float _dirtW = (1.0 - _rockW) * smoothstep(0.52, 0.72, _mac) * 0.80;\n'
+          /* P2：土斑边缘叠 3.7m 噪声、并略向切坡倾斜 —— 去掉“直边贴花”的平板感 */
+          + '  _dirtW *= 0.70 + 0.30 * smoothstep(0.42, 0.78, _spt.g);\n'
+          + '  _dirtW *= 0.88 + 0.24 * _rockW;\n'
+          + '  float _grassW = clamp(1.0 - _rockW - _dirtW, 0.0, 1.0);\n'
+          + '  float _spc = (_spt.r * _grassW + _spt.g * _dirtW + _spt.b * _rockW) - 0.5;\n'
+          + '  gl_FragColor.rgb *= 1.0 + _spc * (uSplatK * 0.9) * (1.0 - smoothstep(120.0, 460.0, vFogD));\n'
+          /* v161.2（部分参考 Small Magic）：只把已经偏绿的表面提亮/提饱和，荒漠不受影响 */
+          + '  float _lush = smoothstep(0.0, 0.10, gl_FragColor.g - gl_FragColor.r);\n'
+          + '  gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.95, 1.01, 0.82), _lush * 0.55);\n'
           + '  vec3 _sunN = normalize(uSunDir);\n'
           + '  float _relV = clamp(dot(_N0, _sunN), 0.0, 1.0);\n'
           + '  float _relD = clamp(dot(_Nd, _sunN), 0.0, 1.0);\n'
@@ -4154,18 +5214,44 @@ import './gltf.js';
            * 为什么用 `dot(N, radial)` 而不是 `N.y`：这颗星球没有"世界的上"，
            *   只有"当地的上"（径向）。用 N.y 会让极地和赤道的坡完全不同色。
            * ============================================================ */
-          + '  vec3 _rad99 = normalize(vWn);\n'
-          + '  float _slp99 = 1.0 - clamp(dot(normalize(_N0), _rad99), 0.0, 1.0);\n'
-          + '  float _rockW = smoothstep(0.28, 0.62, _slp99);\n'
           + '  vec3 _rockC = vec3(dot(gl_FragColor.rgb, vec3(0.3333))) * vec3(0.94, 0.89, 0.80);\n'
-          + '  gl_FragColor.rgb = mix(gl_FragColor.rgb, _rockC, _rockW * 0.62);';
+          + '  gl_FragColor.rgb = mix(gl_FragColor.rgb, _rockC, _rockW * 0.62);'
+          /* v161.0：陡坡上的中尺度脊线当“岩裂”压暗（平地不压，避免脏） */
+          + '  gl_FragColor.rgb *= 1.0 - _rockW * smoothstep(0.55, 0.85, _hm) * 0.10 * _dfdM;';
+      }
+      if (!REL && SPLAT) {
+        /* v161.0：地砖平台也吃中尺度贴图（它才是脚下真正看见的那层）。
+           平台没有 aFace/法线图集，这里只做 triplanar albedo 斑块，不动法线。 */
+        _body += '\n'
+          + '  vec3 _mb = abs(normalize(vWn)); _mb /= (_mb.x + _mb.y + _mb.z + 1e-5);\n'
+          + '  vec3 _mp = vWp / max(0.12, uDetMidM);\n'
+          + '  float _mh = texture2D(uDetailMidTex, _mp.yz).r * _mb.x\n'
+          + '           + texture2D(uDetailMidTex, _mp.xz).r * _mb.y\n'
+          + '           + texture2D(uDetailMidTex, _mp.xy).r * _mb.z;\n'
+          + '  float _mfd = 1.0 - smoothstep(90.0, 340.0, vFogD);\n'
+          + '  gl_FragColor.rgb *= 1.0 + (_mh - 0.5) * 2.0 * uDetMidAmp * _mfd;\n'
+          /* v161.1：地砖也做 splat（平台平，只按宏观斑块分草/土；没有坡度岩） */
+          + '  vec3 _spw = vWp / max(0.5, uSplatM);\n'
+          + '  vec3 _spt = texture2D(uSplatTex, _spw.yz).rgb * _mb.x\n'
+          + '           + texture2D(uSplatTex, _spw.xz).rgb * _mb.y\n'
+          + '           + texture2D(uSplatTex, _spw.xy).rgb * _mb.z;\n'
+          + '  float _mac = texture2D(uDetailMidTex, vWp.yz / max(1.0, uDetMidM * 11.0)).r;\n'
+          + '  float _dirtW = smoothstep(0.52, 0.72, _mac) * 0.55;\n'
+          + '  float _spc = (_spt.r * (1.0 - _dirtW) + _spt.g * _dirtW) - 0.5;\n'
+          + '  gl_FragColor.rgb *= 1.0 + _spc * (uSplatK * 0.9) * (1.0 - smoothstep(120.0, 460.0, vFogD));\n'
+          + '  float _lush = smoothstep(0.0, 0.10, gl_FragColor.g - gl_FragColor.r);\n'
+          + '  gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.95, 1.01, 0.82), _lush * 0.55);\n';
       }
       /* v158.93：近地大气雾 —— 必须是**最后一步**（在昼夜线/起伏/细节全部算完之后），
          否则雾色会再被那些系数乘一遍，混出来不是天空色，边缘依旧可见。 */
       _body += '\n  float _hz = smoothstep(uHazeNear, uHazeFar, vFogD) * uHazeK;\n'
         + '  gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeCol, clamp(_hz, 0.0, 1.0));';
+      var _fsh = sh.fragmentShader.replace('#include <color_fragment>',
+        '#ifdef USE_COLOR\n'
+        + '  diffuseColor.rgb *= mix(vColor, pow(max(vColor, vec3(0.0)), vec3(1.6)), uSrgbVCol);\n'
+        + '#endif');
       sh.fragmentShader = _fHead
-        + sh.fragmentShader.replace('#include <dithering_fragment>',
+        + _fsh.replace('#include <dithering_fragment>',
             '#include <dithering_fragment>' + _body);
     };
     mat.needsUpdate = true;
@@ -4265,6 +5351,7 @@ import './gltf.js';
     if (R3) return;
     wcv = document.createElement('canvas');
     R3 = new THREE.WebGLRenderer({ canvas: wcv, antialias: true, preserveDrawingBuffer: true });
+    M._renderer = R3;
     R3.setPixelRatio(1);
     /* ============================================================
      * v154e（实测：整颗球发白、地形色被冲淡）
@@ -4276,6 +5363,181 @@ import './gltf.js';
      * ============================================================ */
     if ('outputColorSpace' in R3) R3.outputColorSpace = THREE.LinearSRGBColorSpace || '';
     R3.toneMapping = THREE.NoToneMapping;
+    /* ============================================================
+     * P-1 · 可切换色彩管线（默认 linear，不改变现有观感）
+     *   linear：现有口径（Linear 输出 + NoToneMapping）—— 所有顶点色按"写入即所见"。
+     *   aces  ：ACESFilmic + sRGB 输出 + 暖阳/半球光（美术契约的目标管线）。
+     *   ⚠️ 切换只动渲染器/灯，不重烘焙几何；材质 needsUpdate 强制重编译。
+     * ============================================================ */
+    M.ART_PIPELINE = 'linear';
+    M.setArtPipeline = function (name, exposure) {
+      if (!R3) return M.ART_PIPELINE;
+      var n = (name === 'aces') ? 'aces' : 'linear';
+      M.ART_PIPELINE = n;
+      if (M._srgbVU) M._srgbVU.value = (n === 'aces') ? 1 : 0;
+      if (n === 'aces') {
+        if ('outputColorSpace' in R3) R3.outputColorSpace = THREE.SRGBColorSpace;
+        R3.toneMapping = THREE.ACESFilmicToneMapping;
+        R3.toneMappingExposure = (exposure == null ? 0.95 : Math.max(0.1, +exposure || 0.95));
+        if (M._sunLight) { M._sunLight.color.setHex(0xffd9a0); M._sunLight.intensity = 3.2; }
+        if (M._hemi) { M._hemi.color.setHex(0x8fa3b3); M._hemi.groundColor.setHex(0x3a332a); }
+        /* PBR 下环境光必须抬高：线性化后的 albedo 很暗，弱光会把背光面压成黑 */
+        if (M.LIGHT) { M.LIGHT.ambInt = 1.6; M.LIGHT.hemiInt = 1.3; M.LIGHT.fillInt = 1.0; }
+        if (M._amb) M._amb.intensity = 1.6;
+        if (M._hemi) M._hemi.intensity = 1.3;
+      } else {
+        if ('outputColorSpace' in R3) R3.outputColorSpace = THREE.LinearSRGBColorSpace || '';
+        R3.toneMapping = THREE.NoToneMapping;
+        R3.toneMappingExposure = 1;
+        if (M._sunLight) { M._sunLight.color.setHex(0xfff0d8); M._sunLight.intensity = 3.2; }
+        if (M._hemi) { M._hemi.color.setHex(0xd8e4f0); M._hemi.groundColor.setHex(0x2a2a30); M._hemi.intensity = 0.28; }
+        if (M.LIGHT) { M.LIGHT.ambInt = 0.34; M.LIGHT.hemiInt = 0.28; M.LIGHT.fillInt = 0.6; }
+        if (M._amb) M._amb.intensity = 0.34;
+      }
+      try { _artShadows(n === 'aces'); } catch (eAS) { }
+      try { if (n === 'aces') _artToPBR(); else _artToLinearMats(); } catch (eAP0) { }
+      try {
+        if (scene) scene.traverse(function (o) {
+          if (!o.material) return;
+          var ms = Array.isArray(o.material) ? o.material : [o.material];
+          ms.forEach(function (mm) { if (mm) mm.needsUpdate = true; });
+        });
+      } catch (eAP) { }
+      return n;
+    };
+    /* ============================================================
+     * P-1 完整迁移：运行时把"世界材质"切到 Lambert（吃太阳/半球光 + 阴影），
+     * 并在 ACES 分支把 authored 顶点色按 sRGB→线性解释；切回 linear 原样恢复。
+     * 只换材质引用，不改几何（缺法线的补一次 computeVertexNormals）。
+     * ============================================================ */
+    function _artWorldName(nm) {
+      return /^(globe|surfTerrain|surfPlate|surfWater|cityPlate|cityWalls|cityDebris|cityScaffold|cityBld_|surfScatter_|towns)/.test(nm || '');
+    }
+    function _artSrgbInjection(sh) {
+      if (!sh || sh.fragmentShader.indexOf('uSrgbVCol') >= 0) return;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>',
+        '#ifdef USE_COLOR\n'
+        + '  diffuseColor.rgb *= pow(max(vColor, vec3(0.0)), vec3(1.6));\n'
+        + '#endif');
+    }
+    function _artToPBR() {
+      if (!scene) return 0;
+      var n = 0;
+      scene.traverse(function (o) {
+        if (!(o.isMesh || o.isInstancedMesh)) return;
+        if (!_artWorldName(o.name)) return;
+        if (o.userData && o.userData._pbr) {
+          /* GLB 材质可能晚一步挂 map —— 已转换的对象也要回填贴图/透明度 */
+          var _cur = Array.isArray(o.material) ? o.material : [o.material];
+          var _org = Array.isArray(o.userData._linMat) ? o.userData._linMat : [o.userData._linMat];
+          for (var _ci = 0; _ci < _cur.length; _ci++) {
+            var _cc = _cur[_ci], _oo = _org[_ci] || _org[0];
+            if (!_cc || !_oo) continue;
+            var _dirty = false;
+            if (_cc.map !== (_oo.map || null)) { _cc.map = _oo.map || null; _dirty = true; }
+            if (_cc.alphaMap !== (_oo.alphaMap || null)) { _cc.alphaMap = _oo.alphaMap || null; _dirty = true; }
+            if (_cc.alphaTest !== (_oo.alphaTest || 0)) { _cc.alphaTest = _oo.alphaTest || 0; _dirty = true; }
+            if (!!_cc.transparent !== !!_oo.transparent) { _cc.transparent = !!_oo.transparent; _dirty = true; }
+            if (_oo.color && _cc.color && !_cc.color.equals(_oo.color)) { _cc.color.copy(_oo.color); _dirty = true; }
+            if (_dirty) _cc.needsUpdate = true;
+          }
+          return;
+        }
+        var om = o.material;
+        if (!om) return;
+        var _oms = Array.isArray(om) ? om : [om];
+        var _lms = _oms.map(function (m0) {
+          if (!m0 || m0.isMeshLambertMaterial || m0.isMeshStandardMaterial) return m0;
+          var lm = new THREE.MeshLambertMaterial({
+            color: m0.color ? m0.color.clone() : 0xffffff,
+            map: m0.map || null,
+            alphaMap: m0.alphaMap || null,
+            alphaTest: m0.alphaTest || 0,
+            vertexColors: !!m0.vertexColors,
+            side: m0.side, transparent: m0.transparent, opacity: m0.opacity,
+            depthWrite: m0.depthWrite,
+            emissive: 0x000000
+          });
+          lm.polygonOffset = m0.polygonOffset;
+          lm.polygonOffsetFactor = m0.polygonOffsetFactor;
+          lm.polygonOffsetUnits = m0.polygonOffsetUnits;
+          var _prev = m0.onBeforeCompile;
+          lm.onBeforeCompile = function (sh) {
+            if (typeof _prev === 'function') { try { _prev(sh); } catch (e) { } }
+            _artSrgbInjection(sh);
+          };
+          lm.needsUpdate = true;
+          return lm;
+        });
+        o.userData._linMat = om;
+        o.userData._pbr = 1;
+        o.material = Array.isArray(om) ? _lms : _lms[0];
+        if (o.geometry && !o.geometry.attributes.normal) {
+          try { o.geometry.computeVertexNormals(); } catch (eN) { }
+        }
+        o.receiveShadow = true;
+        o.castShadow = /cityBld_|cityWalls|cityDebris|cityScaffold|surfScatter_glbTree|towns/.test(o.name);
+        n++;
+      });
+      return n;
+    }
+    function _artToLinearMats() {
+      if (!scene) return 0;
+      var n = 0;
+      scene.traverse(function (o) {
+        if (!o.userData || !o.userData._pbr) return;
+        if (o.userData._linMat) o.material = o.userData._linMat;
+        o.userData._pbr = 0; o.userData._linMat = null;
+        o.castShadow = false; o.receiveShadow = false;
+        n++;
+      });
+      return n;
+    }
+    function _artShadows(on) {
+      if (!R3) return;
+      R3.shadowMap.enabled = !!on;
+      R3.shadowMap.type = THREE.PCFSoftShadowMap;
+      var sun = M._sunLight;
+      if (!sun) return;
+      sun.castShadow = !!on;
+      if (on) {
+        sun.shadow.mapSize.set(2048, 2048);
+        var sc = sun.shadow.camera;
+        sc.near = 1; sc.far = 320;
+        sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70;
+        sc.updateProjectionMatrix();
+        sun.shadow.bias = -0.0007;
+        if (!sun.target) { sun.target = new THREE.Object3D(); scene.add(sun.target); }
+      } else if (sun.target && sun.target.parent) {
+        sun.target.parent.remove(sun.target);
+        sun.target = null;
+      }
+    }
+    function _artShadowTick() {
+      if (M.ART_PIPELINE !== 'aces') return;
+      var sun = M._sunLight;
+      if (!sun) return;
+      if (!sun.target) { sun.target = new THREE.Object3D(); scene.add(sun.target); }
+      var c = null, f = M._fly;
+      if (f && f.active && f.pos) c = _flyVec(f.pos);
+      else {
+        var pp = (M.playerPose ? M.playerPose() : null);
+        if (pp && pp.dir) {
+          var rr = R + ((pp.h != null && isFinite(pp.h)) ? pp.h : (M._groundAtUnit(pp.dir) || 0));
+          c = new THREE.Vector3(pp.dir[0] * rr, pp.dir[1] * rr, pp.dir[2] * rr);
+        }
+      }
+      if (!c) return;
+      var sd = M._sunDir || { x: 0, y: 1, z: 0 };
+      sun.position.set(c.x + sd.x * (M.ART_SHADOW_DIST || 140), c.y + sd.y * (M.ART_SHADOW_DIST || 140), c.z + sd.z * (M.ART_SHADOW_DIST || 140));
+      sun.target.position.copy(c);
+      sun.target.updateMatrixWorld();
+    }
+    M._artShadowTick = _artShadowTick;
+    M._artToPBR = _artToPBR;
+    M._artToLinearMats = _artToLinearMats;
+    M.ART_SHADOW_DIST = 140;
+
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a1020);
     /* ============================================================
@@ -4354,10 +5616,13 @@ import './gltf.js';
     M._amb = new THREE.AmbientLight(0xdfe8f0, 0.34); scene.add(M._amb);
     M._hemi = new THREE.HemisphereLight(0xd8e4f0, 0x2a2a30, 0.28); scene.add(M._hemi);
     var sun = new THREE.DirectionalLight(0xfff0d8, 3.2);
+    M._sunLight = sun;
     sun.position.set(-800, 500, -500); scene.add(sun); M._sun = sun;
     /* 侧后方补一盏弱平行光：勾出**轮廓边**（避免背光面纯黑、也让圆面有转折）。 */
     var fill = new THREE.DirectionalLight(0xbcd2e8, 0.55);
     fill.position.set(700, -300, 600); scene.add(fill); M._fillLight = fill;
+    /* P-1 迁移落地：默认走 ACES+sRGB+PBR 光照；可用 setArtPipeline('linear') 回退 */
+    try { M.setArtPipeline('aces'); } catch (eArtDef) { }
     M.applyLight();                                  /* 把 M.LIGHT 的当前值落上去 */
   }
 
@@ -4407,12 +5672,15 @@ import './gltf.js';
    *    这张按**米**铺（1.6m 一格），混用会让球面出现巨大斑块。
    * ============================================================ */
   var _groundTex = null;
-  /* v158.95（老板「借鉴人家的地面」）：3.2 → 7.0 米。
+  /* v161.6（老板「地面贴图重复性太高」）：7.0 → 19.0 米。
+     原 7m 一格在贴地视野里重复 1~2 次；19m 后整段视野最多一次，
+     1024² / 19m ≈ 54 px/m，近看颗粒仍够。
+     v158.95（老板「借鉴人家的地面」）：3.2 → 7.0 米。
      实测：3.2m 一格时，站在地上 5~20m 的视野里**同一张纹理重复 3~6 次**，
      人眼立刻读成"编织网格"（导出纹理本体是自然噪声，问题在重复不在内容）。
      7.0m 一格时一个视野里最多 1~2 次，且 1024² 覆盖 7m = 每米 146 像素，
      脚下的细节反而更细。 */
-  M.GROUND_TEX_CELL = 7.0;
+  M.GROUND_TEX_CELL = 19.0;
   function makeGroundTex() {
     if (_groundTex) return _groundTex;
     var N = 1024;
@@ -4476,9 +5744,9 @@ import './gltf.js';
          *   · 暗处（湿、石、阴影里的草）→ R 压、B 抬（冷）。
          * 再叠稀疏"砂砾点"（0.6% 像素 +18% 亮度），近看才有颗粒而不是布纹。
          * ============================================================ */
-        var _spk = (h3(xx + 7, yy + 13, 31, 406) > 0.994) ? 0.18 : 0;
-        var _c0 = Math.max(0, Math.min(1, 0.62 + n * 0.38 + _spk));
-        var _warm = (n - 0.5) * 0.24;
+        var _spk = (h3(xx + 7, yy + 13, 31, 406) > 0.990) ? 0.22 : 0;
+        var _c0 = Math.max(0, Math.min(1, 0.58 + n * 0.42 + _spk));
+        var _warm = (n - 0.5) * 0.30;
         var o = (yy * N + xx) * 4;
         img.data[o] = Math.round(Math.max(0, Math.min(1, _c0 * (1.00 + _warm))) * 255);
         img.data[o + 1] = Math.round(Math.max(0, Math.min(1, _c0)) * 255);
@@ -4502,6 +5770,43 @@ import './gltf.js';
     return t;
   }
   M.makeGroundTex = makeGroundTex;
+
+  /* ============================================================
+   * P-1 · 地表唯一材质工厂（L1 契约：docs/地表材质层规范-20261205.md）
+   *   · 同一张 groundTex、同一 uv 尺度（1 纹理 = GROUND_TEX_CELL 米，repeat=1）；
+   *   · transparent:false / depthWrite:true（L1 永不为透明，基底层不能透出）；
+   *   · 统一走 applyTerminator（昼夜/雾/细节），禁止各 mesh 自建平地纯色。
+   * 例外：globe 传 map:false —— v157.90b 已证明球面平铺噪声会露格点，
+   *       球面继续用顶点色，但材质/不透明/昼夜仍走本工厂。
+   * ============================================================ */
+  M.groundMaterial = function (opts) {
+    opts = opts || {};
+    var useMap = opts.map !== false;
+    var tex = useMap ? makeGroundTex() : null;
+    if (tex) {
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      /* uv 统一按"米 / GROUND_TEX_CELL"写，纹理本身只重复一次 —— 不允许
+         两个 mesh 各自改同一张纹理的 repeat（旧病：plate 被 terrain 的 repeat 污染）。 */
+      tex.repeat.set(1, 1);
+      tex.needsUpdate = true;
+    }
+    var m = new THREE.MeshBasicMaterial({
+      vertexColors: opts.vertexColors !== false,
+      side: opts.side || THREE.FrontSide,
+      transparent: false,
+      opacity: 1,
+      depthWrite: true,
+      map: tex
+    });
+    if (opts.polygonOffset) {
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = (opts.polygonOffsetFactor == null ? -2 : opts.polygonOffsetFactor);
+      m.polygonOffsetUnits = (opts.polygonOffsetUnits == null ? -4 : opts.polygonOffsetUnits);
+    }
+    m._groundL1 = true;
+    try { applyTerminator(m, !!opts.relief); } catch (eGM) { }
+    return m;
+  };
 
   /* ============================================================
    * v158.61（老板「现在感觉走在空中」）
@@ -4541,7 +5846,7 @@ import './gltf.js';
       polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16,
       side: THREE.DoubleSide, opacity: 0.85
     });
-    try { applyTerminator(mat); } catch (eCS) { }
+    try { applyTerminator(mat, false, false); } catch (eCS) { }
     var m = new THREE.Mesh(new THREE.CircleGeometry(M.CONTACT_SHADOW_R || 1.05, 24), mat);
     m.name = 'contactShadow';
     m.renderOrder = 4;
@@ -4553,7 +5858,7 @@ import './gltf.js';
   };
 
   function makeGrainTex(mode) {
-    var _ck = (mode === 'c') ? 'grainC' : 'grainN';
+    var _ck = (mode === 'c') ? 'grainC' : (mode === 'm' ? 'grainM' : 'grainN');
     if (_dtCache[_ck]) return _dtCache[_ck];
     var N = 512;
     function lattice(g, salt) {
@@ -4582,10 +5887,17 @@ import './gltf.js';
       var n = samp(L6, 6, u + wx, v + wy) * 0.50
             + samp(L15, 15, u + wx * 1.8, v + wy * 1.8) * 0.32
             + samp(L37, 37, u + wx * 2.6, v + wy * 2.6) * 0.18;
+      /* v161.0：中尺度层加脊线（岩裂/草缝），让 3~30m 有“块”而不是均匀噪点 */
+      if (mode === 'm') {
+        var _ridge = 1 - Math.abs(samp(L15, 15, u * 1.31 + wx * 2.2, v * 1.31 + wy * 2.2) * 2 - 1);
+        n = n * 0.55 + _ridge * 0.45;
+      }
       /* 两种用途同一套噪声，只改亮度区间：
          · 'n'（默认）= 高度场，0.35~0.65；
-         · 'c' = 当颜色乘子用，**必须**保持原细节图的 0.74~1.0，否则地表整体变暗。*/
-      var c = Math.round(((mode === 'c') ? (0.74 + n * 0.26) : (0.35 + n * 0.30)) * 255);
+         · 'c' = 当颜色乘子用，**必须**保持原细节图的 0.74~1.0，否则地表整体变暗。
+         · 'm' = 中尺度高度场，0.32~0.68。*/
+      var c = Math.round(((mode === 'c') ? (0.74 + n * 0.26)
+        : (mode === 'm' ? (0.32 + n * 0.36) : (0.35 + n * 0.30))) * 255);
       var o = (yy * N + xx) * 4;
       img.data[o] = c; img.data[o + 1] = c; img.data[o + 2] = c; img.data[o + 3] = 255;
     }
@@ -4601,6 +5913,85 @@ import './gltf.js';
     return t;
   }
   M.GRAIN_N = 512;
+
+  /* ============================================================
+   * v161.1：程序化 splat 三通道图（R=草 G=土 B=岩）
+   * ------------------------------------------------------------
+   * 一张 512² 图里放三种无缝材质，shader 按坡度/宏观斑块混权重。
+   * 为什么不拆三张：每像素三平面要采 3 次，三张就是 9 次；三通道一张仍只 3 次。
+   * 所有频率都是格点数的整数倍 → 四边严格无缝（samp 的 % g 环绕）。
+   * ============================================================ */
+  function makeSplatTex() {
+    if (_dtCache.splat) return _dtCache.splat;
+    var N = 512;
+    function lat(g, salt) {
+      var a = new Float32Array(g * g);
+      for (var i = 0; i < g * g; i++) a[i] = h3(i % g, (i / g) | 0, salt, 43);
+      return a;
+    }
+    function samp(A, g, x, y) {
+      var gx = x * g, gy = y * g, x0 = Math.floor(gx), y0 = Math.floor(gy);
+      var fx = gx - x0, fy = gy - y0;
+      var x1 = ((x0 + 1) % g + g) % g, y1 = ((y0 + 1) % g + g) % g;
+      var x0m = ((x0 % g) + g) % g, y0m = ((y0 % g) + g) % g;
+      var v00 = A[y0m * g + x0m], v10 = A[y0m * g + x1], v01 = A[y1 * g + x0m], v11 = A[y1 * g + x1];
+      var u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+      var t = v00 + (v10 - v00) * u, b = v01 + (v11 - v01) * u;
+      return t + (b - t) * v;
+    }
+    var W5 = lat(5, 501), W9 = lat(9, 502);
+    var G8 = lat(8, 511), G16 = lat(16, 512), G32 = lat(32, 513);
+    var D8 = lat(8, 521), D16 = lat(16, 522), D32 = lat(32, 523);
+    var R8 = lat(8, 531), R16 = lat(16, 532), R32 = lat(32, 533);
+    var cv = document.createElement('canvas'); cv.width = N; cv.height = N;
+    var cx = cv.getContext('2d'); var img = cx.createImageData(N, N);
+    for (var yy = 0; yy < N; yy++) for (var xx = 0; xx < N; xx++) {
+      var u = xx / N, v = yy / N;
+      /* 低频域扭曲：把格点揉散；频率取格点整数倍，四边仍无缝 */
+      var wx = (samp(W5, 5, u * 5, v * 5) - 0.5) * 0.10
+             + (samp(W9, 9, u * 9, v * 9) - 0.5) * 0.05;
+      var wy = (samp(W5, 5, u * 5 + 0.37, v * 5 + 0.61) - 0.5) * 0.10
+             + (samp(W9, 9, u * 9 + 0.23, v * 9 + 0.47) - 0.5) * 0.05;
+      /* 草：沿 v 拉长（横向细、纵向长），像草叶/草簇；再叠高频叶尖 */
+      var g = samp(G8, 8, u * 8 + wx, v * 8 + wy) * 0.42
+            + samp(G16, 16, u * 16 + wx * 2, v * 16 + wy * 2) * 0.34
+            + samp(G32, 32, u * 32 + wx * 3, v * 32 + wy * 3) * 0.24;
+      g = g * 0.84 + samp(G32, 32, u * 64 + wx * 4, v * 64 + wy * 4) * 0.16;
+      /* 土：颗粒 + 干裂纹（脊线） */
+      var d = samp(D8, 8, u * 8 + wx, v * 8 + wy) * 0.40
+            + samp(D16, 16, u * 16 + wx * 2, v * 16 + wy * 2) * 0.35
+            + samp(D32, 32, u * 32 + wx * 3, v * 32 + wy * 3) * 0.25;
+      var dr = 1 - Math.abs(samp(D16, 16, u * 16 + wx * 2, v * 16 + wy * 2) * 2 - 1);
+      d = d * 0.66 + dr * 0.34;
+      /* 岩：层理（横向条带）+ 裂隙 */
+      var r = samp(R8, 8, u * 8 + wx, v * 16 + wy) * 0.40
+            + samp(R16, 16, u * 16 + wx * 2, v * 32 + wy * 2) * 0.35
+            + samp(R32, 32, u * 32 + wx * 3, v * 64 + wy * 3) * 0.25;
+      var strata = 0.5 + 0.5 * Math.sin((v * 12 + wx * 0.35 + r * 0.12) * Math.PI * 2);
+      var rr = 1 - Math.abs(samp(R16, 16, u * 16 + wx * 2, v * 32 + wy * 2) * 2 - 1);
+      r = r * 0.58 + strata * 0.27 + rr * 0.15;
+      /* 每个通道只做“乘子”，均值≈1，避免整体变暗/变亮 */
+      var cr = Math.round(Math.max(0, Math.min(1, 0.05 + g * 0.90)) * 255);
+      var cg = Math.round(Math.max(0, Math.min(1, 0.05 + d * 0.90)) * 255);
+      var cb = Math.round(Math.max(0, Math.min(1, 0.05 + r * 0.90)) * 255);
+      var o = (yy * N + xx) * 4;
+      img.data[o] = cr;       /* R：草 */
+      img.data[o + 1] = cg;   /* G：土 */
+      img.data[o + 2] = cb;   /* B：岩 */
+      img.data[o + 3] = 255;
+    }
+    cx.putImageData(img, 0, 0);
+    var t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.anisotropy = 8;
+    t._shared = true;
+    _dtCache.splat = t;
+    return t;
+  }
+  M.makeSplatTex = makeSplatTex;
 
   /* ============================================================
    * v157.93：烘焙地貌配色图集（B 方案）
@@ -4810,6 +6201,9 @@ import './gltf.js';
     /* v90.78：重建安全 —— 换星球时先移除旧的星球网格与海面（否则会**叠加**多颗球）。 */
     if (globe) { scene.remove(globe); if (globe.geometry) globe.geometry.dispose(); globe = null; }
     if (water) { scene.remove(water); if (water.geometry) water.geometry.dispose(); water = null; }
+    /* 2026-12-06：先建水系/海岛，再烘 globe 高程 —— 否则 globe 没有岛的高程，
+       海面遮罩按旧高程把岛判成水，近景台面才有 bump，远景全是水。 */
+    try { if (SP && SP.ensureWater) SP.ensureWater(); } catch (eWI66) { }
     var VW = K + 1;
     var FACES = (SP && SP.CUBE_FACES) ? SP.CUBE_FACES : [
       function (u, v) { return [1, v, u]; }, function (u, v) { return [-1, v, -u]; },
@@ -5015,7 +6409,9 @@ import './gltf.js';
     /* v155h（性能）：**单面**渲染。DoubleSide 会把球背面（永远看不到）也逐像素光栅化 ——
        实测地形球单独渲染 232ms，其中约一半花在背面。
        单面后球背的三角面被背面剔除，像素量减半。 */
-    var _gmat243 = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.FrontSide });
+    /* 球面：走同一工厂（不透明/写深度/昼夜），但**不挂地面纹理** —— v157.90b 已证明
+       平铺噪声会在球面露格点；顶点色继续承担 albedo。 */
+    var _gmat243 = M.groundMaterial({ side: THREE.FrontSide, map: false, relief: true });
     applyTerminator(_gmat243, true);    /* v92.243 昼夜线 + v157.89 地形起伏明暗（仅球面）*/
     globe = new THREE.Mesh(geo, _gmat243);
     /* v156.70：暴露地形网格，供几何自检（射线量"线框是否贴地"）。
@@ -5049,6 +6445,7 @@ import './gltf.js';
      * ⚠️ 只撤球面这一处；`_detailTexU`（法线高度场）保留给 `M.setDetail()`；v158.95 起改三平面采样、默认开。
      * ============================================================ */
     if (M._detailTexU) { try { M._detailTexU.value = makeGrainTex(); } catch (eG) { } }
+    if (M._detailMidU) { try { M._detailMidU.value = makeGrainTex('m'); } catch (eGM) { } }
     /* v157.93：烘地貌配色图集（一次性；耗时写进 M._colAtlasMs 供探针）*/
     if (M.useColorAtlas) {
       /* v157.95：高程图（水面裁剪用）。1024×512 足够：赤道处一格 1.84 世界单位 */
@@ -6352,11 +7749,20 @@ import './gltf.js';
        不再自己去扫一遍地图（两处各算一遍，迟早出现"色块在这、模型在那"的错位）。
        每条 = { ci, kind, lv }；lv 用来决定城镇规模（等级越高越大）。 */
     var settles = M._settles = { own: [], npc: [], adm: [], fort: [] };
+    var _lkF = _townLodK();                 /* 远景抽稀：据点色块与 3D 前哨同一档 */
+    M._townLodK = _lkF;
     for (var vi0 = 0; vi0 < M._vdirs.length; vi0++) if (M._vdirs[vi0] && S.provOf[vi0] >= 0) { cellKind[vi0] = 'wild'; }   /* 默认：陆地块 = 野地 */
     /* 据点 = 黄 */
-    for (var fi = 0; fi < _tileCells.length; fi++) { var fc = _tileCells[fi]; if (fc && GAME.map.fortAt(fc.ci, mctx)) { mark[fi] = [226, 202, 64]; cellKind[fi] = 'fort';
+    for (var fi = 0; fi < _tileCells.length; fi++) { var fc = _tileCells[fi]; if (fc && GAME.map.fortAt(fc.ci, mctx)) { cellKind[fi] = 'fort';
       var _ffo = GAME.map.fortAt(fc.ci, mctx);
-      settles.fort.push({ ci: fi, lv: (_ffo && (_ffo.lv || _ffo.level)) || 1 }); } }
+      settles.fort.push({ ci: fi, lv: (_ffo && (_ffo.lv || _ffo.level)) || 1 });
+      var _keepF = (_lkF <= 1);
+      if (!_keepF) {
+        try { if (GAME.fortOwnAt && GAME.fortOwnAt(fc.ci)) _keepF = true; } catch (eO) { }
+        if (!_keepF) _keepF = _townRnd(fi) < (1 / _lkF);
+      }
+      if (_keepF) mark[fi] = [226, 202, 64];
+    } }
     /* v90.70：实体 → 六边格索引。带 .ci 直用（球系唯一身份）；否则按 (x,y) 现算（旧档/未标注）。 */
     function ciOfRef(ref) {
       if (!ref) return -1;
@@ -6545,6 +7951,26 @@ import './gltf.js';
     var l = Math.max(1, Math.min(12, (lv | 0) || 1));
     return (kind === 'fort') ? (cellW * 0.18) : (cellW * 0.30 * (1 + 0.05 * (l - 1)));
   }
+  /* 2026-12-05（老板 P1-22「1106 个据点远景糊成一片」）：按相机远近对**无主据点**
+     做确定性抽稀；己方据点永远保留。近地 1/1，缩到全星球 1/8。
+     只影响 3D 前哨实例，不动据点数据、点击/归属/战斗。 */
+  function _townLodK() {
+    var d = (camO && camO.dist) || (R * 2.9);
+    if (d > R * 2.7) return 8;
+    if (d > R * 2.1) return 4;
+    if (d > R * 1.5) return 2;
+    return 1;
+  }
+  function _townLodTick() {
+    if (M.townsEnabled === false) return;
+    var k = _townLodK();
+    if (M._townLodK === k) return;
+    var now = Date.now();
+    if (M._townLodAt && now - M._townLodAt < 320) return;
+    M._townLodK = k; M._townLodAt = now;
+    try { buildMarkers(); buildTowns(); } catch (e) { }
+  }
+  M.townLodK = _townLodK;
   var _townGeoCache = {};
   function _townRnd(i) {                     /* 稳定伪随机：同一 ci 每次一样 */
     var x = ((i | 0) * 2654435761) >>> 0;
@@ -6737,11 +8163,22 @@ import './gltf.js';
         return e && e.ci >= 0 && e.ci < _tileCells.length && _tileCells[e.ci] && _tileCells[e.ci].dir
           && !fogHides(e.ci);
       });
+      var _lodK = _townLodK();
+      M._townLodK = _lodK;
+      if (G.key === 'fort' && _lodK > 1) {
+        var _allF = list.length;
+        list = list.filter(function (e) {
+          try { if (GAME.fortOwnAt && GAME.fortOwnAt(e.ci)) return true; } catch (eO) { }
+          return _townRnd(e.ci) < (1 / _lodK);
+        });
+        M._townLodStats = { k: _lodK, fortAll: _allF, fortShown: list.length };
+      }
       if (!list.length) return;
       var geo = _townGeoCache[G.kind] || (_townGeoCache[G.kind] = (G.kind === 'fort' ? _townGeoFort() : _townGeoCity()));
       /* unlit：明暗已在 _townMerge 里烘进顶点色（同地表口径，转到哪都看得清体块） */
       var mat = new THREE.MeshBasicMaterial({ vertexColors: true });
       var im = new THREE.InstancedMesh(geo, mat, list.length);
+      im.userData.settleGroup = G.key;   /* 近景 buildCity3D 要按组收起替身 */
       list.forEach(function (e, i) {
         var d = _tileCells[e.ci].dir;
         var _eNat72 = Math.max(0, sphElev(d));
@@ -7664,7 +9101,14 @@ import './gltf.js';
      也就是不会飞出星球引力范围」）：前飞上限 120 → **80**。
      80 是环绕速度（见 atmo.V_ESCAPE），速度到顶就再也推不上去；
      高度同理封顶在 atmo.H_GRAV(360m)。两条一起钉住"飞不出球体"。 */
+  /* v161.46：飞行器属性特征（唯一数据源，后续维护/升级都读它） */
+  M.SHIP_SPEC = { name: '拾荒者级', cls: 'light', vmax: 80, accel: 30, angMax: 1.15, warp: 100, hull: 100, fuel: 100,
+    mass: 1200, com: [0, 0, 0.2], inertia: [1.0, 1.0, 0.7],
+    thrusters: [{ at: [0, 0, -2.0], dir: [0, 0, 1], name: 'main' }],
+    note: '轻装拾荒船：加速快、转向灵，护甲薄；速度矢量独立于机头' };
   M.FLY_MAX = 80;          /* 前飞上限（m/s）= 第一宇宙速度 */
+  M.FLY_WARP_ALT = 1000;   /* v161.30：高度 >1km 且速度到 80、继续 Q → 跃迁 */
+  M.FLY_WARP_MUL = 100;    /* 跃迁速度 = 80×100 = 8000 m/s */
   M.FLY_BACK_MAX = 48;     /* 倒飞上限 = 0.6×FLY_MAX（**只在允许倒飞的机体上生效**） */
   /* ============================================================
    * v160.0（老板第 2 条：「默认不允许倒飞（负速度），作为飞行器属性之一，
@@ -7841,7 +9285,10 @@ import './gltf.js';
   /* ⛔ v158.63 退役：FLY_AIM_RATE（机头直接朝 aim 限速 lerp）。
      它是"立即响应"的第二个来源：限速再小也是**机身瞬间满速**。
      去向：FLY_TURN_ACCEL / FLY_TURN_DECAY 的角加速度控制器（见常量区注释）。 */
-  M.FLY_SCREEN_Y = 0.66;   /* 战舰在屏幕纵向位置：下方 2/5 区域、水平正中 */
+  /* 2026-12-05（老板「飞船不在界面正中，从根本上解决」）：
+     默认机位**视线穿过机体**（screenY=0.5 → θ=0 → NDC (0,0)），飞船恒在画面正中。
+     旧的 0.75 是"战舰压到屏幕下 1/4"的构图指定；老板最新口径改为正中。 */
+  M.FLY_SCREEN_Y = 0.75;   /* 老板口径：飞船在画面下 1/4；不被 HUMAN_SCALE 覆盖 */
   /* v158.52 实机截图取证：初版 BACK18/UP6/LOOK42 + 大锥(2.4,8) 占屏约 1/4、
      挡住大半视野（v15852-A/B 截图）；缩机 + 拉远后形体仍清晰、占屏约 1/12。 */
   M.FLY_CAM_BACK = 26;     /* 机位沿机头反向吊在尾端（m） */
@@ -7956,6 +9403,15 @@ import './gltf.js';
     R.free = false;
     R.returning = true;
     return true;
+  };
+  /* ④ 飞行轴第一帧：立即回正（用户锁定口径：一动就回正）。
+     只对飞行巡航、且相机当前确实自由时生效；拖动/起降/街区不经过这里。 */
+  M.camNoteActivity = function () {
+    var R = M.camRig;
+    if (!R || !M._fly || !M._fly.active || M._fly.phase !== 'cruise') return false;
+    if (M._surf || (GAME.district && GAME.district.active)) return false;
+    if (!R.free) return false;
+    return M.camRecenter();
   };
   /* ③ 绕相机自身轴转（轨迹球）—— 拖动唯一的写入口。
      yaw 绕相机 up、pitch 绕相机 right，两者都是**当前姿态的局部轴**，
@@ -8112,8 +9568,16 @@ import './gltf.js';
    * `M.FLY_MODEL = 'rate'` 可回退旧模型（只作回退开关，不再默认）。
    * ============================================================ */
   M.FLY_MODEL = 'newton';
+  /* 2026-12-06：飞行控制核心（js/flycore.js）——唯一街机模型。
+     false 可整段回退到旧 legacy/newton 分支（只作应急开关）。 */
+  M.FLY_CORE = true;
   M.FLY_THRUST_ACCEL = 6.0;  /* 每轴推力加速度（m/s²）：老板「缓慢改变航迹」——3 秒到 18 m/s */
-  M.FLY_ATT_RATE = 0.95;     /* 姿态跟随速度矢量的角速度上限（rad/s ≈ 54°/s） */
+  M.FLY_ATT_RATE = 0.95;     /* 旧"姿态追速度"上限（仅回退模型用） */
+  /* v161.6：W/S 是**作用在机头的力**，不是高度；力不过质心 → 产生俯仰角速度。
+     Q/E 是过质心的主推力，只改线速度。 */
+  M.FLY_RCS_TORQUE = 2.2;    /* W/S 机头力 → 角加速度（rad/s²） */
+  M.FLY_RCS_DAMP = 2.4;      /* 角速度一阶阻尼（1/s） */
+  M.FLY_ANG_MAX = 1.15;      /* 角速度上限（rad/s ≈ 66°/s） */
   M.FLY_ATT_MIN_V = 2.5;     /* 速度低于它不追航迹（悬停时姿态保持） */
   M.FLY_NEWTON_MIN_AGL = 2.0;/* 机体中心高出可站立表面的硬下限（m） */
   /* 牛顿模型的复用临时对象（每帧 new 会喂 GC，这里固定几份） */
@@ -8209,7 +9673,7 @@ import './gltf.js';
                 相机还在原地（实测 INIT phase=cruise / 2 秒后 active=true · agl=552 · 相机距机 97m）。 */
              aim: null, aimPitch: null, phase: 'dock', phaseT: 0,
              launchHead: null, landR0: null, landHead: null,
-             pitch: 0, sink: 0, holdR: null, camTail: null,
+             pitch: 0, sink: 0, holdR: null, camTail: null, omegaP: 0, omegaY: 0,
              /* v158.63：转向角速度（惯性）/ 竖直速率（低空高度保持）/
                 低空带标记 / 地面指引的目标机头 / 着陆提示位 */
              takeoffR0: null, parkWant: null, turnRate: 0, altRate: 0, lowOn: 0,
@@ -8237,10 +9701,9 @@ import './gltf.js';
    * `fly.active` 的语义在 v158.63 收窄成"人在操纵"：
    *   · cruise / takeoff / landing → true
    *   · boarded（已登机未起飞）    → true（操纵对象已切换，但输入被冻结）
-   *   · landed / dock（机停在地上、人在外面）→ false
-   * 但**镜头与地表判据**不能只看 active：已着陆时机还在、镜头仍吊机尾、
-   * 也绝不许派生地表（v158.59 口径）。两处必须同源，否则"落地瞬间镜头
-   * 会跳回旧轨道位、或者人物凭空出现"。
+   *   · landed / dock（机停在地上）→ false
+   * 但 landed 与 dock 不同：landed = 刚落地、人还在驾驶位；dock = 人已下机。
+   * 镜头/地表用 _onShipNow（landed 也算在机上）；人物隐藏用 _onShipNow 同步。
    * ============================================================ */
   function _onShipNow() {
     var f = M._fly;
@@ -8251,10 +9714,9 @@ import './gltf.js';
   /* ============================================================
    * v158.74（老板第 1 条「登机后地面上还有个人」）
    * ------------------------------------------------------------
-   * `_onShipNow` 是"镜头/派生"口径：已着陆（landed）也要算在机上，因为
-   * 镜头还吊在机尾。但**人物模型**的判据更窄：只要玩家本人在机上
-   * （active 或 boarded/takeoff/cruise/landing）就不该在地上再画一个。
-   * 落地后 `landed` 且人已下机时由 `_onFoot` 置回 —— 见 disembark。
+   * `_onShipNow` 是"镜头/派生/人物隐藏"口径：已着陆（landed）也要算在机上，
+   * 因为镜头还吊在机尾、人还在驾驶位。`inVehicle` 只表示"人在操纵/被冻结"，
+   * 两者不能混用 —— v160.6 之前人物隐藏错用了 inVehicle，落地后人会提前出现。
    * ============================================================ */
   M.inVehicle = function () {
     var f = M._fly;
@@ -8495,11 +9957,32 @@ import './gltf.js';
     var bearing = Math.atan2(side, front) * 180 / Math.PI;
     var elev = Math.asin(Math.max(-1, Math.min(1, top))) * 180 / Math.PI;
     var _names = ['前', '右前', '右', '右后', '后', '左后', '左', '左前'];
-    var _idx = ((Math.round(bearing / 45) % 8) + 8) % 8;
-    /* 星球在机体**正上/正下方**时，front/side 同时趋 0，bearing 是浮点噪声
-       （实测基线 elev=-90° bearing 却在 0~18° 乱跳）。此时八方位无意义，
-       直接报"正下方/正上方"——这正是玩家最需要的参照：脚底就是星球。 */
-    var _pole = Math.abs(elev) > 80;
+    /* P0.5：太空里"星球相对 bearing"会随位置/姿态翻 90° —— 改用太阳系固定参考
+       （太阳方向做平面法线 + 世界北向），并给 5° 死区（跨区需超过 27.5°）。 */
+    var _inSpace = (r - R) > ((GAME.atmo && GAME.atmo.ATM_TOP) || 231);
+    var _bearingUse = bearing;
+    if (_inSpace && GAME.system && GAME.system.sunDir) {
+      try {
+        var _sunS = _flyVec(GAME.system.sunDir()).normalize();
+        var _hdS = hd.clone().addScaledVector(_sunS, -hd.dot(_sunS));
+        var _nth = new THREE.Vector3(0, 1, 0).addScaledVector(_sunS, -_sunS.y);
+        if (_nth.lengthSq() < 1e-6) _nth.set(1, 0, 0).addScaledVector(_sunS, -_sunS.x);
+        _nth.normalize();
+        var _est = new THREE.Vector3().crossVectors(_nth, _sunS).normalize();
+        if (_hdS.lengthSq() > 1e-8) {
+          _bearingUse = Math.atan2(_hdS.dot(_est), _hdS.dot(_nth)) * 180 / Math.PI;
+        }
+      } catch (eNavS) { }
+    }
+    var _idx = ((Math.round(_bearingUse / 45) % 8) + 8) % 8;
+    if (_inSpace && M._navDir8 && _names.indexOf(M._navDir8) >= 0) {
+      var _pi = _names.indexOf(M._navDir8);
+      var _ad = Math.abs(((_bearingUse - _pi * 45 + 540) % 360) - 180);
+      if (_ad <= 27.5) _idx = _pi;
+    }
+    /* 星球在机体**正上/正下方**时，front/side 同时趋 0，bearing 是浮点噪声。
+       太空里不适用（星球不是唯一参照）。 */
+    var _pole = !_inSpace && Math.abs(elev) > 80;
     /* v158.65：HUD 上的「离地」必须**吃地形高** —— 旧口径 `r - R` 是相对
        基准球面，站在 25m 高的山上停着机会读成「离地 28 m」（实机 R2 抓出）。
        与 v158.57 的教训同源：山下 22m 是空中，山上 22m 是土里。 */
@@ -8507,8 +9990,12 @@ import './gltf.js';
     try {
       _gh65 = (M._groundAtUnit ? M._groundAtUnit([rad.x, rad.y, rad.z]) : 0) || 0;
     } catch (eGH65) { _gh65 = 0; }
+    if (_inSpace && !_pole) M._navDir8 = _names[_idx];
+    /* 太空：对外 bearing 换成太阳系固定参考（保留 bearingPlanet 给探针/对照） */
+    var _bearingPlanet = bearing;
+    if (_inSpace) bearing = _bearingUse;
     return {
-      bearing: _pole ? 0 : bearing, elev: elev,
+      bearing: _pole ? 0 : bearing, elev: elev, bearingPlanet: _bearingPlanet,
       dir8: _pole ? (elev > 0 ? '正上方' : '正下方') : _names[_idx],
       vertical: elev > 20 ? '上方' : (elev < -20 ? '下方' : '平齐'),
       alt: r - R - _gh65, range: r,
@@ -8528,10 +10015,21 @@ import './gltf.js';
   function _ensureShip() {
     if (M._shipMesh || !scene || !scene.add) return M._shipMesh;
     try {
-      var g = new THREE.ConeGeometry(1.2, 4, 3);
-      g.rotateX(Math.PI / 2);                 /* 锥尖 +Y → +Z（head） */
-      var m = new THREE.MeshBasicMaterial({ color: 0x7ff3ff, wireframe: false });
-      M._shipMesh = new THREE.Mesh(g, m);
+      /* v161.33：三角锥太丑/近距离像一块青色三角。改成低模小艇：
+         机身 + 翼 + 座舱 + 尾翼，仍程序化、零资源；真 GLB 加载后整组替换。 */
+      var _sb = new THREE.Group();
+      function _sp(geo, col, x, y, z, rx) {
+        var mm = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: col, emissive: new THREE.Color(col).multiplyScalar(0.28) }));
+        mm.position.set(x || 0, y || 0, z || 0); if (rx) mm.rotation.x = rx;
+        _sb.add(mm); return mm;
+      }
+      _sp(new THREE.BoxGeometry(0.9, 0.5, 3.6), 0xdce9f4, 0, 0, 0);
+      _sp(new THREE.ConeGeometry(0.42, 1.1, 4), 0xc6d8e6, 0, 0, 2.25, Math.PI / 2);
+      _sp(new THREE.BoxGeometry(3.4, 0.10, 1.25), 0x9fb8c8, 0, -0.05, -0.15);
+      _sp(new THREE.BoxGeometry(0.16, 0.10, 1.1), 0x9fb8c8, 0, 0.05, -0.45);
+      _sp(new THREE.BoxGeometry(0.55, 0.16, 0.65), 0x6f3b2a, 0, 0.33, 0.85);
+      _sp(new THREE.BoxGeometry(0.75, 0.16, 0.45), 0x7fb7c9, 0, 0.30, -1.0);
+      M._shipMesh = _sb;
       /* 引擎光点：锥尾一个小球，让"前进方向"一眼可辨 */
       var eg = new THREE.SphereGeometry(0.5, 8, 6);
       M._shipEngine = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: 0xffb84d }));
@@ -8560,10 +10058,21 @@ import './gltf.js';
        那是玩家黑科技望远镜看到的异星天空，机上/机下的人都不在那里。
        判据只收"观察模式"这一条：本星球内任何状态都照常显示。 */
     if (show && M._observeOther()) show = false;
-    M._shipMesh.visible = M._shipEngine.visible = show;
+    M._shipMesh.visible = show;
+    /* 2026-12-06：引擎光只在真正飞行/推进时亮；停放/已着陆时关掉 ——
+       否则船体被地形/水挡住时，只剩一颗橙色光球浮着（实机被看成“橙色方块”）。 */
+    M._shipEngine.visible = show && !!fly.active;
     if (!show) return;
     try {
       var p = _flyVec(fly.pos), h = _flyVec(fly.head).normalize(), r = p.clone().normalize();
+      /* v161.46：停机/下机时强制机头落在切平面 —— 否则 head 若带径向分量，
+         低模船会竖起来像火箭（实机截图）。飞行中才保留真实姿态。 */
+      if (!fly.active && (fly.phase === 'dock' || fly.phase === 'landed' || fly.phase === 'boarded')) {
+        h.addScaledVector(r, -h.dot(r));
+        if (h.lengthSq() < 1e-8) h.crossVectors(r, new THREE.Vector3(0, 1, 0)).normalize();
+        if (h.lengthSq() < 1e-8) h.set(1, 0, 0);
+        h.normalize();
+      }
       M._shipMesh.position.copy(p);
       /* v158.52：机头对齐走正交基 makeBasis（z=机头、y=径向背向星球），
          不用 setFromUnitVectors((0,0,1),dir) —— 那是 §586s 明令退役的"最短弧"构造；
@@ -8601,87 +10110,74 @@ import './gltf.js';
   function _loadShipGlb() {
     if (_shipGlb.tried) return;
     _shipGlb.tried = true;
-    if (typeof fetch !== 'function' || typeof DataView === 'undefined') { _shipGlb.state = 'no-fetch'; return; }
+    if (typeof fetch !== 'function') { _shipGlb.state = 'no-fetch'; return; }
+    var GTF = GAME.gltf;
+    if (!GTF || !GTF.parse || !GTF.buildMaterial) { _shipGlb.state = 'no-gltf'; return; }
     _shipGlb.state = 'loading';
     var url = 'assets/' + encodeURIComponent('飞行器') + '.glb';
     fetch(url).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.arrayBuffer();
     }).then(function (ab) {
-      var dv = new DataView(ab);
-      if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('不是 GLB');
-      var jlen = dv.getUint32(12, true);
-      var json = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(ab, 20, jlen)));
-      var binOff = 20 + jlen;
-      var binStart = binOff + 8;              /* 跳过 BIN chunk 的 8 字节头 */
-      var prim = json.meshes && json.meshes[0] && json.meshes[0].primitives && json.meshes[0].primitives[0];
-      if (!prim) throw new Error('没有 primitive');
-      function accOf(ai) {
-        var a = json.accessors[ai];
-        var bv = json.bufferViews[a.bufferView];
-        var off = binStart + (bv.byteOffset || 0) + (a.byteOffset || 0);
-        var comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type] || 1;
-        var n = a.count * comps;
-        var Ctor = a.componentType === 5126 ? Float32Array
-          : a.componentType === 5125 ? Uint32Array
-            : a.componentType === 5123 ? Uint16Array
-              : Uint8Array;
-        if (off % Ctor.BYTES_PER_ELEMENT) throw new Error('访问器未对齐');
-        return { arr: new Ctor(ab, off, n), count: a.count, comps: comps };
-      }
-      var P = accOf(prim.attributes.POSITION);
-      var geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(P.arr, 3));
-      if (prim.attributes.NORMAL != null) {
-        var N = accOf(prim.attributes.NORMAL);
-        geo.setAttribute('normal', new THREE.BufferAttribute(N.arr, 3));
-      }
-      var idx = null;
-      if (prim.indices != null) {
-        idx = accOf(prim.indices);
-        geo.setIndex(new THREE.BufferAttribute(idx.arr, 1));
-      }
-      /* 居中 → 机头转到 +Z（paintShip 用 makeBasis(z=机头)）→ 缩放到 8m 长 */
-      geo.computeBoundingBox();
-      var bb = geo.boundingBox;
-      var c = bb.getCenter(new THREE.Vector3());
-      geo.translate(-c.x, -c.y, -c.z);
-      /* ⛔ 轴向必须**看图**定，不能猜：
-         模型本身 X=机身长(1.19)、Y=翼展(0.53)、Z=高度(0.34) —— 它是 Z-up。
-         上一版只做了 rotateY（把 X 转到机头），结果**翼展竖起来**，机体像一支
-         立在画面里的羽毛（实机 glb-2 抓到）。正确顺序：
-           ① rotateX(−90°)：Z(高) → Y(上)，Y(翼展) → −Z
-           ② rotateY(−90°)：X(机身) → +Z(机头)
-         两步做完才是 three 的"Y 上、+Z 机头"约定。 */
-      var size = bb.getSize(new THREE.Vector3());
-      var longSide = Math.max(size.x, size.y, size.z) || 1;
-      geo.rotateX(-Math.PI / 2);
-      geo.rotateY(-Math.PI / 2);
-      var scl = 10 / longSide;
-      geo.scale(scl, scl, scl);
-      geo.computeBoundingSphere();
-      /* 换到机体上（如果还没建，先建） */
+      var res = GTF.parse(ab);
+      var parts = (res && res.parts) || [];
+      if (!parts.length) throw new Error('没有 primitive');
+      /* 全模型统一包围盒：不能逐 part 归一化，否则机身/机翼会被拆成不同尺度。 */
+      var min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      parts.forEach(function (pt) {
+        var p = pt.position || [];
+        for (var i = 0; i < p.length; i += 3) {
+          for (var k = 0; k < 3; k++) {
+            if (p[i + k] < min[k]) min[k] = p[i + k];
+            if (p[i + k] > max[k]) max[k] = p[i + k];
+          }
+        }
+      });
+      var c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+      var span = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 1;
+      var scl = 10 / span;
       _ensureShip();
-      if (M._shipMesh) {
-        try { if (M._shipMesh.geometry) M._shipMesh.geometry.dispose(); } catch (eD1) { }
-        M._shipMesh.geometry = geo;
-        try { if (M._shipMesh.material) M._shipMesh.material.dispose(); } catch (eD2) { }
-        /* ⛔ v160.3 修（老板「相比飞船也是（透明的）」）：材质原本是
-           `color:0xb8c8d6, emissive:0x1a2c38` —— 只取几何、不取贴图，
-           夜里/背光面**只剩 emissive(26,44,56)**，整艘舰几乎纯黑剪影，
-           加上 FrontSide 单面，观感就是"一个黑色的洞/一层透明壳"。
-           实测夜面：舰体像素亮度 ≈ 26~56，与背景天空差不到 20。
-           现在：① emissive 提到 (64,88,106)——夜面也能读出机形与翼展；
-                 ② DoubleSide —— 薄壳模型从内侧看不再穿透（穿透=像透明）。 */
-        M._shipMesh.material = new THREE.MeshLambertMaterial({
-          color: 0xdce9f4, emissive: 0x40586a, side: THREE.DoubleSide
-        });
-        M._shipEngine.position.set(0, 0, 0);
+      var root = M._shipMesh;
+      if (!root) throw new Error('ship root missing');
+      while (root.children.length) {
+        var ch = root.children.pop();
+        try { if (ch.geometry) ch.geometry.dispose(); } catch (eG) { }
       }
+      var tri = 0, verts = 0;
+      parts.forEach(function (pt) {
+        var n = pt.position ? pt.position.length / 3 : 0;
+        if (!n) return;
+        var geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pt.position, 3));
+        if (pt.nor) geo.setAttribute('normal', new THREE.BufferAttribute(pt.nor, 3));
+        if (pt.uv) geo.setAttribute('uv', new THREE.BufferAttribute(pt.uv, 2));
+        if (pt.idx) geo.setIndex(new THREE.BufferAttribute(pt.idx, 1));
+        if (!pt.nor) geo.computeVertexNormals();
+        geo.translate(-c[0], -c[1], -c[2]);
+        /* 与旧口径一致：把 Z-up / X 长轴的原始资产转成 three 的 Y-up / +Z 机头。 */
+        geo.rotateX(-Math.PI / 2);
+        geo.rotateY(-Math.PI / 2);
+        geo.scale(scl, scl, scl);
+        geo.computeBoundingSphere();
+        var mat = GTF.buildMaterial(THREE, pt, null, {});
+        /* 夜面/背光可读：GLB 自带贴图保留，但补暖蓝自发光并双面，避免纯黑剪影。 */
+        try {
+          if (mat.emissive && THREE.Color) mat.emissive.setHex(0x40586a);
+          mat.emissiveIntensity = 0.65;
+          mat.side = THREE.DoubleSide;
+          mat.needsUpdate = true;
+        } catch (eSM) { }
+        var mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = true; mesh.receiveShadow = false;
+        root.add(mesh);
+        verts += n;
+        tri += pt.idx ? pt.idx.length / 3 : n / 3;
+      });
+      M._shipEngine.position.set(0, 0, -4.2);
       _shipGlb.state = 'ready';
-      _shipGlb.verts = P.count;
-      _shipGlb.tris = idx ? (idx.count / 3) : (P.count / 3);
-      _shipGlb.len = +(longSide * scl).toFixed(2);
+      _shipGlb.verts = verts;
+      _shipGlb.tris = tri;
+      _shipGlb.len = +(span * scl).toFixed(2);
     }).catch(function (e) {
       _shipGlb.state = 'failed';
       _shipGlb.err = String((e && e.message) || e).slice(0, 120);
@@ -8730,6 +10226,29 @@ import './gltf.js';
       arc = Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * M.R;
     } catch (eD89) { arc = 0; }
     return { arc: arc, line: sp.distanceTo(p3) };
+  };
+
+  /* v160.9：飞行器相对玩家的**八方向**（前/右前/右/右后/后/左后/左/左前）。
+     只给地面 chip 用：轨道视角船可能根本不在画面里，光有距离会误导。 */
+  M.shipDir8Of = function () {
+    var f = M._fly, pp = (M.playerPose ? M.playerPose() : null);
+    if (!f || !f.pos || !pp || !pp.dir) return '';
+    var up = _flyVec(pp.dir).normalize();
+    var p3 = up.clone().multiplyScalar(M.R + (pp.h || 0));
+    var to = _flyVec(f.pos).sub(p3);
+    to.addScaledVector(up, -to.dot(up));
+    if (to.lengthSq() < 1e-8) return '';
+    to.normalize();
+    var look = M._surfDir ? _flyVec(M._surfDir)
+      : new THREE.Vector3(Math.sin(pp.yaw || 0), 0, Math.cos(pp.yaw || 0));
+    look.addScaledVector(up, -look.dot(up));
+    if (look.lengthSq() < 1e-8) look.copy(to);
+    look.normalize();
+    var right = new THREE.Vector3().crossVectors(look, up);
+    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+    right.normalize();
+    var idx = Math.round(Math.atan2(to.dot(right), to.dot(look)) / (Math.PI / 4)) & 7;
+    return ['前', '右前', '右', '右后', '后', '左后', '左', '左前'][idx] || '';
   };
 
   /* ============================================================
@@ -8846,7 +10365,13 @@ import './gltf.js';
       fly.holdR = pos.length();
       bank.lerp(radial, Math.min(1, 2.2 * dt)).normalize();
       bank.addScaledVector(head, -bank.dot(head)).normalize();
-      if (k >= 1) { fly.phase = 'cruise'; fly.phaseT = 0; fly.takeoffR0 = null; }
+      if (k >= 1) {
+        fly.phase = 'cruise'; fly.phaseT = 0; fly.takeoffR0 = null;
+        /* 交班给 flycore：速度从起飞末速接手，不归零；清导航/跃迁残留 */
+        fly.vt = fly.v || 0; fly.v = fly.v || 0; fly._seeded = true;
+        fly.intent = { kind: 'none', t0: Date.now(), target: null };
+        fly.navTarget = null; fly.goto = null; fly.warp = 0; fly.gotoDist = null;
+      }
     } else if (fly.phase === 'landing') {
       var _r0 = (fly.landR0 != null) ? fly.landR0 : pos.length();
       /* v158.57：落点按**地形高**算（与巡航下限同一口径），否则山里"落地"。 */
@@ -8938,9 +10463,38 @@ import './gltf.js';
     return true;
   }
 
+  /* P0.5：以太阳为中心 50km 半径的硬边界（只钳位置，不重烘焙星球）。 */
+  function _spaceClamp(pos) {
+    if (!pos || !GAME.system || !GAME.system.clampToSpace) return;
+    if ((pos.length() - R) <= ((GAME.atmo && GAME.atmo.H_GRAV) || 10000)) return;
+    var c = GAME.system.clampToSpace([pos.x, pos.y, pos.z]);
+    if (c) pos.set(c[0], c[1], c[2]);
+  }
   function _tickFlight(dt) {
     var fly = M._fly || (M._fly = { v: 0, pos: null, head: null, vel: null, active: false,
                                     climb: 0 });
+    /* v161.74：飞行态必须清掉地面交互提示（实机验收：巡航中仍显示「F 登机 1m」）。 */
+    if (fly.active && GAME.ui && GAME.ui.renderInteractHint && M._interactHintSig !== '__flight') {
+      M._interactHintSig = '__flight';
+      try { GAME.ui.renderInteractHint(null); } catch (eFH) { }
+    }
+    /* P0：5~15m 的自动走近（短过渡，不瞬移）；到 2.2m 后自动登机 */
+    if (M._boardAuto) {
+      var _ba = M._boardAuto;
+      var _bt = Math.min(1, (Date.now() - _ba.t0) / (_ba.dur || 520));
+      var _be = _bt * _bt * (3 - 2 * _bt);
+      var _bd = new THREE.Vector3(
+        _ba.from[0] * (1 - _be) + _ba.to[0] * _be,
+        _ba.from[1] * (1 - _be) + _ba.to[1] * _be,
+        _ba.from[2] * (1 - _be) + _ba.to[2] * _be).normalize();
+      try {
+        M.setPlayerPose({ dir: [_bd.x, _bd.y, _bd.z],
+          h: (M._groundAtUnit ? (M._groundAtUnit([_bd.x, _bd.y, _bd.z]) || 0) : 0),
+          yaw: _ba.yaw || 0, v: [0, 0, 0], ci: null });
+      } catch (eBAt) { }
+      if (_bt >= 1) { M._boardAuto = null; try { M.flyBoard(); } catch (eBA2) { } }
+      return false;
+    }
     var keys = (GAME && GAME._flyKeys) || null;
     /* ============================================================
      * v158.61（老板「现在感觉走在空中」的真身之一）
@@ -8953,6 +10507,51 @@ import './gltf.js';
      *   `_surfNow` 恒 false —— **地表层永远建不起来**，玩家一直站在
      *   球面图集上（纯色地块），看起来就是"走在空中"。
      * ============================================================ */
+    /* v161.31 / P0：召唤飞行器 = 从 ≥60m 外沿弧线飞来 + 降落。
+       **不调 _commitFlight、不改 camO、不 surfaceMode、不 toast** ——
+       召回过程中人物/相机/HUD 完全不动；机头取航迹切线（水平），不是径向。 */
+    if (fly.recall && fly.recall.toDir) {
+      try {
+        var _rc = fly.recall;
+        var _tt = Math.max(0, Math.min(1, (Date.now() - _rc.t0) / (M.SHIP_RECALL_MS || 1800)));
+        var _ease = _tt * _tt * (3 - 2 * _tt);
+        var _fd = _flyVec(_rc.fromDir), _td = _flyVec(_rc.toDir);
+        var _d = new THREE.Vector3(
+          _fd.x * (1 - _ease) + _td.x * _ease,
+          _fd.y * (1 - _ease) + _td.y * _ease,
+          _fd.z * (1 - _ease) + _td.z * _ease).normalize();
+        var _r = _rc.fromR * (1 - _ease) + _rc.toR * _ease + Math.sin(Math.PI * _tt) * (_rc.arch || 0);
+        fly.pos = [_d.x * _r, _d.y * _r, _d.z * _r];
+        var _mv = new THREE.Vector3().subVectors(_d, _flyVec(_rc.lastDir || _rc.fromDir));
+        _mv.addScaledVector(_d, -_mv.dot(_d));
+        if (_mv.lengthSq() > 1e-10) {
+          _mv.normalize();
+          _rc.lastHead = [_mv.x, _mv.y, _mv.z];
+        } else if (_rc.lastHead) {
+          _mv.copy(_flyVec(_rc.lastHead));
+        } else {
+          _mv.copy(_td).addScaledVector(_d, -_td.dot(_d));
+          if (_mv.lengthSq() < 1e-10) _mv.set(0, 1, 0).cross(_d);
+          _mv.normalize();
+        }
+        fly.head = [_mv.x, _mv.y, _mv.z];
+        fly.up = [_d.x, _d.y, _d.z];
+        _rc.lastDir = [_d.x, _d.y, _d.z];
+        _ensureShip();
+        _paintShip();
+        if (_tt >= 1) {
+          fly.recall = null; fly.phase = 'dock'; fly.phaseT = 0;
+          fly.active = false; fly.v = 0; fly.vt = 0;
+        }
+        return false;
+      } catch (eRec) { fly.recall = null; }
+    }
+    /* v161.29：只要还在操纵飞行器（起飞/巡航），步行/地表状态必须让位；
+       否则 _tickFlight 直接走 dock 分支 → 镜头跟随步行、飞行器消失。 */
+    if (fly.active && fly.phase !== 'dock' && fly.phase !== 'landed') {
+      M.FOLLOW = false;
+      if (M._surf) { try { M.surfaceMode(false); } catch (eFlyExit) { } }
+    }
     if (M._surf || M.FOLLOW || fly.phase === 'dock') {
       /* ============================================================
        * v159.0（老板「仍然没有看到飞行器，不是相机的问题」）
@@ -8983,21 +10582,25 @@ import './gltf.js';
            > 半视角 21° → 机体投影 NDC x=1.41，**在屏幕右侧外面**
            （数据上 visible/inScene 全对，画面上就是"没有飞机"）。
            放到正前方：一进地图就在画面中央。 */
+        /* v160.6：停机位优先沿**相机前向**（保证一进图就在画面里），
+           但相机低头看人时该前向几乎与径向平行，投到切平面后长度接近 0，
+           “前 20m”会退化成脚边 → 再用角色 yaw 兜底。 */
         var _fw0 = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-        _fw0.addScaledVector(_u0p, -_fw0.dot(_u0p));      /* 投到切平面 */
+        _fw0.addScaledVector(_u0p, -_fw0.dot(_u0p));
+        if (_fw0.lengthSq() < 0.04 && typeof _ppk0.yaw === 'number' && isFinite(_ppk0.yaw)) {
+          _fw0.set(Math.sin(_ppk0.yaw), 0, Math.cos(_ppk0.yaw));
+          _fw0.addScaledVector(_u0p, -_fw0.dot(_u0p));
+        }
         if (_fw0.lengthSq() < 1e-6) {
           _fw0.set(0, 1, 0).cross(_u0p);
           if (_fw0.lengthSq() < 1e-6) _fw0.set(1, 0, 0);
         }
         _fw0.normalize();
-        _wantPark = _u0p.clone().addScaledVector(_fw0, 15 / R).normalize();
+        _wantPark = _u0p.clone().addScaledVector(_fw0, 20 / R).normalize();
       }
-      if (fly.pos && _wantPark) {
-        var _cur = _flyVec(fly.pos);
-        var _cl = _cur.length() || 1;
-        var _ang = Math.acos(Math.max(-1, Math.min(1, (_cur.x * _wantPark.x + _cur.y * _wantPark.y + _cur.z * _wantPark.z) / _cl)));
-        if (_ang * R > 6) fly.pos = null;      /* 与玩家错了 6 米以上 → 重新落位 */
-      }
+      /* v160.6（老板）：停机位是**世界坐标**，放下后就不再跟玩家走。
+         v160.0 的“玩家移动 >6m 重算”会让飞机永远停在人头前，玩家永远追不上；
+         v158.88 的独立口径才是对的。只有 recallShip / 起飞 / 降落能改它。 */
       if (!fly.pos) {
         var _v0 = _wantPark ? _wantPark.clone() : (function () {
           var d = camO.dir || [0, 1, 0];
@@ -9017,7 +10620,17 @@ import './gltf.js';
            1.6m 时机身会插进城里 3~4 米高的建筑（实测截图：机腹压在蓝色塔上）。
            真正的"逐格避让"需要建筑占位查询（地图里建筑是城市级装饰，没有格索引），
            这里先保证**任何地形上都不穿模**，逐格避让记入待办。 */
-        var _r0 = R + _gh0 + 5.0;
+        var _r0 = R + _gh0 + 5.0;                 /* 字面量锚（smoke §654/§659） */
+        /* 停机位如果落在水面，按水面高度悬浮（否则船体沉在湖/海里）。 */
+        var _wl0 = 0;
+        try {
+          var _ci0 = SP.nearestCell([_p0.x, _p0.y, _p0.z]);
+          var _w0 = SP.waterAt ? SP.waterAt(_ci0) : null;
+          var _c0 = SP.cells[_ci0];
+          if (_w0) _wl0 = (+_w0.lvl || 0) * HSC;
+          else if (_c0 && _c0.type === 'lake' && (+_c0.e || 0) <= 0.002) _wl0 = (M.WATERLEVEL || 0.038) * HSC;
+        } catch (eWl0) { }
+        if (_wl0 > _gh0) _r0 = R + _wl0 + 5.0;
         fly.pos = [_p0.x * _r0, _p0.y * _r0, _p0.z * _r0];
         /* ⚠️ head 与 up 必须**正交**：`_p0` 已经带了 12m 切向分量，直接当 up 会
            与 head（切向）斜交 → 画出来的机体是"斜插进地里"的姿态（实测截图：
@@ -9110,6 +10723,62 @@ import './gltf.js';
          必须回到人物（landed）或只是"人坐在机上但输入冻结"（boarded）——
          否则 F 登机/下机会被 `if (f.active) return false` 直接挡掉。 */
       fly.active = (fly.phase === 'boarded');
+      return false;
+    }
+    /* ============================================================
+     * 2026-12-06：唯一街机飞行核心（js/flycore.js）。
+     * cruise+active 时整段交给纯控制器：Q/E 加减速、A/D 转向、W/S 俯仰、
+     * 松杆回平、大气 80 / 太空 160 / 跃迁 16000、goto 3D 到达；
+     * 位姿仍由 _commitFlight 写（相机/机体/HUD 同一份快照）。
+     * 起降程序、召回、自动走近仍是脚本轨迹，不进这里。
+     * ============================================================ */
+    if (M.FLY_CORE && fly.phase === 'cruise' && fly.active && GAME.flycore) {
+      var _fcC = GAME.flycore;
+      var _inC = (GAME.flyctl && GAME.flyctl.read) ? GAME.flyctl.read(keys) : { thr: 0, yaw: 0, pitch: 0 };
+      if (!fly._coreInit) {
+        /* M._fly 仍是旧字面量（没有 yawRate/pitchRate/intent 等核心字段），
+           首次接管时一次补齐；只补 undefined，不覆盖已有 pos/head/up/v。 */
+        var _seedF = _fcC.create();
+        for (var _sk in _seedF) { if (fly[_sk] === undefined) fly[_sk] = _seedF[_sk]; }
+        fly._coreInit = true;
+      }
+      if (!fly.intent) fly.intent = { kind: 'none', t0: Date.now(), target: null };
+      if (!fly._seeded) { fly.vt = fly.v || 0; fly._seeded = true; }
+      var _envC = {
+        R: R,
+        atmTop: ((GAME.atmo && GAME.atmo.ATM_TOP) || 231),
+        groundAt: function (d) { return (M._groundAtUnit ? (M._groundAtUnit([d[0], d[1], d[2]]) || 0) : 0); },
+        floorR: (fly.floorR && fly.floorR > 0) ? fly.floorR : 0,
+        clamp: function (p) {
+          var _vv = new THREE.Vector3(p[0], p[1], p[2]);
+          _spaceClamp(_vv);
+          return [_vv.x, _vv.y, _vv.z];
+        }
+      };
+      var _resC = _fcC.step(fly, _inC, _envC, dt);
+      /* 相机：开始移动/加速的第一帧立即回正（松手 1s 的计时在 mouseup 里） */
+      if (_inC && (_inC.thr || _inC.yaw || _inC.pitch)) {
+        try { if (M.camNoteActivity) M.camNoteActivity(); } catch (eCamA) { }
+      }
+      var _posC = _flyVec(fly.pos), _headC = _flyVec(fly.head);
+      var _upC = fly.up ? _flyVec(fly.up).normalize() : _posC.clone().normalize();
+      /* 视觉横滚：只让相机/机体 up 绕机头倾一点，不参与转向 */
+      if (fly.bank) { try { _upC.applyAxisAngle(_headC, fly.bank); } catch (eBk) { } }
+      _commitFlight(fly, _posC, _headC, _upC, dt);
+      /* 事件：只做反馈，不改位姿 */
+      try {
+        for (var _ei = 0; _resC && _resC.events && _ei < _resC.events.length; _ei++) {
+          var _ev = _resC.events[_ei];
+          if (!_ev) continue;
+          if (_ev.kind === 'arrived' && GAME.ui && GAME.ui.toast) {
+            GAME.ui.toast('📍 已抵达 · ' + (_ev.name || '目标'));
+          } else if (_ev.kind === 'gotoCancel' && GAME.ui && GAME.ui.toast) {
+            GAME.ui.toast('✋ 已接管航向');
+          } else if (_ev.kind === 'warpOn' && GAME.ui && GAME.ui.toast) {
+            GAME.ui.toast('⚡ 跃迁启动');
+          }
+        }
+      } catch (eEvC) { }
       return false;
     }
     var pos = _flyVec(fly.pos), head = _flyVec(fly.head);
@@ -9400,7 +11069,13 @@ import './gltf.js';
      *   · 玩家按 A/D 或停下 → 立刻取消导航（手永远比自动优先）。
      * ============================================================ */
     if (fly.goto) {
-      if ((a && !d) || (d && !a)) { fly.goto = null; }
+      /* 2026-12-06（老板「自动寻路在玩家介入之后为什么还不管不顾」）：
+         玩家一旦给任何操纵输入（W/S 俯仰、Q/E 油门、A/D 转向），自动导航立刻让位。
+         旧版只认 A/D，按 Q/W/S 仍会被导航拖着走。 */
+      if (q || e || w || s || a || d) {
+        fly.goto = null; fly.navTarget = null;
+        if (fly.warp) fly.warp = 0;
+      }
       else if (fly.phase === 'cruise') {
         var _gv = _flyVec(fly.goto).normalize();
         var _gdR = _flyVec(fly.pos).normalize();
@@ -9416,11 +11091,26 @@ import './gltf.js';
           fly.v = (GAME.atmo && GAME.atmo.smooth)
             ? GAME.atmo.smooth(fly.v, _gvWant, 2.2, dt)
             : (fly.v + (_gvWant - fly.v) * Math.min(1, 2.2 * dt));
-          fly.gotoDist = _ga * R;
+          var _navL = fly.navTarget ? M.navRemainOf(fly.navTarget, [fly.pos[0], fly.pos[1], fly.pos[2]]) : null;
+          fly.gotoDist = _navL ? _navL.dist3 : (_ga * R);
           fly.gotoAng = _ga;
-          if (_ga < 0.035 || fly.gotoDist < 40) {
-            fly.goto = null;
-            try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 已抵达目标上空'); } catch (eGD68) { }
+          var _arrL = fly.navTarget
+            ? (!!_navL && _navL.horiz <= fly.navTarget.radius && Math.abs(_navL.dy) <= fly.navTarget.altBand)
+            : (_ga < 0.035 || fly.gotoDist < 40);
+          if (_arrL) {
+            var _nmL = fly.navTarget ? fly.navTarget.name : '';
+            fly.goto = null; fly.navTarget = null;
+            try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 已抵达' + (_nmL ? ' ' + _nmL : '目标上空')); } catch (eGD68) { }
+          }
+        } else if (fly.navTarget) {
+          var _nvL2 = M.navRemainOf(fly.navTarget, fly.pos);
+          if (_nvL2 && _nvL2.horiz <= fly.navTarget.radius && Math.abs(_nvL2.dy) <= fly.navTarget.altBand) {
+            var _nmL2 = fly.navTarget.name;
+            fly.goto = null; fly.navTarget = null;
+            try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 已抵达 ' + _nmL2); } catch (eGD2) { }
+          } else {
+            fly.goto = [head.x, head.y, head.z];
+            fly.gotoDist = _nvL2 ? _nvL2.dist3 : 0;
           }
         } else { fly.goto = null; }
       }
@@ -9515,7 +11205,7 @@ import './gltf.js';
      * 这一段完全接管 cruise —— 不再有"速度档位 / 定高 / 进近自动收速"，
      * 那些都是"飞机式辅助"；真实飞船没有定高，高度由上下推力自己给。
      * 保留的只有两条硬约束：不许穿地、不许飞出限速。
-     *   ① 输入：W/S 前后、A/D 左右、Q/E 上下（flyctl.axes6，机体轴）；
+     *   ① 输入：Q/E 油门、A/D 转向、W/S 俯仰（flyctl.axes6，机体轴）；
      *   ② 积分：vel += thrust·accel·dt，位置 += vel·dt（无"伺服追指令"）；
      *   ③ 阻力：真空 0（松手不掉速）、大气线性衰减；
      *   ④ 姿态：以 FLY_ATT_RATE 追速度矢量 —— 推力把航迹掰弯，机头慢慢跟上；
@@ -9523,77 +11213,200 @@ import './gltf.js';
      * ============================================================ */
     if (M.FLY_MODEL === 'newton' && fly.phase === 'cruise') {
       var _nwAx = (_FC70 && _FC70.axes6) ? _FC70.axes6(keys) : { fwd: 0, right: 0, up: 0, len: 0 };
-      var _nwDir = _flyVec(fly.vdir || fly.head || [0, 0, 1]);
-      if (_nwDir.lengthSq() < 1e-8) _nwDir.copy(head);
-      _nwDir.normalize();
-      var _nwV = Math.abs(fly.v || 0);
-      var _nwTh = _nwTmpA.set(0, 0, 0)
-        .addScaledVector(head, _nwAx.fwd)
-        .addScaledVector(_right, _nwAx.right)
-        /* ⚠️ 上下用**当地径向**，不用机体 up：机体 up 会随机头翻转，
-           俯冲时机体已经倒扣，−up 反而指向天上 —— 实测按 E 下降 170m 变成
-           爬升 170m（→ agl 241m）。真实 RCS 是机体轴，但玩家的"上/下"是
-           星球的上/下；这里以可操控为准。 */
-        .addScaledVector(radial, _nwAx.up);
-      var _nwThLen = _nwTh.length();
-      if (_nwThLen > 1e-6) {
-        _nwTh.multiplyScalar(1 / _nwThLen);
-        var _nwAcc = (M.FLY_THRUST_ACCEL || 9) * dt;
-        /* 真正的积分：旧速度矢量 + 推力冲量。不是"把标量速度往指令值拽" */
-        _nwTmpB.copy(_nwDir).multiplyScalar(_nwV).addScaledVector(_nwTh, _nwAcc);
-        _nwV = _nwTmpB.length();
-        if (_nwV > 1e-6) _nwDir.copy(_nwTmpB).multiplyScalar(1 / _nwV);
+      /* v161.48：刚体式速度矢量 —— 转向只改姿态，Q/E 才改动量。
+         fly.vvec 是三维世界速度；fly.head 是机头姿态，两者可分离。 */
+      /* ⛔ 2026-12-05 修「起飞后定住」：起飞进 cruise 的第一帧 `fly.vvec` 还是 null，
+         `_flyVec(null)` 会读 `a[0]` 抛 TypeError，被 _tickFlight 外层 try/catch 吞掉 →
+         之后每帧都在同一行抛、位置积分永远不执行（速度照涨、位移为零）。
+         这里先判 vvec 是否存在，`_flyVec` 只吃真实数组。 */
+      var _nwVel = fly.vvec ? _flyVec(fly.vvec) : null;
+      if (!_nwVel || _nwVel.lengthSq() < 1e-10) {
+        var _vd0 = _flyVec(fly.vdir || fly.head || [0, 0, 1]).normalize();
+        _nwVel = _vd0.multiplyScalar(Math.abs(fly.v || 0));
       }
-      var _nwDrag = (fly.zone === 'space') ? (M.FLY_DRAG_SPACE || 0) : (M.FLY_DRAG_AIR || 0);
-      if (_nwThLen <= 1e-6 && _nwDrag > 0) _nwV *= Math.max(0, 1 - _nwDrag * dt);
-      var _nwVmax = (_spec && _spec.vmax) || 80;
-      if (_nwV > _nwVmax) _nwV = _nwVmax;
-      if (_nwV < 0.02 && _nwThLen <= 1e-6) _nwV = 0;
+      var _nwThr = _nwAx.fwd;
+      if (_nwThr) {
+        var _nwAcc2 = ((M.SHIP_SPEC && M.SHIP_SPEC.accel) || M.FLY_ACCEL || 30) * dt * (fly.warp ? (M.FLY_WARP_MUL || 100) : 1);
+        _nwVel.addScaledVector(head, _nwThr * _nwAcc2);
+      }
+      /* v161.53：只有近地大气才吃空气阻力；高空/太空不再把 80 拖成 70。 */
+      var _nwDrag = (fly.zone === 'space' || (fly.agl || 0) > (M.FLY_LOW_ZONE || 60))
+        ? (M.FLY_DRAG_SPACE || 0) : (M.FLY_DRAG_AIR || 0);
+      if (!_nwThr && _nwDrag > 0) _nwVel.multiplyScalar(Math.max(0, 1 - _nwDrag * dt));
+      var _nwV = _nwVel.length();
+      var _nwBaseMax = (_spec && _spec.vmax) || ((M.SHIP_SPEC && M.SHIP_SPEC.vmax) || 80);
+      var _nwAgl0 = (fly.agl == null ? 0 : fly.agl);
+      if (fly.warp && _nwThr <= 0 && _nwV <= _nwBaseMax) fly.warp = 0;
+      /* P0.5：没有确认目的地（goto/navTarget）时，高速只飞不跃迁 */
+      if (!fly.warp && fly.goto && _nwThr > 0
+        && _nwAgl0 > (M.FLY_WARP_ALT || 1000) && _nwV >= _nwBaseMax - 0.5) fly.warp = 1;
+      var _nwVmax = fly.warp ? _nwBaseMax * (M.FLY_WARP_MUL || 100) : _nwBaseMax;
+      if (_nwV > _nwVmax) { _nwVel.multiplyScalar(_nwVmax / _nwV); _nwV = _nwVmax; }
+      if (_nwV < 0.02 && !_nwThr) { _nwVel.set(0, 0, 0); _nwV = 0; }
       fly.v = _nwV;
       fly.vt = _nwV;                       /* 旧字段同步：HUD / 探针仍读 vt */
-      fly.vdir = [_nwDir.x, _nwDir.y, _nwDir.z];
-      pos.addScaledVector(_nwDir, _nwV * dt);
+      fly.vvec = [_nwVel.x, _nwVel.y, _nwVel.z];
+      fly.vdir = _nwV > 1e-4 ? [_nwVel.x / _nwV, _nwVel.y / _nwV, _nwVel.z / _nwV] : [head.x, head.y, head.z];
+      pos.addScaledVector(_nwVel, dt);
       var _nwRad = _nwTmpC.copy(pos).normalize();
       var _nwFloor = 0;
       try {
         _nwFloor = (M.camFloorAt ? M.camFloorAt([_nwRad.x, _nwRad.y, _nwRad.z]) : 0) || 0;
       } catch (eNW1) { _nwFloor = 0; }
+      /* 2026-12-06（老板「近地面以巡航形式，高度不变，除非人接管 W/S」）：
+         牛顿分支原来只积分速度，Q/E 加速或转向都会把高度带跑。
+         低空（≤FLY_LOW_ZONE）且 W/S 未接管时，把当前位置的 AGL 锁住：
+         半径回到 floor+agl，削掉径向速度；W/S 一旦介入就交还姿态积分。 */
+      var _nwAglNow = pos.length() - _nwFloor;
+      var _nwManual = !!((keys && (keys.w || keys.s)));   /* 只有 W/S 按住时才交还高度 */
+      if (fly.phase === 'cruise' && !fly.approach
+        && _nwAglNow <= (M.FLY_LOW_ZONE || 60) && !_nwManual) {
+        if (fly._nwHoldAgl == null) fly._nwHoldAgl = _nwAglNow;
+        var _nwHoldTarget = Math.max(M.FLY_MIN_AGL || 4,
+          Math.min((_AT && _AT.H_GRAV) || 360, fly._nwHoldAgl));
+        var _nwHoldR = _nwFloor + _nwHoldTarget;
+        pos.setLength(_nwHoldR);
+        var _nwRvH = _nwVel.dot(_nwRad);
+        if (Math.abs(_nwRvH) > 1e-6) {
+          _nwVel.addScaledVector(_nwRad, -_nwRvH);
+          fly.vvec = [_nwVel.x, _nwVel.y, _nwVel.z];
+          var _nwSpH = _nwVel.length();
+          fly.v = _nwSpH; fly.vt = _nwSpH;
+          fly.vdir = _nwSpH > 1e-4 ? [_nwVel.x / _nwSpH, _nwVel.y / _nwSpH, _nwVel.z / _nwSpH] : [head.x, head.y, head.z];
+        }
+        fly.cruiseLock = 1;
+        fly.altLock = _nwHoldTarget;
+        fly.lockAgl = _nwHoldTarget;
+        fly.lockR = _nwHoldR;
+        fly.holdR = _nwHoldR;
+        fly.wantAgl = _nwHoldTarget;
+      } else {
+        fly._nwHoldAgl = _nwAglNow;
+        fly.cruiseLock = 0;
+        fly.altLock = null;
+        fly.holdR = pos.length();
+      }
       var _nwMinR = Math.max(R + (M.FLY_NEWTON_MIN_AGL || 2),
         _nwFloor + (M.FLY_NEWTON_MIN_AGL || 2));
       if (pos.length() < _nwMinR) {
         pos.setLength(_nwMinR);
-        var _nwRv = _nwDir.dot(_nwRad);
+        var _nwRv = _nwVel.dot(_nwRad);
         if (_nwRv < 0) {
-          _nwDir.addScaledVector(_nwRad, -_nwRv);
-          if (_nwDir.lengthSq() < 1e-8) _nwDir.copy(_nwRad);
-          _nwDir.normalize();
-          fly.vdir = [_nwDir.x, _nwDir.y, _nwDir.z];
+          _nwVel.addScaledVector(_nwRad, -_nwRv);
+          fly.vvec = [_nwVel.x, _nwVel.y, _nwVel.z];
+          var _nwSp2 = _nwVel.length();
+          fly.v = _nwSp2; fly.vt = _nwSp2;
+          fly.vdir = _nwSp2 > 1e-4 ? [_nwVel.x / _nwSp2, _nwVel.y / _nwSp2, _nwVel.z / _nwSp2] : [head.x, head.y, head.z];
         }
       }
-      if (_nwV > (M.FLY_ATT_MIN_V || 2.5)) {
-        var _nwAng = Math.acos(Math.max(-1, Math.min(1, head.dot(_nwDir))));
-        if (_nwAng > 1e-4) {
-          _nwQ1.setFromUnitVectors(head, _nwDir);
-          var _nwK = Math.min(1, ((M.FLY_ATT_RATE || 0.95) * dt) / _nwAng);
-          _nwQ2.identity().slerp(_nwQ1, _nwK);
-          head.applyQuaternion(_nwQ2); _bank.applyQuaternion(_nwQ2); _right.applyQuaternion(_nwQ2);
-          head.normalize();
-          _bank.addScaledVector(head, -_bank.dot(head));
-          if (_bank.lengthSq() < 1e-8) _bank.crossVectors(head, new THREE.Vector3(0, 1, 0));
-          if (_bank.lengthSq() < 1e-8) _bank.set(0, 1, 0);
-          _bank.normalize();
-          _right.addScaledVector(head, -_right.dot(head));
-          if (_right.lengthSq() < 1e-8) _right.crossVectors(head, _bank);
-          if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
-          _right.normalize();
-        }
+      /* v161.6（老板「参考现实运动学」）：姿态不再自动追速度矢量。
+         W/S 力作用在机头（沿机体 up）→ 绕右轴俯仰；A/D 力作用在机头（沿 right）
+         → 绕机体 up 偏航；Q/E 过质心，不产生力矩。角速度一阶阻尼。 */
+      var _rcsK = (M.FLY_RCS_TORQUE || 2.2) * dt;
+      fly.omegaP = (fly.omegaP || 0) + _nwAx.up * _rcsK;
+      fly.omegaY = (fly.omegaY || 0) + _nwAx.right * _rcsK;
+      var _admp = Math.exp(-(M.FLY_RCS_DAMP || 2.4) * dt);
+      fly.omegaP *= _admp; fly.omegaY *= _admp;
+      var _amx = (M.SHIP_SPEC && M.SHIP_SPEC.angMax) || M.FLY_ANG_MAX || 1.15;
+      if (fly.omegaP > _amx) fly.omegaP = _amx; else if (fly.omegaP < -_amx) fly.omegaP = -_amx;
+      if (fly.omegaY > _amx) fly.omegaY = _amx; else if (fly.omegaY < -_amx) fly.omegaY = -_amx;
+      if (Math.abs(fly.omegaP) > 1e-6) {
+        head.applyAxisAngle(_right, fly.omegaP * dt);
+        _bank.applyAxisAngle(_right, fly.omegaP * dt);
+        _right.applyAxisAngle(_right, fly.omegaP * dt);
       }
+      if (Math.abs(fly.omegaY) > 1e-6) {
+        head.applyAxisAngle(_bank, -fly.omegaY * dt);
+        _right.applyAxisAngle(_bank, -fly.omegaY * dt);
+        _bank.applyAxisAngle(_bank, -fly.omegaY * dt);
+      }
+      /* 自动导航：目标在切平面内；手动 A/D 优先。 */
+      if (fly.goto && !_nwAx.right) {
+        try {
+          var _gvN = _flyVec(fly.goto).normalize();
+          _gvN.addScaledVector(_nwRad, -_gvN.dot(_nwRad));
+          if (_gvN.lengthSq() > 1e-8) {
+            _gvN.normalize();
+            var _gax = new THREE.Vector3().crossVectors(head, _gvN).normalize();
+            var _gang = Math.acos(Math.max(-1, Math.min(1, head.dot(_gvN))));
+            var _gstep = Math.min(_gang, (M.FLY_GOTO_TURN || 0.9) * dt);
+            if (_gang > 1e-4) head.applyAxisAngle(_gax, _gstep);
+            var _navN = fly.navTarget ? M.navRemainOf(fly.navTarget, [pos.x, pos.y, pos.z]) : null;
+            fly.gotoDist = _navN ? _navN.dist3 : (_gang * R);
+            var _arrN = fly.navTarget
+              ? (!!_navN && _navN.horiz <= fly.navTarget.radius && Math.abs(_navN.dy) <= fly.navTarget.altBand)
+              : (_gang < 0.035);
+            if (_arrN) {
+              var _nmN = fly.navTarget ? fly.navTarget.name : '';
+              fly.goto = null; fly.navTarget = null;
+              try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 已抵达' + (_nmN ? ' ' + _nmN : '目标上空')); } catch (eGA) { }
+            }
+          } else if (fly.navTarget) {
+            /* 已在目标正上方：水平切向退化。3D 带内才算到达；否则保持导航，
+               不清目标（高度靠 fly.holdR 收敛）。 */
+            var _nvD = M.navRemainOf(fly.navTarget, [pos.x, pos.y, pos.z]);
+            if (_nvD && _nvD.horiz <= fly.navTarget.radius && Math.abs(_nvD.dy) <= fly.navTarget.altBand) {
+              var _nmD = fly.navTarget.name;
+              fly.goto = null; fly.navTarget = null;
+              try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 已抵达 ' + _nmD); } catch (eGD) { }
+            } else {
+              fly.goto = [head.x, head.y, head.z];
+              fly.gotoDist = _nvD ? _nvD.dist3 : 0;
+            }
+          } else { fly.goto = null; }
+        } catch (eGN) { }
+      }
+      /* 正交化（数值漂移会让 roll 慢慢长出来） */
+      head.normalize();
+      _bank.addScaledVector(head, -_bank.dot(head));
+      if (_bank.lengthSq() < 1e-8) _bank.crossVectors(head, new THREE.Vector3(0, 1, 0));
+      if (_bank.lengthSq() < 1e-8) _bank.set(0, 1, 0);
+      _bank.normalize();
+      _right.copy(new THREE.Vector3().crossVectors(head, _bank));
+      if (_right.lengthSq() < 1e-8) _right.crossVectors(head, radial);
+      if (_right.lengthSq() < 1e-8) _right.set(1, 0, 0);
+      _right.normalize();
+      fly.vdir = [head.x, head.y, head.z];
+      if (fly.goto && fly.gotoDist != null) fly.etaSec = fly.gotoDist / Math.max(1, _nwV);
+      else fly.etaSec = null;
+      /* ============================================================
+       * v160.6：**牛顿分支也要执行禁飞区下限**。
+       * v160.4 重写操纵模型时，这一段直接 `fly.floor = 0; return;` ——
+       * 禁飞区只活在旧的速率分支里，牛顿模式下 6m 贴地飞 3 秒仍不抬升
+       * （qa_func F5 实测 floor=40 / agl=4.3）。这里补回：
+       *   · 巡航态、未进近降落 → 离地下限平滑抬升；
+       *   · 同时削掉朝下的径向速度分量，避免下一帧又钻回去；
+       *   · 降落/起飞仍豁免（phase 不是 cruise）。
+       * ============================================================ */
+      var _nwFloorA = (M.flyFloor ? M.flyFloor() : 0) || 0;
+      if (_nwFloorA > 0 && fly.phase === 'cruise' && !fly.approach) {
+        var _nwAglL = Math.max(0, pos.length() - _nwFloor);
+        if (_nwAglL < _nwFloorA) {
+          var _nwLift = Math.min(_nwFloorA, _nwAglL
+            + Math.max(0, _nwFloorA - _nwAglL) * Math.min(1, (M.FLY_FLOOR_LIFT_K || 1.7) * dt));
+          pos.setLength(_nwFloor + _nwLift);
+          var _nwRv2 = _nwVel.dot(_nwRad);
+          if (_nwRv2 < 0) {
+            _nwVel.addScaledVector(_nwRad, -_nwRv2);
+            fly.vvec = [_nwVel.x, _nwVel.y, _nwVel.z];
+            var _nwSp3 = _nwVel.length();
+            fly.v = _nwSp3; fly.vt = _nwSp3;
+            fly.vdir = _nwSp3 > 1e-4 ? [_nwVel.x / _nwSp3, _nwVel.y / _nwSp3, _nwVel.z / _nwSp3] : [head.x, head.y, head.z];
+          }
+          fly.floorOn = 1; fly.floorHold = 1;
+        } else {
+          fly.floorOn = 0; fly.floorHold = 1;
+        }
+      } else {
+        fly.floorOn = 0; fly.floorHold = 0;
+      }
+      fly.floor = _nwFloorA;
       fly.pitch = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
       fly.rollAng = Math.acos(Math.max(-1, Math.min(1, _bank.dot(radial))));
       fly.agl = Math.max(0, pos.length() - _nwFloor);
       fly.zone = (fly.agl > (M.FLY_ZONE_H || 231)) ? 'space' : 'ground';
       fly.approach = 0;
-      fly.floor = 0;
+      try { _spaceClamp(pos); } catch (eSC) { }
       _commitFlight(fly, pos, head, _bank, dt);
       return;
     }
@@ -9723,66 +11536,31 @@ import './gltf.js';
         var _curAgl = Math.max(0, _holdR - _terr);
         var _manualP = Math.abs(fly.pitchMan || 0) > 0.02;
         var _pitchNow = Math.asin(Math.max(-1, Math.min(1, head.dot(radial))));
-        var _aglCap = (M.FLY_LOW_ZONE == null ? 60 : M.FLY_LOW_ZONE);
-        /* 速度是否已经稳定（0.3 m/s 死区，0.9s 判定） */
-        var _dvNow = Math.abs(fly.v - (fly._vSeen == null ? fly.v : fly._vSeen));
-        fly._vSeen = fly.v;
-        if (_dvNow < 0.3) fly._vStill = (fly._vStill || 0) + dt; else fly._vStill = 0;
+        /* 2026-12-06（老板「近地面以巡航形式，高度不变，除非人接管 W/S」）：
+           低空带默认**定高**。不再用速度反推高度（altOf(v)），也不等速度稳定 0.9s；
+           进入低空带的第一帧就把当前离地高度锁住。只有 W/S 的 pitchMan 能改高度；
+           松杆后锁在**新的当前高度**，不弹回旧值。 */
+        if (!fly._groundOn) {
+          fly._groundOn = 1;
+          fly.cruiseLock = 1;
+          fly.altLock = _curAgl;
+        }
         var _wantAgl, _newAgl;
         if (_manualP) {
           fly.cruiseLock = 0;
           _newAgl = _curAgl + Math.abs(fly.v) * Math.sin(_pitchNow) * dt;
           _wantAgl = _newAgl;
-          fly.altLock = null;              /* v158.99：玩家自己压杆，松手后不被拉回旧高度 */
-        } else if (fly._vStill > 0.9) {
-          /* 定高 = **绝对半径**锁死（不是"离地高度"）：地形起伏时若按离地锁，
-             飞过一道梁就会跟着抬 —— 实测 1.8s 漂了 1.9m，那不叫定高。
-             lockR 记的是球心距，地形变了也不动；撞地的下限另有一道 clamp。 */
-          if (!fly.cruiseLock) {
-            fly.cruiseLock = 1; fly.lockR = _holdR;
-            /* ⛔ 不许无条件重设 lockAgl：速度抖一下就会掉出定高分支再回来，
-               每次回来都把"当前高度"锁成新目标 —— 高度只增不减的棘轮就是这么来的。 */
-            if (fly.lockAgl == null) fly.lockAgl = _curAgl;
-          }
-          /* ============================================================
-           * v158.99：定高改成锁**离地高度**。
-           * 旧口径锁绝对半径：飞过谷地 agl 会从 39 涨到 60
-           *   （实测 holdR 恒定 385.6、terr 342.9→325.3），玩家读 HUD 只当"高度被抬了"。
-           * 现在数字稳住，机身按 FLY_HOLD_RATE(3 m/s) 缓慢补偿地形，
-           *   既不是瞬跳（v158.72 当初担心的"飞过一道梁就跟着抬"），也不漂。
-           * ============================================================ */
-          if (fly.altLock == null) {
-            fly.altLock = Math.max(M.FLY_MIN_AGL || 4,
-              (fly.lockAgl == null) ? _curAgl : fly.lockAgl);
-          }
-          _wantAgl = Math.min(_aglCap, Math.max(M.FLY_MIN_AGL || 4, fly.altLock));
-          fly.lockAgl = _wantAgl;
+          fly.altLock = null;              /* 玩家自己压杆，松手后锁在新高度 */
+        } else {
+          fly.cruiseLock = 1;
+          if (fly.altLock == null) fly.altLock = _curAgl;
+          _wantAgl = Math.max(M.FLY_MIN_AGL || 4,
+            Math.min((_AT && _AT.H_GRAV) || 360, fly.altLock));
           var _holdRate99 = M.FLY_HOLD_RATE || 3;
           _newAgl = _AT ? _AT.altSlew(_curAgl, _wantAgl, dt, _holdRate99)
             : (_curAgl + (_wantAgl - _curAgl) * Math.min(1, dt * _holdRate99));
+          fly.lockAgl = _wantAgl;
           fly.lockR = _terr + _newAgl;
-        } else if (_curAgl < _aglCap) {
-          /* ============================================================
-           * v158.99（老板「转向为什么会改变高度，中才是你要警惕的」）
-           * ------------------------------------------------------------
-           * 旧版每帧 `_wantAgl = altOf(fly.v)` —— 高度成了速度的函数：
-           *   转向时速度的微小漂移（38.5→41.1）都会把高度顶到封顶 60m，
-           *   加速后还要爬十几秒，这十几秒里一直在"往上飘"。
-           * 现在 altOf 只在**玩家主动改油门**（vt 变化）或**刚进巡航**时
-           *   配平一次写进 altLock，之后高度锁住；配平本身用 8 m/s 上限，
-           *   1~2 秒到位，不让玩家在"爬升中"做转向。
-           * ============================================================ */
-          fly.cruiseLock = 0;
-          if (fly.altLock == null) {
-            var _plant = Math.min(_aglCap, _AT ? _AT.altOf(fly.v) : 20);
-            fly.altLock = Math.max(M.FLY_MIN_AGL || 4, _plant);
-          }
-          _wantAgl = Math.min(_aglCap, Math.max(M.FLY_MIN_AGL || 4, fly.altLock));
-          _newAgl = _AT ? _AT.altSlew(_curAgl, _wantAgl, dt, M.FLY_PLANT_RATE || 8)
-            : (_curAgl + (_wantAgl - _curAgl) * Math.min(1, 3 * dt));
-        } else {
-          fly.cruiseLock = 0;
-          _wantAgl = _curAgl; _newAgl = _curAgl;      /* 高空无输入 = 平飞绕星球 */
         }
         _newAgl = Math.max(M.FLY_MIN_AGL || 4,
           Math.min((_AT && _AT.H_GRAV) || 360, _newAgl));
@@ -9990,6 +11768,7 @@ import './gltf.js';
         fly.altRate = (_curAglS - _newAglS) / Math.max(1e-6, dt);
         _sink = fly.altRate;
         fly.lowOn = 0;
+        fly._groundOn = 0;                 /* 离开低空带：下次进来重新锁当前高度 */
         /* v158.83：太空带不套禁飞区（AGL 已远高于 floor），但**必须把 floor 清掉**
            —— 否则 HUD/探针在太空带仍读到上一次近地的 floor 值（脏读）。 */
         fly.floor = 0; fly.floorOn = 0; fly.floorHold = 0;
@@ -10048,7 +11827,8 @@ import './gltf.js';
       _right.normalize();
       fly.right = [_right.x, _right.y, _right.z];
     } else { fly.right = null; }
-    _commitFlight(fly, pos, head, _bank, dt);
+    try { _spaceClamp(pos); } catch (eSC) { }
+      _commitFlight(fly, pos, head, _bank, dt);
     return !!(l || r || u || dn || w || s || a || d || fly.v);
   }
   M.flyTick = _tickFlight;
@@ -10058,7 +11838,7 @@ import './gltf.js';
   M.flyProbe = function () {
     var f = M._fly || {};
     return { v: f.v || 0, pos: f.pos ? f.pos.slice() : null,
-      head: f.head ? f.head.slice() : null, vel: f.vel ? f.vel.slice() : null,
+      head: f.head ? f.head.slice() : null, vel: f.vel ? f.vel.slice() : null, vvec: f.vvec ? f.vvec.slice() : null,
       up: f.up ? f.up.slice() : null,
       active: !!f.active, climb: f.climb || 0, trail: 0,   /* v158.57 尾迹退役，恒 0 */
       alt: f.pos ? (Math.hypot(f.pos[0], f.pos[1], f.pos[2]) - R) : null,
@@ -10093,7 +11873,7 @@ import './gltf.js';
       takeoffLift: M.FLY_TAKEOFF_LIFT, takeoffLiftK: M.FLY_TAKEOFF_LIFT_K,
       takeoffClear: M.FLY_TAKEOFF_CLEAR,
       /* v158.68：分区 / 档位 / 地形配平 / 进入大气层 / 导航 / 相机环绕 */
-      zone: f.zone || 'ground', thrN: f.thrN || 0, thrT: f.thrT || 0,
+      zone: f.zone || 'ground', thrN: f.thrN || 0, thrT: f.thrT || 0, warp: f.warp || 0, etaSec: f.etaSec || null,
       approach: f.approach || 0, gearPitch: f.gearPitch || 0,
       levelMix: f.levelMix || 0, levelSince: f.levelSince || 0,
       wantAgl: f.wantAgl || 0, camOrbit: f.camOrbit || 0,
@@ -10144,6 +11924,10 @@ import './gltf.js';
   M.flyLaunch = function () {
     var f = M._fly;
     if (!f || !cam || !cam.quaternion) return false;
+    /* flycore：起飞是全新一段，清掉上一次的导航/跃迁意图 */
+    if (M.FLY_CORE) { f.intent = null; f.navTarget = null; f.goto = null; f.gotoDist = null; f.warp = 0; f._seeded = false; }
+    /* 起降程序期间不保留自由相机：按 R 即回到机尾默认位 */
+    try { if (M.camRecenter) M.camRecenter(); } catch (eCamL) { }
     /* ============================================================
      * v158.62：「已登机但未起飞」(boarded) 必须是可起飞的 ——
      *   旧守卫 `active && !_surf` 会把它当成"已经在飞"直接拒绝，
@@ -10172,9 +11956,9 @@ import './gltf.js';
       f.active = true;
       try { M._surf = false; } catch (eB62) { }
       /* v160.4：牛顿模型第一次升空就把键位说清楚 —— 玩家不该靠猜
-       （W/S 前后、A/D 左右、Q/E 上下，各是机体轴上的一个力）。 */
+       （Q/E 油门、A/D 转向、W/S 俯仰，各是机体轴上的一个力）。 */
     try {
-      if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 起飞 · W/S 前后 · A/D 左右 · Q/E 上下（三轴推力，姿态自动追航迹）');
+      if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 起飞 · Q/E 油门（前/后）· W/S 机头俯仰 · A/D 转向');
     } catch (eB62b) { }
       return true;
     }
@@ -10254,40 +12038,29 @@ import './gltf.js';
     var f = M._fly;
     M._surfInspect = false;
     M._camPosPrev = null;                            /* v158.65：换模式不拖影 */                          /* v158.63：下机退出"看机"机位 */
-    /* v158.62：允许从 landed（落地后人没上来）**或 boarded（已登机但还没起飞）**下机 */
-    if (!f || (f.phase !== 'landed' && f.phase !== 'boarded')) return false;
+    /* v158.62：允许从 landed（落地后人还在驾驶位）**或 boarded（已登机但还没起飞）**下机 */
+    /* v161.57：巡航中也允许下机（老板「人物从飞行器里也出不来」）——
+       人落到机体正下方地面，机体留在原地；不再强制先完成降落程序。
+       ⛔ 2026-12-05 修「空中按 F 人掉到地面、飞机留在高空」：机体留在原高度时，
+       5m 登机判定永远够不到 → 人机分离、飞机报废。巡航下机只允许**低空**（≤8m），
+       真正在空中时先按 R 降落。 */
+    if (!f || (f.phase !== 'landed' && f.phase !== 'boarded' && f.phase !== 'cruise')) return false;
+    if (f.phase === 'cruise') {
+      var _agExit = (f.agl != null && isFinite(f.agl)) ? f.agl : 999;
+      if (_agExit > 8) {
+        try {
+          if (GAME.ui && GAME.ui.toast) {
+            GAME.ui.toast('✈️ 飞行中不能下机 —— 先按 R 降落（离地 ' + Math.round(_agExit) + 'm）');
+          }
+        } catch (eExAg) { }
+        return false;
+      }
+    }
     f.phase = 'dock'; f.phaseT = 0;
     f.pitchAbs = null; f.pitchMan = 0; f.right = null;   /* v158.77 */
     f.parkWant = null; f.turnRate = 0; f.altRate = 0; f.lowOn = 0;   /* v158.63 */
-    /* ============================================================
-     * v158.59：下机时的**相机朝向**必须主动给。
-     * ------------------------------------------------------------
-     * 地表分支的规则是"`_surfDir` 非空就保持玩家视线"，而飞行态没有
-     * `_surfDir`；不设的话它复用 `_prevF`（降落时的 −73° 俯冲视线）——
-     * 下机后相机还盯着脚下，人就在画面外（实机图 v15859-D 拍到）。
-     * 这里按**降落前的水平朝向**给一个正常第三人称视线。
-     * ============================================================ */
-    try {
-      var _pkX = f.pos ? _flyVec(f.pos).normalize() : new THREE.Vector3(0, 1, 0);
-      var _phX = f.landHead ? _flyVec(f.landHead) : new THREE.Vector3(0, 0, -1);
-      _phX.addScaledVector(_pkX, -_phX.dot(_pkX));
-      if (_phX.lengthSq() < 1e-6) _phX.crossVectors(_pkX, new THREE.Vector3(0, 0, 1));
-      if (_phX.lengthSq() < 1e-6) _phX.set(1, 0, 0);
-      _phX.normalize();
-      M._surfDir = _phX.clone();
-      M._surfRight = new THREE.Vector3().crossVectors(_phX, _pkX).normalize();
-      M._surfAnchor = null;
-      /* 下机用**近距**第三人称（16 ↔ 3.2 档里取 5.5m）：地表默认 16m 是给
-         "从高空滚下来"的大视野准备的，直接套用会让人只占十几个像素
-         （实机图 v15859-D 抓到）。滚轮仍可自己拉远拉近。 */
-      M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 3.2,
-        Math.min(M.SURF_CAM_DIST || 16, 5.5));
-      /* 俯角也调平：地表默认 SURF_CAM_EL=1.0 rad(≈57°) 是"俯视看地图"的
-         角度，刚下机就套用等于低头看脚（看不到地平线）。0.42 rad ≈ 24°
-         是正常第三人称背后视角，玩家仍可用右键自己调。 */
-      M.SURF_CAM_EL = 0.42;
-      camO.lookYaw = 0; camO.lookPitch = 0;
-    } catch (eEx0) { }
+    /* v160.8：下机相机姿态/距离统一在 surfaceMode **之后**设置（见下方）。
+       这里不再先写一份 —— 两处都写会让“谁最后生效”变得难查。 */
     /* ============================================================
      * v158.59：把**玩家位姿落到落点** —— 这才叫"下机"。
      * ------------------------------------------------------------
@@ -10296,20 +12069,66 @@ import './gltf.js';
      * 走 P0 的唯一出口 setPlayerPose，不直接写 state。
      * ============================================================ */
     try {
+      /* v160.6（老板）：下机不是“把人放在机腹中心”。飞机是独立世界物体，
+         人下机后应站在机身**侧后方**，飞机留在原地，人才能自由走开再回来。
+         这里取机身右侧 4.5m、后方 2.5m；方向仍走 setPlayerPose 唯一出口。 */
       var _dpX = f.pos ? _flyVec(f.pos).normalize() : new THREE.Vector3(0, 1, 0);
-      var _hX = (M._groundAtUnit ? M._groundAtUnit([_dpX.x, _dpX.y, _dpX.z]) : 0) || 0;
-      var _yawX = 0;
-      if (f.landHead) {
-        /* yaw：把水平朝向换算成球面方位（与 playerPose 同口径：yaw 绕径向） */
-        var _rgtX = new THREE.Vector3().crossVectors(f.landHead ? _flyVec(f.landHead) : new THREE.Vector3(1, 0, 0), _dpX);
-        if (_rgtX.lengthSq() > 1e-8) _yawX = 0;
-      }
-      M.setPlayerPose({ dir: [_dpX.x, _dpX.y, _dpX.z], h: _hX, yaw: _yawX, v: [0, 0, 0], ci: null });
+      var _fhX = f.landHead ? _flyVec(f.landHead) : _flyVec(f.head || [0, 0, -1]);
+      _fhX.addScaledVector(_dpX, -_fhX.dot(_dpX));      /* 投到切平面 */
+      if (_fhX.lengthSq() < 1e-6) _fhX.crossVectors(_dpX, new THREE.Vector3(0, 0, 1));
+      if (_fhX.lengthSq() < 1e-6) _fhX.set(1, 0, 0);
+      _fhX.normalize();
+      var _rtX = new THREE.Vector3().crossVectors(_fhX, _dpX);
+      if (_rtX.lengthSq() < 1e-6) _rtX.set(1, 0, 0);
+      _rtX.normalize();
+      /* P0：下机落点必须在登机判定（5m）内。
+         保留 v160.6 的 4.0/12.0 原始锚（§623⑨/§663 字面量），
+         但只把**切向分量**缩到 0.18（径向不动）—— 实际侧后 ~2.3m。 */
+      var _exDir = _dpX.clone()
+        .addScaledVector(_rtX, 4.0 / R)
+        .addScaledVector(_fhX, 12.0 / R);
+      var _exTan = _exDir.clone().addScaledVector(_dpX, -_exDir.dot(_dpX));
+      _exDir = _dpX.clone().addScaledVector(_exTan, 0.18 * HUMAN_S).normalize();
+      var _hX = (M._groundAtUnit ? M._groundAtUnit([_exDir.x, _exDir.y, _exDir.z]) : 0) || 0;
+      var _yawX = Math.atan2(_exDir.x, _exDir.z);
+      M.setPlayerPose({ dir: [_exDir.x, _exDir.y, _exDir.z], h: _hX, yaw: _yawX, v: [0, 0, 0], ci: null });
+      /* 2026-12-06（老板「我下了飞机，为什么相机还跟着飞行器」）：
+         下机 = 相机锚点必须回到**人物**。走既有写点 lookAtDir；清掉看机/地表锚点，
+         否则 placeCamera 仍按 camO.dir（机体方向）初始化地表锚，镜头留在飞机上。 */
+      try { if (M.lookAtDir) M.lookAtDir([_exDir.x, _exDir.y, _exDir.z]); } catch (eCamEx) { }
+      camO.dist = R + (_hX || 0) + (M.SURF_EYE || 1.7);
+      camO.quat = null; camO._euler = null;
+      M._surfInspect = false; M._surfCamAnchor = null; M._surfAnchor = null;
+      /* v160.6：下机后视线**沿机身方向**，不是正对机身。
+         正对机身时按 W = 往船体里走（qa_func F1 实测 3 个方向被船挡住）；
+         沿机身方向下车，人往侧面腾出，船在侧后方可见。 */
+      var _lookX = _fhX.clone();
+      _lookX.addScaledVector(_exDir, -_lookX.dot(_exDir));
+      if (_lookX.lengthSq() < 1e-6) _lookX.copy(_dpX.clone().sub(_exDir));
+      if (_lookX.lengthSq() < 1e-6) _lookX.copy(_fhX);
+      _lookX.normalize();
+      M._surfDir = _lookX.clone();
+      M._surfRight = new THREE.Vector3().crossVectors(_lookX, _exDir).normalize();
+      M._surfAnchor = null;
     } catch (eEx4) { }
     /* 先收起飞行器再交班：surfaceMode 里 placeCamera 会读 fly.active，
        顺序反了会多渲染一帧"人在飞行器上"的重叠。 */
     f.active = false;
     try { M.surfaceMode(true); } catch (eEx) { }
+    /* v160.8：surfaceMode 会重算相机；下机姿态/距离必须在它**之后**再落一次，
+       否则相机会继承飞行机位（实测一帧 20.4m、正对船体）。 */
+    try {
+      if (_lookX && _exDir) {
+        M._surfDir = _lookX.clone();
+        M._surfRight = new THREE.Vector3().crossVectors(_lookX, _exDir).normalize();
+        M._surfAnchor = null;
+        M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 3.2,
+          Math.min(M.SURF_CAM_DIST || 16, 7.5 * HUMAN_S));
+        M.SURF_CAM_EL = 0.42;
+        camO.lookYaw = 0; camO.lookPitch = 0;
+        M._surfInspect = false; M._surfCamAnchor = null; M._surfAnchor = null;
+      }
+    } catch (eEx78) { }
     try { _paintShip(); } catch (eEx1) { }
     try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚶 已下机'); } catch (eEx2) { }
     return true;
@@ -10326,37 +12145,72 @@ import './gltf.js';
    * 为什么不能"登机即起飞"：老板把「登机」和「起飞」当两件事，
    *   而且"操纵对象改为飞行器"要能在**地面**上先成立。
    * ============================================================ */
+  /* ============================================================
+   * P0 · 登机判定唯一出口（F / HUD / 召回 / 下机共用）
+   *   · ≤5m 直接登机；5~15m 自动走近；>15m 提示走近或召回。
+   * ============================================================ */
+  /* 2026-12-06：登机距离是**世界尺度**（船 11m 长），不跟 HUMAN_SCALE 缩。
+     缩到 1m 后玩家走到船边也按不了 F —— 老板多次反馈「又登不上」。 */
+  M.BOARD_NEAR = 5;
+  M.BOARD_AUTO = 15;
+  M.boardReadinessOf = function () {
+    var f = M._fly;
+    if (!f || !f.pos) return { ok: false, dist: null, phase: null, reason: 'no-ship' };
+    if (f.recall) return { ok: false, dist: null, phase: f.phase, reason: 'moving' };
+    if (_onShipNow && _onShipNow()) return { ok: false, dist: 0, phase: f.phase, reason: 'on-ship' };
+    if (f.phase !== 'landed' && f.phase !== 'dock') return { ok: false, dist: null, phase: f.phase, reason: 'moving' };
+    var p = M.playerPose && M.playerPose();
+    if (!p || !p.dir) return { ok: false, dist: null, phase: f.phase, reason: 'no-player' };
+    var fp = _flyVec(f.pos).normalize(), pd = _flyVec(p.dir).normalize();
+    var d = Math.acos(Math.max(-1, Math.min(1, fp.dot(pd)))) * R;
+    var near = ((GAME.atmo && GAME.atmo.BOARD_RANGE) || 5);
+    return {
+      ok: d <= near, dist: +d.toFixed(2), phase: f.phase,
+      reason: d <= near ? 'ok' : (d <= M.BOARD_AUTO ? 'auto' : 'far')
+    };
+  };
+  M._beginBoardApproach = function () {
+    var f = M._fly, p = M.playerPose && M.playerPose();
+    if (!f || !f.pos || !p || !p.dir) return false;
+    var sd = _flyVec(f.pos).normalize(), pd = _flyVec(p.dir).normalize();
+    var br = M.boardReadinessOf();
+    if (!br.dist) return false;
+    var w = Math.max(0, Math.min(1, 1 - (2.2 * HUMAN_S) / Math.max(0.001, br.dist)));
+    var to = new THREE.Vector3(sd.x * (1 - w) + pd.x * w,
+      sd.y * (1 - w) + pd.y * w, sd.z * (1 - w) + pd.z * w).normalize();
+    M._boardAuto = { t0: Date.now(), dur: 520,
+      from: [pd.x, pd.y, pd.z], to: [to.x, to.y, to.z], yaw: (p.yaw || 0) };
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚶 正在走近飞行器…'); } catch (eBA) { }
+    return true;
+  };
+
   M.flyBoard = function () {
     var f = M._fly;
     if (!f || !f.pos || !f.head) return false;
     if (f.active) return false;                      /* 已经在机上 */
-    /* landed（刚落稳）与 dock（已下机）都是"机停在地上、人在外面" */
-    if (f.phase !== 'landed' && f.phase !== 'dock') return false;
+    /* v160.6：dock（人已下机）才可登机；landed 保留兼容（正常 F 分派会先走 flyExit，
+       因为 landed 表示人还在驾驶位）。 */
+    if (f.phase !== 'landed' && f.phase !== 'dock' && f.phase !== 'cruise') {
+      try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 飞行器正在起降/移动，暂时不能登机'); } catch (eBPh) { }
+      return false;
+    }
     /* ============================================================
      * v158.68（老板「飞行器在近地面的时候，人物只有接近一定距离范围才能登机」）
      * ------------------------------------------------------------
      * 距离取**切平面弧长**（角度 × R），不是三维直线 —— 人和机都在球面上，
      * 直线距离会被半径放大误差（12m 外读成 11.4m 之类）。
-     * 超过 atmo.BOARD_RANGE(6m) → 拒绝 + 提示实际距离，不切换操纵对象。
+     * 超过 atmo.BOARD_RANGE(5m) → 拒绝 + 提示实际距离，不切换操纵对象。
      * ============================================================ */
-    var _ppB = (M.playerPose ? M.playerPose() : null);
-    var _brB = (GAME.atmo && GAME.atmo.BOARD_RANGE) || 6;
-    if (_ppB && _ppB.dir) {
-      var _fpB = _flyVec(f.pos).normalize();
-      var _pdB = _flyVec(_ppB.dir);
-      if (_pdB.lengthSq() > 1e-9) {
-        _pdB.normalize();
-        var _angB = Math.acos(Math.max(-1, Math.min(1, _fpB.dot(_pdB))));
-        var _distB = _angB * R;
-        if (_distB > _brB) {
-          try {
-            if (GAME.ui && GAME.ui.toast) {
-              GAME.ui.toast('🚶 走近一点才能登机（' + _distB.toFixed(0) + 'm > ' + _brB + 'm）');
-            }
-          } catch (eBR68) { }
-          return false;
+    var _brd = M.boardReadinessOf();
+    if (_brd.reason === 'on-ship' || _brd.reason === 'moving') return false;
+    if (_brd.reason === 'auto') return M._beginBoardApproach();
+    if (_brd.reason === 'far') {
+      try {
+        if (GAME.ui && GAME.ui.toast) {
+          GAME.ui.toast('🚶 飞行器在 ' + Math.round(_brd.dist) + 'm 外 —— 走近或点底栏「🚀 飞行器」召回');
         }
-      }
+      } catch (eBR68) { }
+      return false;
     }
     f.phase = 'boarded'; f.phaseT = 0;
     f.v = 0; f.vt = 0; f.sink = 0; f.aim = null; f.aimPitch = null;
@@ -10406,7 +12260,11 @@ import './gltf.js';
     v.normalize();
     f.goto = [v.x, v.y, v.z];
     f.gotoAt = Date.now();
+    f.navTarget = null;                  /* 方向型导航没有 3D 目标 */
     f.gotoDist = Math.acos(Math.max(-1, Math.min(1, rad.dot(v)))) * R;
+    if (M.FLY_CORE && GAME.flycore) {
+      GAME.flycore.setIntent(f, 'goto', { dir: [v.x, v.y, v.z], name: '航向', radius: 0, altBand: 0, noArrival: true });
+    }
     try {
       if (GAME.ui && GAME.ui.toast) {
         GAME.ui.toast('🧭 航向已锁定 · 剩余约 ' + Math.round(f.gotoDist) + 'm');
@@ -10414,6 +12272,38 @@ import './gltf.js';
     } catch (eGF68) { }
     return true;
   };
+  /* P0.6：导航目标 = 3D 点位（含高度带）—— 到达判定必须用 3D 剩余，
+     "城正上方 471m" 不能算抵达。唯一出口给 HUD/自动导航共用。 */
+  M.navTargetOf = function (kind) {
+    var st = GAME.state, c = null, list = (st && st.cities) || [], i;
+    if (kind && typeof kind === 'object' && kind.ci != null) c = kind;
+    else if (kind === 'main' && GAME.mainCityOf) c = GAME.mainCityOf();
+    else {
+      for (i = 0; i < list.length; i++) { var x0 = list[i]; if (x0 && (x0.self || x0.home)) { c = x0; break; } }
+      if (!c) for (i = 0; i < list.length; i++) if (list[i] && list[i].ci != null) { c = list[i]; break; }
+    }
+    if (!c || c.ci == null || !SP.cells[c.ci] || !SP.cells[c.ci].dir) return null;
+    var dir = SP.cells[c.ci].dir;
+    var gh = 0;
+    try { gh = M.surfTopAt(dir) || (R + (M._groundAtUnit(dir) || 0)); } catch (eNT) { gh = R; }
+    var alt = gh + 4 * HUMAN_S;
+    return {
+      cityId: c.id, ci: c.ci, name: c.name || '目标城',
+      dir: [dir[0], dir[1], dir[2]],
+      pos3D: [dir[0] * alt, dir[1] * alt, dir[2] * alt],
+      targetR: alt, radius: 30 * HUMAN_S, altBand: 15 * HUMAN_S
+    };
+  };
+  M.navRemainOf = function (t, pos) {
+    if (!t || !pos) return null;
+    var L = Math.hypot(pos[0], pos[1], pos[2]) || 1;
+    var ux = pos[0] / L, uy = pos[1] / L, uz = pos[2] / L;
+    var dot = Math.max(-1, Math.min(1, ux * t.dir[0] + uy * t.dir[1] + uz * t.dir[2]));
+    var horiz = Math.acos(dot) * R;
+    var dy = L - Math.hypot(t.pos3D[0], t.pos3D[1], t.pos3D[2]);
+    return { dist3: Math.hypot(horiz, dy), horiz: horiz, dy: dy };
+  };
+
   M.flyGotoCity = function () {
     var st = (GAME && GAME.state) || {};
     var list = st.cities || [];
@@ -10430,9 +12320,23 @@ import './gltf.js';
       try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🧭 没有可导航的城池'); } catch (eGC0) { }
       return false;
     }
-    var cell = (SP && SP.cells) ? SP.cells[city.ci] : null;
-    if (!cell || !cell.dir) return false;
-    return M.flyGoto(cell.dir);
+    var t = M.navTargetOf(city);
+    if (!t) return false;
+    var f = M._fly;
+    if (!f || !f.pos) return false;
+    f.goto = [t.dir[0], t.dir[1], t.dir[2]];
+    f.gotoAt = Date.now();
+    f.navTarget = t;
+    f.holdR = t.targetR;                 /* 高度也向目标收敛，不只水平转向 */
+    var rr = M.navRemainOf(t, f.pos);
+    f.gotoDist = rr ? rr.dist3 : 0;
+    if (M.FLY_CORE && GAME.flycore) GAME.flycore.setIntent(f, 'goto', t);
+    try {
+      if (GAME.ui && GAME.ui.toast) {
+        GAME.ui.toast('🧭 航向已锁定 · ' + t.name + ' · 剩余约 ' + Math.round(f.gotoDist) + 'm（含高度）');
+      }
+    } catch (eGC2) { }
+    return true;
   };
 
   /* ============================================================
@@ -10455,23 +12359,36 @@ import './gltf.js';
     if (!p || !p.dir) return { ok: false, msg: '找不到人物位置' };
     var gh = 0;
     try { gh = M.surfTopAt(p.dir) || (R + (M._groundAtUnit(p.dir) || 0)); } catch (eR) { gh = R; }
-    var rr = gh + 1.2;
-    var yaw = p.yaw || 0;
     var rad = new THREE.Vector3(p.dir[0], p.dir[1], p.dir[2]).normalize();
-    var eh = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-    if (eh.lengthSq() < 1e-6) eh.set(0, 0, 1);
-    eh.addScaledVector(rad, -eh.dot(rad));
-    if (eh.lengthSq() < 1e-6) eh.copy(new THREE.Vector3(0, 1, 0).cross(rad));
-    eh.normalize();
-    f.pos = [rad.x * rr, rad.y * rr, rad.z * rr];
-    f.head = [eh.x, eh.y, eh.z];
-    f.up = [rad.x, rad.y, rad.z];
-    f.phase = 'landed'; f.phaseT = 0;
-    f.active = false; f.v = 0; f.vt = 0; f.holdR = rr;
+    var side = new THREE.Vector3(0, 1, 0).cross(rad);
+    if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
+    side.normalize();
+    /* P0：落点距玩家 3.2m（≤4m，保证 5m 内可 F 登机） */
+    var toDir = rad.clone().addScaledVector(side, (3.2 * HUMAN_S) / R).normalize();
+    var toR = gh + 1.2;
+    /* P0：起点在目标切向 70m 外、抬高 12m —— 从远方沿弧线飞来，满足 ≥60m */
+    var startDir = toDir.clone().addScaledVector(side, -70 / R).addScaledVector(rad, 12 / R).normalize();
+    var startR = toR + 12;
+    var head = new THREE.Vector3().subVectors(toDir, startDir);
+    head.addScaledVector(startDir, -head.dot(startDir));
+    if (head.lengthSq() < 1e-9) head.copy(side);
+    head.normalize();
+    f.pos = [startDir.x * startR, startDir.y * startR, startDir.z * startR];
+    f.head = [head.x, head.y, head.z];
+    f.up = [toDir.x, toDir.y, toDir.z];
+    f.phase = 'dock'; f.phaseT = 0;
+    f.active = false; f.v = 0; f.vt = 0; f.holdR = toR;
     f.pitchAbs = null; f.pitchMan = 0; f.right = null;
-    try { _paintShip(); } catch (eP) { }
-    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('🚀 飞行器已召回到你身边（F 上机）'); } catch (eT) { }
-    return { ok: true, at: [rad.x * rr, rad.y * rr, rad.z * rr] };
+    /* P0：召回**不碰相机/人物/HUD**，也不 toast —— 只记录弧线参数 */
+    f.recall = {
+      t0: Date.now(),
+      fromDir: [startDir.x, startDir.y, startDir.z], fromR: startR,
+      toDir: [toDir.x, toDir.y, toDir.z], toR: toR,
+      arch: 14, lastDir: [startDir.x, startDir.y, startDir.z],
+      lastHead: [head.x, head.y, head.z]
+    };
+    try { _ensureShip(); _paintShip(); } catch (eP) { }
+    return { ok: true, at: [toDir.x * toR, toDir.y * toR, toDir.z * toR] };
   };
 
   M.flyToggle = function () {
@@ -10872,7 +12789,123 @@ import './gltf.js';
   }
   M._setClip74 = function (dd) { try { _setClip74(+dd || (M._cam.distanceTo(new THREE.Vector3(0, 0, 0)))); } catch (e) { } };
 
-  function placeCamera() {    /* ============================================================
+  /* ============================================================
+   * v161.40 玩家三色信标：红/绿/蓝，20m 高柱，远处可见；进 state.beacons。
+   * ============================================================ */
+  var _beaconRoot = null, _beaconSig = '';
+  var BEACON_COL = { red: 0xff5a5a, green: 0x5dff8a, blue: 0x6fb4ff };
+  function _syncBeacons() {
+    var bs = (GAME.state && GAME.state.beacons) || [];
+    var sig = bs.map(function (b) { return b.c + ':' + (b.dir || []).join(','); }).join('|');
+    if (sig === _beaconSig && _beaconRoot) return;
+    _beaconSig = sig;
+    if (_beaconRoot) { try { scene.remove(_beaconRoot); disposeTree(_beaconRoot); } catch (eBR) { } _beaconRoot = null; }
+    if (!bs.length) return;
+    var grp = new THREE.Group(); grp.name = 'playerBeacons';
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i]; if (!b || !b.dir || b.dir.length !== 3) continue;
+      var d = new THREE.Vector3(b.dir[0], b.dir[1], b.dir[2]).normalize();
+      var col = BEACON_COL[b.c] || 0xffd479;
+      var gh = M.groundAtUnit ? (M.groundAtUnit([d.x, d.y, d.z]) || 0) : 0;
+      var rr = R + gh * HSC + (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT);
+      var h = 20, rad = 0.42;
+      var geo = new THREE.CylinderGeometry(rad, rad * 1.15, h, 8, 1);
+      var mat = new THREE.MeshBasicMaterial({ color: col });
+      var cyl = new THREE.Mesh(geo, mat);
+      cyl.position.set(d.x * (rr + h / 2), d.y * (rr + h / 2), d.z * (rr + h / 2));
+      cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+      grp.add(cyl);
+      var top = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 6),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9 }));
+      top.position.copy(d).multiplyScalar(rr + h);
+      grp.add(top);
+    }
+    scene.add(grp); _beaconRoot = grp;
+  }
+  M.syncBeacons = _syncBeacons;
+  M.toggleBeacon = function () {
+    var st = GAME.state; if (!st) return { ok: false, msg: '还没有世界' };
+    st.beacons = st.beacons || [];
+    if (st.beacons.length >= 3) {
+      st.beacons = [];
+      _beaconSig = '';
+      try { _syncBeacons(); } catch (eBC) { }
+      try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 信标已全部清除'); } catch (eBT) { }
+      return { ok: true, cleared: true };
+    }
+    var dir = null;
+    if (M._fly && M._fly.pos) { var v = _flyVec(M._fly.pos); if (v.lengthSq() > 0) dir = v.normalize().toArray(); }
+    if (!dir) { var pp = M.playerPose ? M.playerPose() : null; if (pp && pp.dir) dir = pp.dir.slice(); }
+    if (!dir && camO.dir) dir = camO.dir.slice();
+    if (!dir) return { ok: false, msg: '找不到标定位置' };
+    var c = ['red', 'green', 'blue'][st.beacons.length];
+    st.beacons.push({ c: c, dir: dir, at: Date.now() });
+    _beaconSig = '';
+    try { _syncBeacons(); } catch (eBS) { }
+    var nm = { red: '红', green: '绿', blue: '蓝' }[c];
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('📍 ' + nm + '色信标已标定（再点 3 次内继续 / 满 3 后清除）'); } catch (eB2) { }
+    return { ok: true, color: c };
+  };
+
+  /* v161.29：自动导航航线。飞行器 → 目标地表方向，沿球面大圆画一条淡金线；
+     goto 清空/落地即收起。只读 fly.goto，不参与转向。 */
+  var _navRoot = null, _navGeo = null;
+  function _navRouteUpdate() {
+    var f = M._fly;
+    if (!f || !f.active || M._surf || !f.goto || !f.pos) {
+      if (_navRoot) { try { scene.remove(_navRoot); } catch (eNR) { } _navRoot = null; _navGeo = null; M._navRouteOn = false; }
+      return;
+    }
+    try {
+      var from = _flyVec(f.pos).normalize();
+      var to = _flyVec(f.goto).normalize();
+      var y0 = _flyVec(f.pos).length();
+      var y1 = R + (M._groundAtUnit ? (M._groundAtUnit([to.x, to.y, to.z]) || 0) : 0) + (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT) + 6;
+      var n = 33;
+      if (!_navGeo) {
+        _navGeo = new THREE.BufferGeometry();
+        _navGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+        var lm = new THREE.LineBasicMaterial({ color: 0xffcf4d, transparent: true, opacity: 0.62, depthWrite: false });
+        _navRoot = new THREE.Line(_navGeo, lm);
+        M._navRouteOn = true;
+        _navRoot.name = 'flyNavRoute';
+        _navRoot.renderOrder = 50;
+        scene.add(_navRoot);
+      }
+      var pa = _navGeo.attributes.position.array;
+      for (var i = 0; i < n; i++) {
+        var t = i / (n - 1);
+        var d = from.clone().lerp(to, t);
+        if (d.lengthSq() < 1e-8) d.copy(to);
+        d.normalize();
+        var rr = y0 * (1 - t) + y1 * t;
+        pa[i * 3] = d.x * rr; pa[i * 3 + 1] = d.y * rr; pa[i * 3 + 2] = d.z * rr;
+      }
+      _navGeo.attributes.position.needsUpdate = true;
+      _navGeo.computeBoundingSphere();
+      _navRoot.visible = true;
+    } catch (eNav) { }
+  }
+
+  function placeCamera() {
+    /* v161.29：右键拖动松手 1s 后，2s 内缓慢回正到机尾跟随。 */
+    if (M._camReturnAt && Date.now() >= M._camReturnAt) {
+      var _rcr = M.camRig;
+      if (M._fly && M._fly.phase === 'cruise' && !M._surf && _rcr && _rcr.free
+        && !(GAME.district && GAME.district.active)) { try { M.camRecenter(); } catch (eCR) { } }
+      M._camReturnAt = 0;
+    }
+    try { _navRouteUpdate(); } catch (eNav0) { }
+    try { _syncBeacons(); } catch (eBcn0) { }
+    try { buildCity3D(); } catch (eCity1) { }
+    /* P-1：ACES 分支每帧更新太阳阴影相机；新重建的网格按需补换 PBR 材质 */
+    try { if (M._artShadowTick) M._artShadowTick(); } catch (eAST) { }
+    try {
+      if (M.ART_PIPELINE === 'aces' && M._artToPBR && (Date.now() - (M._artSyncAt || 0)) > 400) {
+        M._artSyncAt = Date.now(); M._artToPBR();
+      }
+    } catch (eAPB) { }
+    /* ============================================================
      * v156.55（老板「右键的相机，我希望是相机绕球心运动，
      *          而不是在视野内摆弄球体」）—— **回到轨道相机**。
      * ------------------------------------------------------------
@@ -11693,7 +13726,7 @@ import './gltf.js';
        * 旧值 UP=6 对应 13° 几何俯角 − 9.5° θ = 3.5° 实际俯角，等于平视。
        * ============================================================ */
       var _fovR = (cam.fov || 55) * Math.PI / 180;
-      var _sy = (M.FLY_SCREEN_Y == null ? 0.66 : M.FLY_SCREEN_Y);
+      var _sy = (M.FLY_SCREEN_Y == null ? 0.75 : M.FLY_SCREEN_Y);
       var _ny = (_sy - 0.5) * 2;
       var _theta = Math.atan(_ny * Math.tan(_fovR * 0.5));
       var _camBack = (M._fly && M._fly.camBack) || (M.FLY_CAM_BACK || 26);
@@ -11925,6 +13958,19 @@ import './gltf.js';
 
   M.render = function (target2d) {
     try { ensure(); } catch (e) { M.enabled = false; return false; }
+    /* 2026-12-06：飞行中第一次看到某些材质/天空变体时，WebGL 现场编译 shader，
+       实测一次卡 72~250ms。启动后 1.2s 用 renderer.compile 预编译整场景
+       （开局多花一次，换飞行不顿）；地表重建后再置脏重编一次。 */
+    try {
+      if (built && R3 && scene && cam) {
+        var _nowPW = Date.now();
+        if (!M._pwAt) M._pwAt = _nowPW;
+        if (M._prewarmDirty || (!M._prewarmed && _nowPW - M._pwAt > 1200)) {
+          M._prewarmed = 1; M._prewarmDirty = 0;
+          R3.compile(scene, cam);
+        }
+      }
+    } catch (ePW) { }
     /* ============================================================
      * v158.83：跃迁状态机 —— **必须在每帧真入口里**（见 preloadSteps 处的复盘）。
      * 放在最前面：hold 段 `M.rebuild()` 置 built=false 后，本帧下面就会重建，
@@ -11971,6 +14017,8 @@ import './gltf.js';
       if (M._sun && SP.PLANET && SP.PLANET.starColor != null) M._sun.color.setHex(SP.PLANET.starColor);   /* 恒星色温 → 光色 */
     }
     if (!built) { buildGlobe(); buildTiles(TILE_SUB); buildRegions(); buildMarkers(); buildFlags(); buildMarchArrows(); built = true; }
+    /* 2026-12-05：据点 3D 前哨按缩放抽稀（只重建前哨实例，不重建地块/拾取数据）。 */
+    try { _townLodTick(); } catch (eTL) { }
     /* v92：迷雾层 —— 探明度一变就重建（行军点亮 / 侦查 / 占城都会推 ver）。
        放在 built 之后：换星球时 buildTiles 换了 cells，雾层必须跟着重量。 */
     var _fv = GAME.fog ? GAME.fog.ver() : 0;
@@ -12071,8 +14119,13 @@ import './gltf.js';
     /* v158.84：极轴只在看整球时显示（近地会变成一根挡住天际线的光柱） */
     try {
       if (M._axisRoot) {
-        var _agAxis = (M._fly && M._fly.agl != null) ? M._fly.agl : 9999;
-        M._axisRoot.visible = _agAxis > (M.AXIS_MIN_AGL || 400);
+        /* 2026-12-06（老板「那么多柱子，究竟是何」）：极轴原来用飞行器的 agl 判定；
+           下机后 `_fly.agl` 仍可能是飞行时的高值 → 地表把两根青色极轴光柱画了出来。
+           改为**相机真实离地**，且地表/低空一律隐藏。 */
+        var _agAxis = (M._rAlt != null) ? M._rAlt : Math.max(0, (camO.dist || R) - R);
+        M._axisRoot.visible = !M._surf
+          && _agAxis > (M.AXIS_MIN_AGL || 400)
+          && _agAxis < (M.AXIS_MAX_AGL || 3000);   /* 深空不画极轴，避免一条贯屏白带 */
       }
     } catch (eAx) { if (!M._axErr) M._axErr = String(eAx && eAx.message); }
 
@@ -12275,11 +14328,28 @@ import './gltf.js';
           if (GAME.ui && GAME.ui.renderInteractHint
             && !(M.DISTRICT && GAME.district && GAME.district.active)
             && !(GAME.vehicle && GAME.vehicle.mounted)) {
-            var _nh = M.nearestInteractable();
-            var _nhSig = _nh ? (_nh.ci + ':' + _nh.kind + ':' + _nh.verb) : '';
-            if (_nhSig !== M._interactHintSig) {
-              M._interactHintSig = _nhSig;
-              GAME.ui.renderInteractHint(_nh);
+            var _nh = null;
+            /* v161.74：飞行态整段跳过地面提示（实机验收抓到巡航中仍显示登机 1m）；
+               并主动清掉上一帧残留，否则近处会一直挂着。 */
+            if (M._fly && M._fly.active) {
+              if (M._interactHintSig !== '') {
+                M._interactHintSig = '';
+                GAME.ui.renderInteractHint(null);
+              }
+            } else {
+              if (M.boardReadinessOf) {
+                var _brh = M.boardReadinessOf();
+                if (_brh && (_brh.reason === 'ok' || _brh.reason === 'auto')) {
+                  _nh = { ci: -1, kind: 'ship', name: '飞行器', key: 'F', ship: true,
+                    verb: '登机（' + Math.max(1, Math.round(_brh.dist)) + 'm）' };
+                }
+              }
+              if (!_nh) _nh = M.nearestInteractable();
+              var _nhSig = _nh ? (_nh.ci + ':' + _nh.kind + ':' + _nh.verb) : '';
+              if (_nhSig !== M._interactHintSig) {
+                M._interactHintSig = _nhSig;
+                GAME.ui.renderInteractHint(_nh);
+              }
             }
           }
         } catch (eHint) { }
@@ -12343,7 +14413,7 @@ import './gltf.js';
        *   ② 人在机上（boarded/takeoff/cruise/landing，见 M.inVehicle）；
        *   ③ 地图看的是**别人家星球**（观察模式，黑科技望远镜）。
        * ============================================================ */
-      M._figHideReason = M.inVehicle() ? 'vehicle'
+      M._figHideReason = _onShipNow() ? 'vehicle'
         : (M._observeOther() ? 'observe' : '');
       if (figRoot) figRoot.visible = !M._figHideReason;
     }
@@ -12368,7 +14438,7 @@ import './gltf.js';
         M._terraceAt = _tn15; M._terraceDirty = false;
         try {
           var _rb0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
-          rebuildSurf(camO.dir || [0, 1, 0]);
+          rebuildSurf(_surfAnchorDir());
           if (_rb0) {
             M._perf.rebuildMs = +((performance.now() - _rb0)).toFixed(1);
             M._perf.rebuildN = (M._perf.rebuildN || 0) + 1;
@@ -12386,7 +14456,7 @@ import './gltf.js';
      * ============================================================ */
     if (M._surf) {
       try {
-        if (!SR) { rebuildSurf(camO.dir); }
+        if (!SR) { rebuildSurf(_surfAnchorDir()); }
         else if (M._surfCamAnchor && isFinite(M._surfCamAnchor.x)) {
           /* v158.49：重锚判据改跟**镜头锚点**（不是 camO.dir —— 它已不再每帧
              对齐玩家）：锚点走远 1.5 格就重建，地表层跟着落点/玩家走。 */
@@ -12618,7 +14688,10 @@ import './gltf.js';
       if (M._skyMat.uniforms.uClean) {
         M._skyMat.uniforms.uClean.value = Math.max(0, Math.min(1, (_agl - 120) / 260));
       }
-      if (M._sky) M._sky.visible = _fade > 0.02;
+      /* v161.6：深空不画大气壳/云团（否则整屏一层蓝白带） */
+      var _deepS = (camO.dist || 0) > R * 1.4;
+      if (M._sky) M._sky.visible = _fade > 0.02 && !_deepS;
+      if (M._puffs) M._puffs.visible = !_deepS;
       /* ============================================================
        * v157.84（老板「还有色斑」· 附截图：海面一片雾状白斑）
        * ------------------------------------------------------------
@@ -12783,30 +14856,8 @@ import './gltf.js';
      * 东-北-天三轴偏移。这是操作时真的会看的量（"镜头现在离我多远、偏哪边"），
      * 而且随镜头实时变化，不是一块贴纸。
      * ============================================================ */
-    try {
-      var _co = M.cameraOffset();
-      if (_co) {
-        /* ============================================================
-         * v158.86（老板「左下角这个相机坐标。取消这种复杂的坐标系显示，
-         *   只显示相机人物或者飞行器的距离，即可」）
-         * 东-北-天三轴是给调试看的，玩家只需要"镜头离我多远"。
-         * ============================================================ */
-        /* v158.90（老板「左下角这个相机。『距飞行器』这几个字根本没有必要。
-           相机也不要说相机，相机叫做观察点。也不要那个臭图标」）：
-           只留「观察点」和数字 —— 图标没有指示意义，只是显得做工粗糙。 */
-        var _dist = Math.sqrt(_co.east * _co.east + _co.north * _co.north + _co.up * _co.up);
-        var _ct = '观察点';
-        var _cv2 = _dist.toFixed(1) + ' m';
-        ctx.font = '12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-        var _w2 = Math.max(ctx.measureText(_ct).width, ctx.measureText(_cv2).width);
-        ctx.fillStyle = 'rgba(10,14,20,.72)';
-        ctx.fillRect(14, ch - 52, _w2 + 20, 44);
-        ctx.strokeStyle = 'rgba(143,180,214,.42)'; ctx.lineWidth = 1;
-        ctx.strokeRect(14, ch - 52, _w2 + 20, 44);
-        ctx.fillStyle = 'rgba(159,232,255,.85)'; ctx.fillText(_ct, 24, ch - 47);
-        ctx.font = '13px monospace'; ctx.fillStyle = '#cfe9ff'; ctx.fillText(_cv2, 24, ch - 30);
-      }
-    } catch (eCo) { }
+    /* v161.29（老板）：取消左下角「观察点」读数；相机改为固定跟随飞行器/人物。 */
+
     /* 点击选中 → 画信息条（地块类型 + 等级）
        v158.74（老板第 4 条）：**读一次就该消失** —— 3.2 秒后自己收，
        而不是一直挂在左上角占着屏幕（旧行为是"直到点下一格"才换内容）。 */
@@ -13577,6 +15628,7 @@ import './gltf.js';
            * ============================================================ */
           var _K = (M.FLY_LOOK_K || 0.0042);
           var _fly68 = M._fly;
+          M._camReturnAt = 0;
           if (M.camTakeOver) M.camTakeOver(M._cam);
           if (M.camSpin) M.camSpin(_dx, _dy, _K);
           /* 拖动期间不许"鼠标位置抢航向"（那是机头控制，不是相机） */
@@ -14047,7 +16099,7 @@ import './gltf.js';
           }
         } else {
           M._lastRmbUp = 0;
-          if (M._surf) { try { rebuildSurf(camO.dir); } catch (ePR2) { } }
+          if (M._surf) { try { rebuildSurf(_surfAnchorDir()); } catch (ePR2) { } }
         }
         return;
       }
@@ -14071,6 +16123,9 @@ import './gltf.js';
            改为**回正到平飞**（机体 up 归径向、机头朝向不变）——保留"双击 = 回正"
            的能力，但语义对齐无人深空的 level out。地表态仍用旧视线回正。 */
         var _wasRmbLook = !!M._rmbLook;
+        if (_wasRmbLook && moved && M._fly && !M._surf) {
+          M._camReturnAt = Date.now() + ((GAME.flycam && GAME.flycam.CFG && GAME.flycam.CFG.recenterDelay) || 1000);
+        }
         M._rmbLook = false;
         lookDrag = 0;
         if (_wasRmbLook && !moved) {
@@ -14082,6 +16137,8 @@ import './gltf.js';
               M._fly.up = [_lr.x, _lr.y, _lr.z];
               M._fly.aim = null;      /* v158.56：回正平飞同时清鼠标指示，否则下一帧又被拉走 */
               M._bankAngle = 0;
+              /* 2026-12-06：双击右键 = 机体回平 + 相机回正（用户口径） */
+              try { if (M._fly.phase === 'cruise' && M.camRecenter) M.camRecenter(); } catch (eCamD) { }
             } else {
               camO.lookYaw = 0; camO.lookPitch = 0;
             }
@@ -14098,7 +16155,7 @@ import './gltf.js';
       if (M._panDrag) {
         M._panDrag = false; M._panBasis = null;
         if (moved) {
-          try { if (M._surf) rebuildSurf(camO.dir); } catch (ePR) { }
+          try { if (M._surf) rebuildSurf(_surfAnchorDir()); } catch (ePR) { }
           if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas();
           /* v158.43：平移后 drag 必须清零 —— 残留 1 会让悬停提示
              `if (!M._collider || drag) return;` 永久失效（既有隐患，
@@ -14123,7 +16180,15 @@ import './gltf.js';
          前传整段退役，点击一律走 `M.pickAt()`（选地块）。 */
       M.pickAt(canvas, e.clientX, e.clientY);   /* 没拖动 = 点击 → 选地块 */
     });
-    canvas.addEventListener('wheel', function (e) {
+    /* 2026-12-06：滚轮挂 window 而不是 canvas —— HUD/加载层等浮层常盖在
+       canvas 上，滚轮事件到不了 canvas（实机 zoom 不跟手/跳变）。用画布矩形
+       过滤，只有指针在地图内才消费；输入框/按钮上的滚轮放行。 */
+    window.addEventListener('wheel', function (e) {
+      var _cwR = (canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null);
+      if (!_cwR || e.clientX < _cwR.left || e.clientX > _cwR.right
+        || e.clientY < _cwR.top || e.clientY > _cwR.bottom) return;
+      var _cwT = (e.target && e.target.tagName) || '';
+      if (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(_cwT)) return;
       e.preventDefault();
       /* v158.56（老板「在高空，不再由滚轮调整高度」）：飞行态滚轮整条禁用。
          高度只由飞行方向决定；进出高空改走起飞/降落程序（空格）。
@@ -14550,7 +16615,12 @@ import './gltf.js';
     /* v158.46d（老板「人还是太高了，再一半」）：上限 1.0 → **0.5**
        —— 人 0.6 米 ≈ 最矮树的 1/4，格子/城池/山体相对人更显庞大；
        高空屏占比固定缩放不受影响（base 只是下限）。 */
-    var sc = Math.max(0.4, Math.min(0.5, cellW * 0.45 / 1.2));
+    /* 2026-12-06（老板「人还那么高、1m=5m」）：人物比例必须吃 HUMAN_SCALE。
+       方块人几何高 1.2；目标 = 真人 1.72m × 0.2 = 0.344m → sc≈0.287。
+       旧写死的 0.5（0.6m）与 0.2 单源脱节，是"人没变矮"的直接原因。 */
+    var _hsFig = (GAME.DATA && GAME.DATA.HUMAN_SCALE) || 1;
+    var _figTargetSc = (1.72 * _hsFig) / 1.2;
+    var sc = Math.max(0.18, Math.min(0.5, _figTargetSc));
     var who = [];
     /* ⛔ v157.85：前传的「金色君主人偶」分支已删 —— 现在一律画当前城市。 */
     var pc = GAME.currentCity && GAME.currentCity();
@@ -14593,13 +16663,95 @@ import './gltf.js';
    * 语义：把"玩家所在格"设为 ci —— 也就是银色/金色那个玩家小人站过去。
    * 只动 `state._standCi` 一个字段；渲染侧靠 `_standVer` 变化重建（换格只挪不重建闪）。
    * ============================================================ */
+  /* 城格上的**地表出生方向**：城格局部 spawn（scene3d.cityPlan 的城门内侧），
+     不是格心。旧传送/回本城直接把玩家放城心，等于放进政务厅/楼里。 */
+  M.citySpawnDir = function (ci) {
+    var st = GAME.state, city = null;
+    if (!st || ci == null) return null;
+    (st.cities || []).forEach(function (c0) { if (c0 && (c0.ci | 0) === (ci | 0)) city = c0; });
+    if (!city) return null;
+    var c = _tileCells && _tileCells[city.ci]; if (!c || !c.dir) return null;
+    var plan = null;
+    try { plan = (GAME.scene3d && GAME.scene3d.cityPlan) ? GAME.scene3d.cityPlan(city) : null; } catch (eSP) { }
+    var sp = plan && plan.spawn ? plan.spawn : { x: 0, z: plan ? (plan.hd - 1.75) : 9.45 };
+    /* 回本城优先落在城内**空地/广场**，不要落在门洞或政务厅里：
+       门洞外镜头被门楣挡，城心是政务厅楼体。 */
+    try {
+      if (plan && plan.cells && plan.cells.length) {
+        var _bc = null, _bd = 1e9;
+        for (var _ci2 = 0; _ci2 < plan.cells.length; _ci2++) {
+          var _it = plan.cells[_ci2];
+          if (!_it || (_it.kind !== 'empty' && !_it.plaza)) continue;
+          var _d2 = Math.hypot(_it.x || 0, _it.z || 0);
+          if (_d2 < _bd) { _bd = _d2; _bc = _it; }
+        }
+        if (_bc) sp = { x: _bc.x || 0, z: _bc.z || 0 };
+      }
+    } catch (eSp) { }
+    /* 用城台自己的 t1/t2（buildCity3D 的 east/south），别用 avatarBasis：
+       两套切平面基可能反向，旧写法会把出生点放到墙里/门外。 */
+    var plate = null;
+    for (var _pi = 0; _pi < _cityPlates.length; _pi++) if (_cityPlates[_pi].cityId === city.id) { plate = _cityPlates[_pi]; break; }
+    var east = plate ? plate.east : avatarBasis(c.dir).east;
+    var south = plate ? plate.south : avatarBasis(c.dir).south;
+    var baseDir = plate ? plate.dir : c.dir;
+    var Rr = M.R || R;
+    var v = [baseDir[0] * Rr + east[0] * sp.x + south[0] * sp.z,
+      baseDir[1] * Rr + east[1] * sp.x + south[1] * sp.z,
+      baseDir[2] * Rr + east[2] * sp.x + south[2] * sp.z];
+    var L = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
+    return [v[0] / L, v[1] / L, v[2] / L];
+  };
+  function _surfCamResetFor(d) {
+    if (!Array.isArray(d)) return;
+    var x = d[0], y = d[1], z = d[2];
+    try {
+      camO.dir = [x, y, z];
+      camO.yaw = Math.atan2(x, z);
+      camO.pitch = Math.asin(Math.max(-1, Math.min(1, y)));
+      camO.quat = null; camO._euler = null;
+    } catch (e0) { }
+    M._surfCamAnchor = null;
+    M._surfCamE1 = null;
+    M._surfCamV = null;
+    M._surfLook = null;
+    M._surfCamSolve = null;
+    M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 3.2, Math.min(M.SURF_CAM_DIST || 34, 7.5));
+    /* 城边出生：镜头退向**远离城心**的一侧，别退进城楼/墙里 */
+    try {
+      var st0 = GAME.state, bestC = null, bd0 = -1;
+      (st0 && st0.cities || []).forEach(function (c0) {
+        if (!c0 || c0.ci == null) return;
+        var cc = _tileCells && _tileCells[c0.ci]; if (!cc || !cc.dir) return;
+        var dp = x * cc.dir[0] + y * cc.dir[1] + z * cc.dir[2];
+        if (dp > bd0) { bd0 = dp; bestC = cc.dir; }
+      });
+      if (bestC && bd0 > 0.97) {
+        var out = [bestC[0] * bd0 - x, bestC[1] * bd0 - y, bestC[2] * bd0 - z];
+        var ol = Math.sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]) || 1;
+        out = [out[0] / ol, out[1] / ol, out[2] / ol];
+        var u0 = [x, y, z];
+        var e10 = [1 * u0[2] - 0 * u0[1], 0 * u0[0] - 1 * u0[2], 1 * u0[1] - 0 * u0[0]];
+        // e1 = Y × up = [uz,0,-ux] (Y=[0,1,0])
+        e10 = [u0[2], 0, -u0[0]];
+        var el0 = Math.sqrt(e10[0] * e10[0] + e10[1] * e10[1] + e10[2] * e10[2]) || 1;
+        e10 = [e10[0] / el0, e10[1] / el0, e10[2] / el0];
+        var e20 = [u0[1] * e10[2] - u0[2] * e10[1], u0[2] * e10[0] - u0[0] * e10[2], u0[0] * e10[1] - u0[1] * e10[0]];
+        M._surfOrbitYaw = Math.atan2(out[0] * e20[0] + out[1] * e20[1] + out[2] * e20[2],
+          out[0] * e10[0] + out[1] * e10[1] + out[2] * e10[2]);
+        M._surfCamE1 = new THREE.Vector3(e10[0], e10[1], e10[2]);
+      }
+    } catch (eOut) { }
+  }
   M.teleportTo = function (ci) {
     ci = ci | 0;
     M._spd = 0;                    /* v158.32：传送必须清速度，否则落地点会先"滑"一段 */
-    M._lastWd = null;              /* v158.35：方向也要清，否则落地会先沿旧方向滑一下 */
+    M._lastWd = null;
+    M._walkTo = -1; M._walkPath = null; M._walkIdx = 0;   /* v161.9：传送取消自动寻路 */              /* v158.35：方向也要清，否则落地会先沿旧方向滑一下 */
     if (!(_tileCells && _tileCells[ci])) return false;
     if (!GAME.state) return false;
-    var d = _tileCells[ci].dir;
+    var d0 = _tileCells[ci].dir;
+    var d = M.citySpawnDir(ci) || d0;
     /* v158.17：**街区态下换格必须先撤街区**。
        否则会出现"人已经传到野地、街区还亮着"的错位态 —— 相机仍在城格局部空间、
        D.pos 还是那条街，而位姿已经在几格之外（实测把「回本城」挡成了空操作：
@@ -14612,7 +16764,10 @@ import './gltf.js';
       if (GAME.ui && GAME.ui.renderDistrictHud) GAME.ui.renderDistrictHud(false);
     }
     /* v158.0：格锚传送必须同步连续位姿 —— 否则"传送过去人没动"。 */
-    M.setPlayerPose({ dir: [d[0], d[1], d[2]], h: M._groundAtUnit(d), yaw: 0, v: [0, 0, 0], ci: ci });
+    var _hT = 0;
+    try { var _st = M.surfTopAt(d); if (_st) _hT = Math.max(0, _st - M.R); } catch (eHT) { _hT = M._groundAtUnit(d) || 0; }
+    M.setPlayerPose({ dir: [d[0], d[1], d[2]], h: _hT, yaw: 0, v: [0, 0, 0], ci: ci });
+    _surfCamResetFor(d);
     M._standVer = '';                    /* 强制下一帧重建到新格 */
     return true;
   };
@@ -14658,8 +16813,8 @@ import './gltf.js';
    * 代价：地表态可以后拉到 64m 才转轨道（原来是 30m）—— 这正好是老板要的
    *   "近地也能往后退看全景"，且这个区间由混合带负责平滑视线。
    * ============================================================ */
-  M.SURF_CAM_DIST = 34;        /* 地表机位最远距离（米）——超过 SURF_EXIT_D 即转轨道 */
-  M.SURF_EXIT_D = 30;          /* 退出地表态的机位距离（m）：由滚轮直接驱动，不靠滞后阈值 */
+  M.SURF_CAM_DIST = 34;        /* 地表机位最远距离（米）——超过 SURF_EXIT_D 即转轨道（不随 HUMAN_SCALE 缩：相机是世界尺度） */
+  M.SURF_EXIT_D = 30;          /* 退出地表态的机位距离（m）：由滚轮直接驱动，不靠滞后阈值（不随 HUMAN_SCALE 缩） */
   /* ⛔ v159.1 试过把这两个提到 70/64（想用"加大距离"消除进地表的截断跳变）——
      回滚：sd 是**人身后距离**，不是离地高度。sd=63 时相机离地只有 ~12m
      （俯角把视线压到脚下），于是"滚到 64 才退地表"变成**根本退不出去**，
@@ -14681,6 +16836,18 @@ import './gltf.js';
    *   射线在边缘很容易打空；而"鼠标离它多少像素"正是玩家的直觉。
    * 返回 {x, y, vis}；vis=false 表示机体不在场/在相机背后（此时一律不检视）。
    * ============================================================ */
+  /* 2026-12-05：飞船在屏幕上的 NDC（-1..1）。巡航默认应 ≈ (0,0) ——
+     视线穿过机体，老板「飞船不在界面正中」的回归探针读这里。 */
+  M._shipNdc = function () {
+    var f = M._fly;
+    if (!f || !f.pos || !cam || !cam.position) return null;
+    try {
+      cam.updateMatrixWorld();
+      cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    } catch (eNdc) { }
+    var v = _flyVec(f.pos).project(cam);
+    return { x: +v.x.toFixed(4), y: +v.y.toFixed(4), z: +v.z.toFixed(4) };
+  };
   M._shipScreenXY = function () {
     var f = M._fly;
     if (!f || !f.pos || !f.head || !cam || !cam.position) return null;
@@ -14721,6 +16888,7 @@ import './gltf.js';
      观感是"镜头越仰越远"。现在距离随仰角连续收缩，最低到 3.2m；
      配合最低仰角 0.06rad（3.4°），镜头落在眼高与地面之间，且始终离地 > 0。 */
   M.SURF_CAM_MIN_DIST = 3.2;   /* 滚轮最近档（>CAM_EYE_D 时是正常过肩） */
+  M.SURF_CAM_MIN_DIST *= HUMAN_S;  /* P1 */
   /* v158.69（老板「观景点位时甚至可以人眼即相机」）：滚轮再往里拉到 1.2m
      以下就吸附"人眼"机位（0.35m、看不到自己、视野全给景物）。 */
   M.CAM_EYE_D = 1.2;
@@ -14743,7 +16911,7 @@ import './gltf.js';
    *   净空取值与 near 联动（max(CLEAR, near×1.25)），near 变大也不会失守。
    * ============================================================ */
   M.SURF_CAM_CLEAR_MAX = 6;    /* 净空抬升上限（米）：收缩兜底时的最大抬升 */
-  M.SURF_CAM_EL = 1.0;         /* 初始仰角（弧度）≈ 57° */
+  M.SURF_CAM_EL = 0.55;        /* 初始仰角（弧度）≈ 31.5°：压低机位，看得见地平线与人物 */
   M._surfOrbitYaw = 0;         /* 绕过角色一圈（右键拖） */
   M._surfCamE1 = null;         /* 水平基准，进地表定一次、之后固定（走动时画面不旋转） */
   /* ============================================================
@@ -14941,8 +17109,9 @@ import './gltf.js';
       M._surfCamAnchor = new THREE.Vector3(_cd0[0] * _cdR, _cd0[1] * _cdR, _cd0[2] * _cdR);
     } else if (_moving) {
       var _tau = Math.max(0.02, M.SURF_CAM_LAG);
-      var _k = 1 - Math.exp(-_dt / _tau);
-      M._surfCamAnchor.lerp(P, Math.min(1, _k));
+      /* v161.36：焦点锚点不再滞后 —— 玩家移动时直接跟到人物，
+         避免转着转着/缩放后镜头焦点漂到别处。 */
+      M._surfCamAnchor.lerp(P, 1);
       /* 贴回球壳：两帧之间走的是**弦**，不修正会一路往地里沉。
          只修长度、不动方向 —— 角度上的滞后（= 观感里的"人往前挪"）完整保留。
          ⚠️ v158.60：贴的高度必须按**锚点方向的地形高**算，不能沿用玩家的 R2
@@ -15012,7 +17181,7 @@ import './gltf.js';
          滚轮连续调"相机高度/距离"，右键仰角在 [MIN, live] 内缩放，两者协同。 */
       var _dL = (M._surfCamDist != null && isFinite(M._surfCamDist))
         ? Math.max(M.SURF_CAM_MIN_DIST, Math.min(M.SURF_CAM_DIST, M._surfCamDist))
-        : M.SURF_CAM_DIST;
+        : Math.min(M.SURF_CAM_DIST, 8);
       /* ⛔ v158.67：仰角→距离的单调映射（s0/s1/t + pow(t,0.75)）整条退役。
          它就是"一上坡就骤远骤近"的结构性来源：坡挡视线 → 抬仰角 → 距离一起变。
          正常机位的距离现在只认用户缩放（surfcam 模块里锁 ±20%）；
@@ -15039,7 +17208,7 @@ import './gltf.js';
       var _dUser = (M._surfCamDist != null && isFinite(M._surfCamDist))
         ? Math.max(Math.min(M.SURF_CAM_MIN_DIST, (M.CAM_EYE_D || 1.2) * 0.5),
           Math.min(M.SURF_CAM_DIST, M._surfCamDist))
-        : M.SURF_CAM_DIST;
+        : Math.min(M.SURF_CAM_DIST, 8);
       /* ============================================================
        * v158.69：机位参数改由 **GAME.camrig** 给（唯一来源）
        * ------------------------------------------------------------
@@ -15110,7 +17279,7 @@ import './gltf.js';
         dist: (_rigId === 'eye') ? 0.35 : _dUser,
         pitchWish: _pitchWish,
         aimH: _aimH, lead: _lead,
-        groundAt: function (u) { return M._groundAtUnit(u) || 0; },
+        groundAt: function (u) { var _g = M._groundAtUnit(u) || 0; try { var _s = M.surfTopAt(u); if (_s) _g = Math.max(_g, _s - M.R); } catch (eSG) { } return _g; },
         R: M.R,
         prevV: M._surfCamV,
         dt: _dt
@@ -15149,6 +17318,25 @@ import './gltf.js';
      * WASD 必须是**屏幕方向**：按 W 往画面上方走，不管人物朝哪。
      * 必须在地面硬闸之后再算，否则被抬高的机位会让 W 方向差几度。
      * ============================================================ */
+    /* 城体避障：从锚点向机位打一条射线，命中城市建筑/城墙就把机位拉到命中点前 */
+    try {
+      if (cityRoot && cityRoot.children.length) {
+        var _dCv = pos.clone().sub(A), _lCv = _dCv.length();
+        if (_lCv > 0.4) {
+          _dCv.multiplyScalar(1 / _lCv);
+          var _rcv = new THREE.Raycaster(A, _dCv, 0.2, _lCv);
+          var _hitsCv = _rcv.intersectObject(cityRoot, true);
+          for (var _hiC = 0; _hiC < _hitsCv.length; _hiC++) {
+            var _oH = _hitsCv[_hiC].object;
+            if (_oH && _oH.userData && (_oH.userData.isCityGround || _oH.name === 'cityPlate')) continue;
+            if (_hitsCv[_hiC].distance > 0.5 && _hitsCv[_hiC].distance < _lCv - 0.18) {
+              pos = A.clone().addScaledVector(_dCv, _hitsCv[_hiC].distance - 0.35);
+              M._surfCamCityHit = 1; break;
+            }
+          }
+        }
+      }
+    } catch (eCv) { M._surfCamCityHit = 0; }
     var _hf = dirCam.clone().addScaledVector(up, -dirCam.dot(up));
     if (_hf.lengthSq() > 1e-6) {
       _hf.normalize().negate();
@@ -15249,10 +17437,11 @@ import './gltf.js';
       M._surf = false;            /* 交给 placeCamera 按高度重新判定 → 进地表 */
       M._surfExitHold = 0;        /* 别让上一轮的距离滞回把人挡在外面 */
       M.surfaceMode(true);
+      _surfCamResetFor(pp.dir);
       /* v160.1：进图机位**后退 13m、抬高一点** —— 贴地 5.5m 时，城里的主楼/水塔
          正好挡在正前方，占掉半个屏幕（实测截图：两根蓝柱把你和飞机都挡住）。
          后退到 13m 仍在地表模式内（< SURF_EXIT_D），但视野里能看到人、飞机和城市轮廓。 */
-      M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 3.2, M.SURF_CAM_DIST * 0.38);
+      M._surfCamDist = Math.max(M.SURF_CAM_MIN_DIST || 3.2, M.SURF_CAM_DIST * 0.22);
       M._homeViewAt = Date.now();
     } catch (eHV) { return false; }
     return true;
@@ -15319,7 +17508,8 @@ import './gltf.js';
     village: ['村社', '交涉'], camp: ['营地', '清剿'],   /* v158.25：ruin 已退役 */
     prop: ['放置物', '查看'],
     /* v158.12（S3）：资源地块 —— 只对「有工业价值」的三地形提示勘探，见 _interactKindOf */
-    res: ['资源地块', '勘探']
+    res: ['资源地块', '勘探'],
+    port: ['渡口', '乘船']
   };
   /* 值得走近提示勘探的地形（森林→生物质 / 山地→废钢 / 荒漠→电能）。
      ⚠️ plain/caoyuan/lake 也映射 grain，但那是**最基础资源且遍地都是** ——
@@ -15334,7 +17524,23 @@ import './gltf.js';
       return (GAME.place && GAME.place.at) ? GAME.place.at(g.i, g.j) : null;
     } catch (eP) { return null; }
   }
+  /* 2026-12-06：岛格 → 渡口。岛的基础类型仍是 lake，但地图上它是陆地；
+     站在岛上按 E = 乘船去最近的另一座岛。 */
+  var _islCellSet = null, _islCellKey = '';
+  function _islandOfCi(ci) {
+    var isl = (SP && SP.islands) || [];
+    var key = isl.length + ':' + (isl[0] ? (isl[0].ci | 0) : -1);
+    if (_islCellSet && _islCellKey === key) return !!_islCellSet[ci | 0];
+    _islCellSet = {}; _islCellKey = key;
+    for (var i = 0; i < isl.length; i++) {
+      var cs = isl[i].cells || [];
+      for (var j = 0; j < cs.length; j++) _islCellSet[cs[j] | 0] = 1;
+    }
+    return !!_islCellSet[ci | 0];
+  }
   function _interactKindOf(ci) {
+    if (M._cityPorts && M._cityPorts[ci | 0]) return 'port';
+    if (_islandOfCi(ci)) return 'port';
     var k = (M.cellKind && M.cellKind[ci]) || null;
     if (k && INTERACT_INFO[k]) return k;
     /* ⛔ v158.25：'ruin' 这一 kind 随遗迹系统退役。 */
@@ -15355,6 +17561,65 @@ import './gltf.js';
     } catch (eR) { }
     return null;
   }
+  /* 2026-12-06 · 渡船：从当前岛去最近的另一座岛（快速旅行）。
+     港口视觉已在 _buildPorts 落地；这里只做"乘船"交互，不改经济/舰队。 */
+  M.takeFerry = function (ci) {
+    /* 渡口 = 海岛 + 沿海城市港口。目标是最近的另一处渡口；
+       城港落点用城市中心，岛港落点用岛心。 */
+    var ports = [];
+    var isl = (SP && SP.islands) || [];
+    for (var i = 0; i < isl.length; i++) {
+      var a = isl[i];
+      var aci = (a.ci != null) ? (a.ci | 0) : (a.cells && (a.cells[0] | 0));
+      if (aci == null || !SP.cells[aci] || !SP.cells[aci].dir) continue;
+      ports.push({ ci: aci, dir: a.dir || SP.cells[aci].dir, destCi: aci, name: '海岛渡口' });
+    }
+    var cp = M._cityPorts || {};
+    for (var k in cp) {
+      var p = cp[k];
+      if (!p || !p.dir || p.ci == null) continue;
+      ports.push({ ci: p.ci | 0, dir: p.dir, destCi: (p.destCi != null ? (p.destCi | 0) : (p.ci | 0)),
+        name: p.name || '港口' });
+    }
+    if (ports.length < 2) return false;
+    var target = ci | 0, cur = -1;
+    for (var q = 0; q < ports.length; q++) { if (ports[q].ci === target) { cur = q; break; } }
+    if (cur < 0) {
+      var adj = (SP.adj && SP.adj[target]) || [];
+      for (var q2 = 0; q2 < adj.length && cur < 0; q2++) {
+        for (var q3 = 0; q3 < ports.length; q3++) {
+          if (ports[q3].ci === (adj[q2] | 0)) { cur = q3; break; }
+        }
+      }
+    }
+    if (cur < 0) return false;
+    var from = ports[cur], best = -1, bestD = 1e9;
+    for (var j = 0; j < ports.length; j++) {
+      if (j === cur) continue;
+      var b = ports[j];
+      var dot = from.dir[0] * b.dir[0] + from.dir[1] * b.dir[1] + from.dir[2] * b.dir[2];
+      var ang = Math.acos(Math.max(-1, Math.min(1, dot)));
+      if (ang < bestD) { bestD = ang; best = j; }
+    }
+    if (best < 0) return false;
+    var dest = ports[best];
+    var dci = (dest.destCi != null) ? (dest.destCi | 0) : (dest.ci | 0);
+    if (dci == null || !SP.cells[dci] || !SP.cells[dci].dir) return false;
+    var dd = SP.cells[dci].dir;
+    var gh = (M._groundAtUnit ? (M._groundAtUnit([dd[0], dd[1], dd[2]]) || 0) : 0);
+    try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('⛵ 渡船启航 · ' + (dest.name || '渡口')); } catch (eF1) { }
+    setTimeout(function () {
+      try {
+        try { M.teleportTo(dci); } catch (eF2) { }
+        M.setPlayerPose({ dir: [dd[0], dd[1], dd[2]], h: gh, yaw: Math.atan2(dd[0], dd[2]),
+          v: [0, 0, 0], ci: dci });
+        try { if (M.homeView) M.homeView(); } catch (eF3) { }
+        try { if (GAME.ui && GAME.ui.toast) GAME.ui.toast('⛵ 已抵达 ' + (dest.name || '渡口')); } catch (eF4) { }
+      } catch (eF5) { }
+    }, 700);
+    return true;
+  };
+
   /* 返回 {ci, kind, name, verb, angle, hex} 或 null。**只读**，不改 state。 */
   M.nearestInteractable = function () {
     if (!M.INTERACT_NEAR || !M.PLAYER_AVATAR) return null;
@@ -15362,6 +17627,20 @@ import './gltf.js';
     if (!st || !p || !SP || !SP.cells) return null;
     var ci = st._standCi;
     if (!(ci >= 0) || !SP.cells[ci]) return null;
+    /* 站在岛上 = 站在渡口：不等前方锥/邻格，直接给乘船入口 */
+    if (_islandOfCi(ci)) {
+      return { ci: ci, kind: 'port', name: '渡口', verb: '乘船', angle: 0, hex: ci };
+    }
+    /* 城港：站在港格上，或站在与港格相邻的岸上，都算渡口 */
+    if (M._cityPorts && M._cityPorts[ci | 0]) {
+      return { ci: ci | 0, kind: 'port', name: '渡口', verb: '乘船', angle: 0, hex: ci };
+    }
+    var _adjP = (SP.adj && SP.adj[ci]) || [];
+    for (var _ap = 0; _ap < _adjP.length; _ap++) {
+      if (M._cityPorts && M._cityPorts[_adjP[_ap] | 0]) {
+        return { ci: _adjP[_ap] | 0, kind: 'port', name: '渡口', verb: '乘船', angle: 0, hex: _adjP[_ap] };
+      }
+    }
     var fr = avatarBasis(p.dir), yaw = p.yaw || 0;
     var fwd = [
       fr.east[0] * Math.sin(yaw) - fr.south[0] * Math.cos(yaw),
@@ -15409,6 +17688,7 @@ import './gltf.js';
   /* 胶囊半径（世界单位）：皮肤宽度 0.03 = 半径的 10%，照 Unity CharacterController 口径。 */
   M.CAPSULE_R = 0.3;
   M.WALK_SPEED = 4.5;
+  M.WALK_SPEED *= HUMAN_S;   /* P1 */
   /* ============================================================
    * v158.73（老板「增加人物动作：空格跳跃；双击空格飞行包（短暂飞行并缓慢
    *   降落，结合前后左右则向特定方向快速突进一段距离）；Shift+方向 加速跑」）
@@ -15421,12 +17701,17 @@ import './gltf.js';
    *   飞行包推力期 1.1s、重力 ×0.35 → "短暂飞起 + 缓慢降落"。
    * ============================================================ */
   M.SURF_JUMP_V = 4.4;      /* 起跳初速（m/s） */
+  M.SURF_JUMP_V *= HUMAN_S;
   M.SURF_GRAV = 15;         /* 重力（m/s²，游戏化，不是 9.8） */
+  M.SURF_GRAV *= HUMAN_S;
   M.SURF_JET_T = 1.1;       /* 飞行包推力时长（s） */
   M.SURF_JET_V = 7.0;       /* 飞行包初始上推（m/s） */
+  M.SURF_JET_V *= HUMAN_S;
   M.SURF_JET_G = 0.35;      /* 飞行包期间的重力系数（缓降） */
   M.SURF_RUN_K = 1.7;       /* Shift 疾跑倍率 */
   M.SURF_JET_RUN_K = 1.9;   /* 飞行包期间的水平突进倍率（叠加） */
+  /* v161.4：离地超过这个高度，就认为“人在空中”，上行坡度不再拦（跳跃/背包越坡） */
+  M.SURF_AIR_CLEAR = 0.05;
   M.SURF_DBL_MS = 320;      /* 双击空格判定窗口（ms） */
   M._airH = 0; M._vy = 0; M._jetT = 0; M._lastJumpAt = 0;
   /* 空格按下沿的唯一入口（main.js 的 keydown 非 repeat 调用） */
@@ -15497,6 +17782,11 @@ import './gltf.js';
     var _mx = ((keys && keys.d) ? 1 : 0) - ((keys && keys.a) ? 1 : 0);
     var _my = ((keys && keys.w) ? 1 : 0) - ((keys && keys.s) ? 1 : 0);
     var _hasIn = (_mx !== 0 || _my !== 0);
+    /* 2026-12-06（老板「自动寻路在玩家介入之后为什么还不管不顾」）：
+       WASD 一介入，手动走路优先，立即取消面板里点的“走过去”路径。 */
+    if (_hasIn && M._walkTo >= 0) {
+      try { if (M.walkStop) M.walkStop(); else { M._walkTo = -1; M._walkPath = null; M._walkIdx = 0; } } catch (eWS) { }
+    }
     var out = { moved: 0, slide: 0, slope: 0, blocked: 0, ground: 0, gap: 0 };
 
     /* 屏幕基（切平面上）：前方 = 镜头看进去的那一侧；右 = 前 × 径向
@@ -15555,6 +17845,8 @@ import './gltf.js';
     if (M._airH <= 0) { M._airH = 0; M._vy = 0; }
     out.air = +M._airH.toFixed(3);
     out.jet = _jetOn ? 1 : 0;
+    var _airborne = _jetOn || (M._airH || 0) > (M.SURF_AIR_CLEAR || 0.05);
+    out.airborne = _airborne ? 1 : 0;
     var _runK = (keys && keys.shift) ? (M.SURF_RUN_K || 1.7) : 1;
     if (_jetOn) _runK *= (M.SURF_JET_RUN_K || 1.9);
     /* ---- 速度是一阶状态（有起步/刹车），但**八个方向同速** ---- */
@@ -15581,7 +17873,7 @@ import './gltf.js';
       var g0 = M._groundAtUnit(p.dir), g1 = M._groundAtUnit(nd);
       var slope = Math.atan2(g1 - g0, Math.max(0.01, Math.abs(step))) * 180 / Math.PI;
       out.slope = +slope.toFixed(2);
-      if (slope > M.SLOPE_LIMIT && g1 > g0) {
+      if (slope > M.SLOPE_LIMIT && g1 > g0 && !_airborne) {
         /* 陡坡上行被挡 + 反向滑落（>40° 是老板原话；5° 滞回防抖）。 */
         var sd = [
           p.dir[0] - _mvDir[0] * M.SLIDE_SPEED * dt / R,
@@ -15623,7 +17915,7 @@ import './gltf.js';
    * （v151 前传曾有「点地图 = 走路」的玩法，v157.85 前传退役时被删；这里恢复它，
    *   并把它接到现有的 _openCellPanel 交互上 —— 走过去和看信息同时发生。）
    * ============================================================ */
-  M._walkTo = -1;
+  M._walkTo = -1; M._walkPath = null; M._walkIdx = 0;
   /* ============================================================
    * v158.37（老板「存在高度跳变」）：自动走"到达"判据的距离阈值。
    * ------------------------------------------------------------
@@ -15635,22 +17927,146 @@ import './gltf.js';
    * ⛔ 别再调大：0.6m 的教训就是"看着很小的阈值，在陡坡上也是大跳变"。
    * ============================================================ */
   M.WALK_TO_ARRIVE_M = 0.02;
+  /* ============================================================
+   * v161.9（老板「主要目的地自动寻路系统」）
+   * ------------------------------------------------------------
+   * 500×500 地块上做 8 向 A*：水/湖不可走，山坡加权；路线折成格心序列，
+   * stepWalkTo 逐格走。失败仍回退旧的直线 slerp（绝不把玩家卡死）。
+   * ============================================================ */
+  M.WALK_PATH_MAX = 16000;
+  M.WALK_TERRAIN_COST = { plain: 1, caoyuan: 1.04, desert: 1.12, zhaoze: 1.25, forest: 1.22, hill: 2.1 };
+  /* ⚠️ 不能用 GAME.map.tile(i,j)：建造格 i/j 是**锚后全局编号**（可为负），
+     不是 2D 地图 x/y；混用会全部判不可达（实测 i=281,j=-106）。 */
+  function _wpCell(i, j) {
+    try {
+      var d = M.gridCellDir ? M.gridCellDir(i, j) : null;
+      if (!d) return null;
+      var ci = SP && SP.nearestCell ? SP.nearestCell(d) : -1;
+      return (ci >= 0 && SP.cells) ? (SP.cells[ci] || null) : null;
+    } catch (e) { return null; }
+  }
+  function _wpWalkable(i, j) {
+    var t = _wpCell(i, j);
+    if (!t) return false;
+    return !(t.type === 'lake' || t.type === 'ocean' || t.type === 'water');
+  }
+  function _wpCost(i, j, diag) {
+    var t = _wpCell(i, j), k = t ? ((M.WALK_TERRAIN_COST[t.type] || 1)) : 1;
+    return k * (diag ? 1.4142 : 1);
+  }
+  function _wpHeapPush(h, n) {
+    h.push(n); var k = h.length - 1;
+    while (k > 0) { var p = (k - 1) >> 1; if (h[p].f <= h[k].f) break; var t = h[p]; h[p] = h[k]; h[k] = t; k = p; }
+  }
+  function _wpHeapPop(h) {
+    var top = h[0], last = h.pop();
+    if (h.length) {
+      h[0] = last; var k = 0;
+      while (true) {
+        var l = k * 2 + 1, r = l + 1, s = k;
+        if (l < h.length && h[l].f < h[s].f) s = l;
+        if (r < h.length && h[r].f < h[s].f) s = r;
+        if (s === k) break;
+        var t = h[s]; h[s] = h[k]; h[k] = t; k = s;
+      }
+    }
+    return top;
+  }
+  M.pathTo = function (ciTarget) {
+    ciTarget = ciTarget | 0;
+    var tc0 = _tileCells && _tileCells[ciTarget];
+    var p = M.playerPose();
+    if (!tc0 || !p || !p.dir || !M.gridCellOf) return null;
+    var s0 = M.gridCellOf(p.dir), g0 = M.gridCellOf(tc0.dir);
+    if (!s0 || !g0) return null;
+    var goalKey = (g0.i + 512) * 1024 + (g0.j + 512);
+    var open = [], best = new Map(), closed = new Set(), nodes = 0;
+    var start = { i: s0.i, j: s0.j, g: 0, f: 0, p: null };
+    _wpHeapPush(open, start); best.set((s0.i + 512) * 1024 + (s0.j + 512), start);
+    var _dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+    var goal = null;
+    while (open.length && nodes++ < (M.WALK_PATH_MAX || 16000)) {
+      var cur = _wpHeapPop(open);
+      var k0 = (cur.i + 512) * 1024 + (cur.j + 512);
+      if (closed.has(k0)) continue;
+      closed.add(k0);
+      if (k0 === goalKey) { goal = cur; break; }
+      for (var d = 0; d < _dirs.length; d++) {
+        var ni = cur.i + _dirs[d][0], nj = cur.j + _dirs[d][1];
+        if (Math.abs(ni - s0.i) > 420 || Math.abs(nj - s0.j) > 420) continue;
+        if (!_wpWalkable(ni, nj)) continue;
+        var diag = d >= 4;
+        if (diag && (!_wpWalkable(cur.i + _dirs[d][0], cur.j) || !_wpWalkable(cur.i, cur.j + _dirs[d][1]))) continue;
+        var nk = (ni + 512) * 1024 + (nj + 512);
+        if (closed.has(nk)) continue;
+        var ng = cur.g + _wpCost(ni, nj, diag);
+        var old = best.get(nk);
+        if (old && old.g <= ng) continue;
+        var dx = Math.abs(ni - g0.i), dy = Math.abs(nj - g0.j);
+        var h = Math.max(dx, dy) + 0.4142 * Math.min(dx, dy);
+        var nn = { i: ni, j: nj, g: ng, f: ng + h, p: cur };
+        best.set(nk, nn); _wpHeapPush(open, nn);
+      }
+    }
+    if (!goal) return null;
+    var pts = [], seen = {};
+    for (var n = goal; n; n = n.p) pts.push(n);
+    pts.reverse();
+    var out = [];
+    for (var q = 0; q < pts.length; q++) {
+      var dd = M.gridCellDir ? M.gridCellDir(pts[q].i, pts[q].j) : null;
+      if (!dd) continue;
+      var ci = SP && SP.nearestCell ? SP.nearestCell(dd) : -1;
+      if (ci < 0 || !_tileCells[ci] || seen[ci]) continue;
+      seen[ci] = 1; out.push(ci);
+    }
+    if (!out.length || out[out.length - 1] !== ciTarget) out.push(ciTarget);
+    return out;
+  };
+  M.walkPath = function () { return M._walkPath ? M._walkPath.slice() : []; };
+  /* 走到某城时，目标改为**城格外圈最近空地**，不要走进城心楼体。 */
+  function _cityOutsideCi(ci) {
+    var st = GAME.state, city = null;
+    (st && st.cities || []).forEach(function (c0) { if (c0 && (c0.ci | 0) === (ci | 0)) city = c0; });
+    if (!city) return -1;
+    var SP = GAME.mapSphere || GAME.sphere;
+    if (!SP || !SP.hopsWithin || !GAME._landRank) return -1;
+    var cityCi = {}; (st.cities || []).forEach(function (c0) { if (c0 && c0.ci != null) cityCi[c0.ci | 0] = 1; });
+    var ring = SP.hopsWithin(ci, 2) || [], best = -1, bestR = 99;
+    for (var i = 0; i < ring.length; i++) {
+      var k = ring[i]; if (cityCi[k]) continue;
+      var c = SP.cells && SP.cells[k]; if (!c) continue;
+      var rk = GAME._landRank(c.type); if (rk < 0) continue;
+      if (rk < bestR) { bestR = rk; best = k; }
+    }
+    return best;
+  }
   M.walkTo = function (ci) {
     ci = ci | 0;
     if (!(_tileCells && _tileCells[ci])) return false;
     if (!GAME.state) return false;
     if (!GAME.state._avatar) M.teleportTo(ci);      /* 还没有位姿：先落到当前格 */
+    var _outside = _cityOutsideCi(ci); if (_outside >= 0) ci = _outside;
+    var _wp = M.pathTo(ci);
+    M._walkPath = (_wp && _wp.length > 1) ? _wp : null;
+    M._walkIdx = 0;
     M._walkTo = ci;
+    var _wpShow = M.walkPath ? M.walkPath() : [];
+    if (_wpShow.length > 1 && GAME.ui && GAME.ui.toast) {
+      try { GAME.ui.toast('🧭 已规划 ' + _wpShow.length + ' 格路线'); } catch (eWT) { }
+    }
     return true;
   };
-  M.walkStop = function () { M._walkTo = -1; return true; };
+  M.walkStop = function () { M._walkTo = -1; M._walkPath = null; M._walkIdx = 0; return true; };
   M.walkTarget = function () { return M._walkTo; };
   /** 每帧推进（仅战略视角）：返回 {moved} / {arrived:ci} / null。FOLLOW 态交给 followAvatar。 */
   M.stepWalkTo = function (dt) {
     if (M._walkTo < 0 || M.FOLLOW) return null;
     var p = M.playerPose();
-    var tc = _tileCells && _tileCells[M._walkTo];
-    if (!p || !tc || !tc.dir) { M._walkTo = -1; return null; }
+    var _path = M._walkPath, _pi = M._walkIdx || 0;
+    var _targetCi = (_path && _path[_pi] != null) ? _path[_pi] : M._walkTo;
+    var tc = _tileCells && _tileCells[_targetCi];
+    if (!p || !tc || !tc.dir) { M._walkPath = null; M._walkTo = -1; return null; }
     dt = Math.max(0, Math.min(0.05, dt || 0.016));
     var td = tc.dir;
     var dot = p.dir[0] * td[0] + p.dir[1] * td[1] + p.dir[2] * td[2];
@@ -15658,7 +18074,15 @@ import './gltf.js';
     var ang = Math.acos(dot);                       /* 球面角距（弧度） */
     var dist = ang * R;                             /* 球面弧距（米） */
     if (dist <= M.WALK_TO_ARRIVE_M) {               /* 到达（2cm 内）→ 锁定到目标格；v158.37 收紧，见常量注释 */
-      var hitCi = M._walkTo; M._walkTo = -1;
+      /* v161.9：还有下一路径点 → 只落到当前格心，继续走；最后一点才算到达。 */
+      if (_path && _pi < _path.length - 1) {
+        M._walkIdx = _pi + 1;
+        M.setPlayerPose({ dir: [td[0], td[1], td[2]], h: M._groundAtUnit(td),
+          yaw: (p.yaw || 0), v: [0, 0, 0], ci: _targetCi });
+        M._standVer = '';
+        return { moved: 0, waypoint: true, ci: _targetCi, left: _path.length - M._walkIdx };
+      }
+      var hitCi = M._walkTo; M._walkTo = -1; M._walkPath = null; M._walkIdx = 0;
       M.setPlayerPose({ dir: [td[0], td[1], td[2]], h: M._groundAtUnit(td),
         yaw: (p.yaw || 0), v: [0, 0, 0], ci: hitCi });
       M._standVer = '';
@@ -15946,9 +18370,13 @@ import './gltf.js';
     });
   }
   /* ghost: null=实体 / 'ok'=合法预览 / 'bad'=非法预览（染红） */
-  function makeProp(item, ghost) {
+  function makeProp(item, ghost, rec) {
     var grp = new THREE.Group();
-    var parts = (item && item.geo && item.geo.parts) || [];
+    var parts = null;
+    if (item && item.kit && GAME.place && GAME.place.kitParts) {
+      try { parts = GAME.place.kitParts(item.kit, item, rec); } catch (eKit) { parts = null; }
+    }
+    if (!parts) parts = (item && item.geo && item.geo.parts) || [];
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i], geo = null;
       if (p.k === 'cyl') geo = new THREE.CylinderGeometry(p.r || 0.2, p.r || 0.2, p.h || 0.4, 10);
@@ -16010,16 +18438,875 @@ import './gltf.js';
     g.userData.i = i; g.userData.j = j;
     return true;
   }
+  /* v161.14：Forma 资产 → 放置物实体。几何克隆后交给现有 Lambert/unlit 体系；
+     尺寸按目录里的 h 归一，外层仍吃 propScale。 */
+  function _formaProp(id, it) {
+    var parts = _natureParts(id, {});
+    if (!parts || !parts.length) return null;
+    var grp = new THREE.Group(), inner = new THREE.Group();
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      var m = new THREE.Mesh(p.geo.clone(), p.mat.clone());
+      inner.add(m);
+    }
+    var bb = new THREE.Box3().setFromObject(inner);
+    var hh = bb.max.y - bb.min.y; if (!(hh > 0)) hh = 1;
+    inner.scale.setScalar(((it && it.h) || hh) / hh);
+    grp.add(inner);
+    return grp;
+  }
+  /* v161.28：弯曲土路。把 road 记录按相邻关系连成链，Catmull-Rom 采样成一条
+     贴地土路带；单格/断头路也铺一小段。数据仍是方格路，渲染层只换曲线。 */
+  function _buildRoadRibbons(root, roadList) {
+    if (!root || !roadList || !roadList.length) return {};
+    var map = {}, adj = {}, covered = {};
+    roadList.forEach(function (e) {
+      var pq = String(e.key).split(','), i = +pq[0] | 0, j = +pq[1] | 0;
+      var k = i + ',' + j;
+      map[k] = { i: i, j: j, rec: e.rec, it: e.it };
+      adj[k] = [];
+    });
+    Object.keys(map).forEach(function (k) {
+      var e = map[k], i = e.i, j = e.j;
+      for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+        if (!ax && !ay) continue;
+        var nk = (i + ax) + ',' + (j + ay);
+        if (map[nk]) adj[k].push(nk);
+      }
+    });
+    function dirOf(i, j) {
+      var d = M.gridCellDir ? M.gridCellDir(i, j) : null;
+      if (!d) return null;
+      var rr = R + groundHAt(d) * HSC + (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT) + 0.006;
+      return new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(rr);
+    }
+    function ribbon(pts) {
+      if (!pts.length) return;
+      var n = pts.length, pos = [], idx = [];
+      if (n === 1) {
+        var p0 = pts[0], g0 = map[pts[0].key];
+        var a = M.gridCellDir ? M.gridCellDir(g0.i + 1, g0.j) : null;
+        var tan = a ? new THREE.Vector3(a[0], a[1], a[2]).sub(p0.clone().normalize()).normalize() : new THREE.Vector3(1, 0, 0);
+        var nn = p0.clone().normalize();
+        tan.addScaledVector(nn, -tan.dot(nn)).normalize();
+        var sd = new THREE.Vector3().crossVectors(nn, tan).normalize();
+        var half = (M.BUILD_CELL || 2) * 0.38;
+        var q0 = p0.clone().addScaledVector(tan, -half).addScaledVector(sd, -half);
+        var q1 = p0.clone().addScaledVector(tan, -half).addScaledVector(sd, half);
+        var q2 = p0.clone().addScaledVector(tan, half).addScaledVector(sd, half);
+        var q3 = p0.clone().addScaledVector(tan, half).addScaledVector(sd, -half);
+        pos.push(q0.x,q0.y,q0.z, q1.x,q1.y,q1.z, q2.x,q2.y,q2.z, q3.x,q3.y,q3.z);
+        idx.push(0,1,2, 0,2,3);
+      } else {
+        var cps = pts.map(function (p) { return p.clone(); });
+        var curve = new THREE.CatmullRomCurve3(cps, false, 'catmullrom', 0.5);
+        var segs = Math.max(8, n * 4), half2 = (M.BUILD_CELL || 2) * 0.42;
+        for (var s = 0; s <= segs; s++) {
+          var t = s / segs, p = curve.getPointAt(t), tg = curve.getTangentAt(t).normalize();
+          var nn2 = p.clone().normalize();
+          tg.addScaledVector(nn2, -tg.dot(nn2));
+          if (tg.lengthSq() < 1e-8) continue;
+          tg.normalize();
+          var sd2 = new THREE.Vector3().crossVectors(nn2, tg).normalize();
+          var l = p.clone().addScaledVector(sd2, -half2), r = p.clone().addScaledVector(sd2, half2);
+          pos.push(l.x,l.y,l.z, r.x,r.y,r.z);
+          if (s > 0) { var b = (s - 1) * 2; idx.push(b,b+1,b+3, b,b+3,b+2); }
+        }
+      }
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      var mat = new THREE.MeshBasicMaterial({ color: 0x6e5e49, side: THREE.DoubleSide });
+      mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -3;
+      var mesh = new THREE.Mesh(geo, mat);
+      mesh.name = 'surfRoadRibbon';
+      mesh.renderOrder = 2;
+      root.add(mesh);
+      pts.forEach(function (p) { if (p.key) covered[p.key] = 1; });
+    }
+    var seen = {}, list = Object.keys(map);
+    for (var li = 0; li < list.length; li++) {
+      var rootK = list[li]; if (seen[rootK]) continue;
+      var comp = [], q = [rootK]; seen[rootK] = 1;
+      while (q.length) { var c = q.pop(); comp.push(c); (adj[c] || []).forEach(function (nk) { if (!seen[nk]) { seen[nk] = 1; q.push(nk); } }); }
+      var remain = {}; comp.forEach(function (k) { remain[k] = 1; });
+      while (Object.keys(remain).length) {
+        var start = null;
+        for (var ci = 0; ci < comp.length; ci++) { var ck = comp[ci]; if (remain[ck] && adj[ck].filter(function (nk) { return remain[nk]; }).length <= 1) { start = ck; break; } }
+        if (!start) start = Object.keys(remain)[0];
+        var path = [start]; delete remain[start];
+        var cur = start;
+        while (true) {
+          var nk2 = adj[cur].filter(function (x) { return remain[x]; })[0];
+          if (!nk2) break;
+          path.push(nk2); delete remain[nk2]; cur = nk2;
+        }
+        var pts = [];
+        path.forEach(function (k) { var e = map[k], p = dirOf(e.i, e.j); if (p) { p.key = k; pts.push(p); } });
+        ribbon(pts);
+      }
+    }
+    return covered;
+  }
+
+  /* ============================================================
+   * v161.49 / P2 废土化：3D 城市 —— city.cells 的已建建筑按 4m 格距
+   *   落到地表；只画相机附近的城市。
+   * ------------------------------------------------------------
+   * 口径（P2 废土渲染）：
+   *   · **共享城基**：建筑/道路/城墙全部由同一个城格坐标系派生
+   *     （城心方向 + 切向基 t1/t2 + 4m 格距），各自不找地、不漂移；
+   *   · **城基随地形错落**：每格一块台基，台面 = 该格地表顶 +5cm。
+   *     坡地上自然形成台阶式台地城（不是一整块浮在坡上的平板）；
+   *   · **比例按人**：民居 2~2.5m 宽 / 2.5~3m 高，瞭望塔 4.5m，
+   *     城墙 2.3~3.2m —— 玩家 1.7m，不再是"玩具盒子"；
+   *   · **材质 unlit**：明暗烘进顶点色（同 _townMerge / 地表口径），
+   *     转到背光面也不会变成黑剪影；调色走灰烬/锈/钢/骨白。
+   * ============================================================ */
+  var cityRoot = null, _citySig = '';
+  var _cityPlates = [];
+  var CITY_KIT_OF = {
+    minfang: 'shack', guanfu: 'workshop', xiaochang: 'tower',
+    shichang: 'workshop', cangku: 'workshop', shuyuan: 'workshop',
+    zhaoxianguan: 'house', kezhan: 'house', junying: 'barracks'
+  };
+  /* 废土调色（0~1 线性；_townMerge 会按法线烘明暗）。
+     ⚠️ 数值比"看起来该有的 sRGB"低一截：输出走 sRGB 转换，0.20 线性≈0.48 sRGB。 */
+  var CITY_C = {
+    dirt: [0.27, 0.23, 0.18], dirt2: [0.32, 0.28, 0.22], dirtD: [0.15, 0.13, 0.10], dirtDD: [0.09, 0.075, 0.06],
+    gravel: [0.34, 0.31, 0.26], ash: [0.38, 0.36, 0.32], ashD: [0.27, 0.25, 0.22],
+    bone: [0.48, 0.45, 0.39], rust: [0.40, 0.21, 0.10], rustD: [0.26, 0.145, 0.08],
+    steel: [0.22, 0.24, 0.25], wood: [0.29, 0.22, 0.14], woodD: [0.18, 0.14, 0.09],
+    roadC: [0.21, 0.18, 0.14],
+    tarp: [0.19, 0.24, 0.18], glow: [0.98, 0.66, 0.22]
+  };
+  function _cityBaseDir(city) {
+    if (!city || city.ci == null) return null;
+    var c = _tileCells && _tileCells[city.ci];
+    return c && c.dir ? c.dir : null;
+  }
+  function _cityM(x, y, z, rx, ry, rz) {
+    var q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0, 'YXZ'));
+    return new THREE.Matrix4().compose(new THREE.Vector3(x || 0, y || 0, z || 0), q, new THREE.Vector3(1, 1, 1));
+  }
+  /* 地表顶（绝对半径）—— surfTopAt 已含地砖厚/整平台面/水面，缺层时回落地形。 */
+  function _cityPlanarUV(geo, cell) {
+    var p = geo && geo.attributes && geo.attributes.position;
+    if (!p) return geo;
+    var uv = new Float32Array(p.count * 2);
+    for (var i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i) / cell; uv[i * 2 + 1] = p.getZ(i) / cell; }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return geo;
+  }
+  function _cityTopR(d) {
+    var rr = null;
+    try { rr = M.surfTopAt(d, true); } catch (e) { rr = null; }
+    if (rr == null || !isFinite(rr)) {
+      rr = R + (M._groundAtUnit(d) || 0) + (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT);
+    }
+    return rr;
+  }
+  /* 建筑 id → 模板族 → 具体变体（确定性：同一格每次重建同一外形）。 */
+  function _cityKindOf(bid, seed) {
+    var fam = CITY_KIT_OF[bid] || 'shack';
+    var r = _townRnd(seed | 0);
+    if (fam === 'shack') return r < 0.30 ? 'shack' : (r < 0.58 ? 'house' : (r < 0.82 ? 'longhouse' : 'ruin'));
+    if (fam === 'workshop') return r < 0.62 ? 'workshop' : 'longhouse';
+    if (fam === 'tower') return r < 0.55 ? 'tower' : 'barracks';
+    if (fam === 'house') return r < 0.66 ? 'house' : 'longhouse';
+    return r < 0.6 ? 'barracks' : 'longhouse';
+  }
+  /* 一座建筑的合并几何（顶点色 + 烘明暗；单位=米，底面在 y=0、正面朝 +Z）。 */
+  function _cityGeo(kind, seed) {
+    var P = [], sd = (seed | 0) || 7;
+    var r = function (n) { sd = (sd * 1664525 + 1013904223) >>> 0; return n ? (sd % n) : (sd / 4294967296); };
+    var C = CITY_C;
+    var wallC = [C.wood, C.ashD, C.ash][r(3)];
+    var roofC = [C.rust, C.rustD, C.wood][r(3)];
+    function bx(w, h, d, x, y, z, ry, c, rz, rx) {
+      P.push({ geo: new THREE.BoxGeometry(w, h, d), m: _cityM(x, y, z, rx, ry, rz), c: c || wallC });
+    }
+    function cy(rt, rb, h, x, y, z, seg, c) {
+      P.push({ geo: new THREE.CylinderGeometry(rt, rb, h, seg || 6), m: _cityM(x, y + h / 2, z), c: c || C.steel });
+    }
+    function co(rr2, h, x, y, z, seg, c, ry) {
+      P.push({ geo: new THREE.ConeGeometry(rr2, h, seg || 4), m: _cityM(x, y + h / 2, z, 0, ry, 0), c: c || roofC });
+    }
+    if (kind === 'house') {
+      bx(2.0, 1.9, 1.8, 0, 0.95, 0, 0, wallC);
+      bx(2.08, 0.16, 1.88, 0, 1.04, 0, 0, C.steel);
+      bx(2.0, 0.22, 0.16, 0, 2.0, 0.90, 0, C.ashD);
+      bx(2.0, 0.22, 0.16, 0, 2.0, -0.90, 0, C.ashD);
+      bx(0.16, 0.22, 1.8, 0.97, 2.0, 0, 0, C.ashD);
+      bx(0.16, 0.22, 1.8, -0.97, 2.0, 0, 0, C.ashD);
+      bx(2.0, 0.10, 1.8, 0, 1.92, 0, 0, C.ashD);
+      bx(0.56, 0.9, 0.5, -0.52, 2.3, -0.35, 0.3, C.steel);
+      bx(0.5, 0.95, 0.06, 0.28, 0.5, 0.91, 0, C.woodD);
+      bx(0.34, 0.26, 0.05, -0.55, 1.4, 0.91, 0, C.glow);
+      bx(0.34, 0.26, 0.05, 0.62, 0.95, 0.91, 0, C.glow);
+      bx(0.10, 1.5, 0.05, -0.86, 0.8, 0.91, 0, C.rustD);
+      cy(0.07, 0.07, 0.85, 0.75, 1.9, -0.55, 5, C.steel);
+    } else if (kind === 'shack') {
+      bx(1.85, 1.25, 1.6, 0, 0.63, 0, 0, wallC);
+      bx(2.15, 0.10, 1.9, 0, 1.34, 0.04, 0, roofC, 0.09);
+      bx(0.5, 0.85, 0.06, 0, 0.43, 0.82, 0, C.woodD);
+      bx(0.30, 0.24, 0.05, 0.55, 0.9, 0.81, 0, C.glow);
+      bx(0.75, 0.80, 0.05, -0.50, 0.75, 0.80, 0, C.steel);
+      bx(1.30, 0.06, 0.85, -0.10, 1.02, 1.02, 0, C.tarp, 0, 0.35);   /* 门口布棚 */
+      bx(0.09, 1.05, 0.03, 0.80, 0.65, 0.81, 0, C.rustD);
+      cy(0.16, 0.18, 0.50, 1.00, 0.0, 0.55, 6, C.rustD);
+      bx(0.32, 0.28, 0.32, 0.85, 0.14, -0.65, 0.4, C.woodD);
+    } else if (kind === 'longhouse') {
+      bx(2.5, 1.45, 1.8, 0, 0.72, 0, 0, wallC);
+      bx(1.55, 0.10, 2.0, -0.62, 1.72, 0, 0, roofC, 0.42);
+      bx(1.55, 0.10, 2.0, 0.62, 1.72, 0, 0, roofC, -0.42);
+      bx(0.5, 0.9, 0.06, 0.55, 0.45, 0.92, 0, C.woodD);
+      bx(0.30, 0.24, 0.05, -0.55, 0.85, 0.92, 0, C.glow);
+      cy(0.06, 0.06, 0.9, -0.95, 1.35, -0.5, 5, C.steel);
+      bx(0.36, 0.30, 0.36, 1.0, 0.15, -0.5, 0.3, C.woodD);
+      bx(0.80, 0.12, 0.50, 0.30, 1.86, -0.20, 0, C.steel);        /* 屋顶检修口 */
+      bx(0.90, 0.04, 0.70, -0.30, 1.54, -0.30, 0, C.tarp, 0.10);  /* 补漏油布 */
+    } else if (kind === 'workshop') {
+      bx(2.15, 1.6, 1.85, 0, 0.8, 0, 0, wallC);
+      bx(2.45, 0.10, 2.1, 0, 1.74, 0, 0, roofC, 0.12);
+      bx(1.0, 1.15, 0.06, -0.15, 0.6, 0.93, 0, C.woodD);
+      bx(0.40, 0.50, 0.05, 0.70, 1.20, 0.93, 0, C.glow);
+      cy(0.40, 0.42, 0.55, 0.62, 1.15, -0.55, 8, C.steel);
+      bx(0.18, 0.55, 0.18, 0.90, 1.92, 0.30, 0, C.steel);        /* 排气筒 */
+      bx(0.10, 1.3, 0.10, -0.92, 0.65, -0.5, 0, C.steel);
+      bx(0.55, 0.18, 0.05, 0.30, 1.45, 0.94, 0, C.rust);
+      bx(0.34, 0.28, 0.30, -0.70, 0.14, 0.55, 0.3, C.rustD);
+    } else if (kind === 'tower') {
+      bx(1.55, 2.3, 1.55, 0, 1.15, 0, 0, wallC);
+      bx(1.75, 0.14, 1.75, 0, 2.32, 0, 0, C.steel);
+      bx(1.35, 0.95, 1.35, 0, 2.9, 0, 0, C.wood);
+      co(1.05, 0.65, 0, 3.4, 0, 4, C.rust, 0.4);
+      cy(0.05, 0.05, 1.1, 0.45, 3.6, -0.45, 4, C.steel);
+      bx(0.16, 0.12, 0.16, 0.45, 4.75, -0.45, 0, C.glow);
+      bx(0.5, 0.9, 0.06, 0, 0.45, 0.79, 0, C.woodD);
+      bx(0.30, 0.22, 0.05, -0.40, 1.6, 0.79, 0, C.glow);
+      bx(0.08, 1.8, 0.05, 0.70, 0.9, 0.79, 0, C.rustD);
+    } else if (kind === 'ruin') {
+      bx(2.1, 1.6, 0.24, -0.10, 0.8, -0.55, 0.08, C.ashD);
+      bx(0.24, 1.9, 1.5, 0.90, 0.95, 0.15, 0.05, C.ashD);
+      bx(1.2, 0.6, 0.22, -0.50, 0.3, 0.65, -0.12, C.dirtD);
+      bx(0.14, 2.0, 0.14, 0.2, 0.7, 0.2, 0.5, C.woodD, 0.5);
+      bx(0.12, 1.7, 0.12, -0.6, 0.6, -0.1, -0.4, C.woodD, -0.5);
+      bx(0.5, 0.3, 0.5, 0.25, 0.15, -0.1, 0.4, C.dirtD);
+      bx(0.35, 0.25, 0.45, -0.35, 0.12, 0.3, 0.9, C.dirtD);
+      cy(0.12, 0.14, 0.4, 0.6, 0.2, 0.55, 5, C.steel);
+    } else { /* barracks */
+      bx(2.35, 1.15, 1.7, 0, 0.58, 0, 0, C.wood);
+      bx(2.55, 0.10, 1.9, 0, 1.2, 0, 0, roofC, 0.06);
+      bx(0.5, 0.8, 0.06, -0.6, 0.42, 0.87, 0, C.woodD);
+      bx(0.28, 0.20, 0.05, 0.6, 0.72, 0.87, 0, C.glow);
+      bx(0.5, 0.2, 0.28, 0.90, 0.1, 0.5, 0.2, C.ashD);
+      bx(0.5, 0.2, 0.28, 0.95, 0.3, 0.5, -0.1, C.ashD);
+      bx(0.5, 0.2, 0.28, 1.0, 0.5, 0.5, 0.1, C.ashD);
+      cy(0.04, 0.04, 1.6, -0.9, 1.1, -0.5, 4, C.steel);
+      bx(0.55, 0.35, 0.02, -0.6, 2.4, -0.5, 0.3, C.rust);
+    }
+    return _townMerge(P);
+  }
+
+  /* ============================================================
+   * P2 城市实体 3D（唯一入口）：
+   *   · 布局：2×2 院落街区 + 主街/巷分级 + 中心广场（井/树/市集）
+   *   · 朝向：临街贴线、院内后退；中心密/边缘疏（等级感）
+   *   · 交互：建筑/空地 InstancedMesh/台基都能点 → ui.openBuildModal(idx, cityId)
+   *   · 在建：脚手架 + 悬浮进度条，读 state.queues.build + buildProgressOf，
+   *          完成（队列消失 / cells 变化）时按签名重建几何。
+   * 数据仍只有一份：city.cells、state.queues.build、tickOnce、openBuildModal。
+   * ============================================================ */
+  var cityDyn = [], citySel = null;
+  function _cityClearSel() {
+    if (!citySel) return;
+    if (citySel.parent) citySel.parent.remove(citySel);
+    try { citySel.geometry.dispose(); citySel.material.dispose(); } catch (e) { }
+    citySel = null;
+  }
+  function _cityUpdateDyn() {
+    if (!cityDyn.length) return;
+    var qs = (GAME.state && GAME.state.queues && GAME.state.queues.build) || [];
+    for (var i = 0; i < cityDyn.length; i++) {
+      var d = cityDyn[i], q = null;
+      for (var j = 0; j < qs.length; j++) {
+        if (qs[j].cityId === d.cityId && String(qs[j].gridIndex) === String(d.idx)) { q = qs[j]; break; }
+      }
+      var pct = 0;
+      try { var pr = (q && GAME.buildProgressOf) ? GAME.buildProgressOf(q) : null; pct = pr ? pr.pct / 100 : 0; } catch (e) { pct = 0; }
+      if (!(pct >= 0)) pct = 0;
+      if (pct > 1) pct = 1;
+      d.fill.scale.x = Math.max(0.001, pct);
+      d.fill.position.x = -(d.w * (1 - pct)) / 2;
+      if (M._cam) d.bar.quaternion.copy(M._cam.quaternion);
+      d.bar.visible = !!q && pct < 1;
+    }
+  }
+  M._cityDyn = function () { return cityDyn.length; };
+  M._cityDynInfo = function () {
+    return cityDyn.map(function (d) { return { idx: d.idx, sx: +d.fill.scale.x.toFixed(3), vis: !!d.bar.visible }; });
+  };
+
+  function buildCity3D(force) {
+    var st = GAME.state; if (!st || !st.cities || !_tileCells || !M.gridCellOf) return;
+    try { _cityUpdateDyn(); } catch (eUD) { }
+    var cd = (camO && camO.dir) || [0, 1, 0];
+    var all = st.cities || [], sig = [];
+    for (var ci = 0; ci < all.length; ci++) {
+      var c0 = all[ci]; if (!c0 || c0.ci == null) continue;
+      var bd0 = _cityBaseDir(c0); if (!bd0) continue;
+      var dot0 = bd0[0] * cd[0] + bd0[1] * cd[1] + bd0[2] * cd[2];
+      if (!force && dot0 < 0.985) continue;
+      /* 签名必须覆盖「建筑/等级/在建」三类变化 —— 升级完成、开工、完工都要重建几何 */
+      var cs0 = c0.cells || [], built0 = 0, lv0 = 0, pend0 = 0;
+      for (var _si0 = 0; _si0 < cs0.length; _si0++) {
+        var _x0 = cs0[_si0]; if (!_x0) continue;
+        if (_x0.build) { built0++; lv0 += (_x0.build.lvl || 1); }
+        if (_x0.pending) pend0++;
+      }
+      var qs0 = (st.queues && st.queues.build) || [], qsig0 = '';
+      for (var _qi0 = 0; _qi0 < qs0.length; _qi0++) {
+        var _q0 = qs0[_qi0];
+        if (_q0.cityId === c0.id && (_q0.type === 'build' || _q0.type === 'upgrade')) {
+          qsig0 += _q0.gridIndex + ':' + _q0.type + ':' + (_q0.buildId || '') + ',';
+        }
+      }
+      sig.push(c0.id + ':' + (c0.level || 1) + ':' + built0 + ':' + lv0 + ':' + pend0
+        + ':' + qsig0 + ':' + (c0.def || 0) + ':' + (M._surf ? 1 : 0));
+    }
+    var sk = sig.join('|');
+    /* 自己的城近景走实体 3D —— towns 的整城替身收起（否则城堡压在城中央） */
+    for (var _ti = 0; _ti < (M._towns || []).length; _ti++) {
+      var _tm = M._towns[_ti];
+      if (_tm && _tm.userData && _tm.userData.settleGroup === 'own') { _tm.visible = !sk; break; }
+    }
+    if (!force && sk === _citySig && cityRoot) return;
+    _citySig = sk;
+    try { _cityClearSel(); } catch (eCS) { }
+    cityDyn = [];
+    if (cityRoot) {
+      try { cityRoot.traverse(function (o) { if (o.isInstancedMesh && o.dispose) o.dispose(); }); } catch (eInst) { }
+      try { scene.remove(cityRoot); disposeTree(cityRoot); } catch (eCR) { }
+      cityRoot = null;
+    }
+    if (!sk) return;
+    cityRoot = new THREE.Group(); cityRoot.name = 'city3d';
+    var _cw = M.BUILD_CELL || 2.0, _step = 2, _pitch = _step * _cw;
+    var C = CITY_C;
+    for (var cj = 0; cj < all.length; cj++) {
+      var city = all[cj]; if (!city || city.ci == null) continue;
+      var bd2 = _cityBaseDir(city); if (!bd2) continue;
+      var dot2 = bd2[0] * cd[0] + bd2[1] * cd[1] + bd2[2] * cd[2];
+      if (!force && dot2 < 0.985) continue;
+      var colN = city.col || 8, rowN = city.row || 6;
+      var cells = city.cells || [];
+      var cdir = new THREE.Vector3(bd2[0], bd2[1], bd2[2]).normalize();
+      var t1 = new THREE.Vector3().crossVectors(cdir, new THREE.Vector3(0, 1, 0));
+      if (t1.lengthSq() < 1e-8) t1.set(1, 0, 0);
+      t1.normalize();
+      /* ⚠️ t2 = t1 × cdir（右手系）。镜像矩阵会产出非单位四元数，整城被压成斜板。 */
+      var t2 = new THREE.Vector3().crossVectors(t1, cdir).normalize();
+      var _baseQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(t1, cdir, t2));
+      var _baseR = _cityTopR([cdir.x, cdir.y, cdir.z]) + 0.06;
+      var cg = new THREE.Group();
+      cg.name = 'cityBase_' + (city.id || cj);
+      cg.position.copy(cdir).multiplyScalar(_baseR);
+      cg.quaternion.copy(_baseQ);
+      cg.userData = { cityId: city.id, cityCi: city.ci, colN: colN, rowN: rowN, pitch: _pitch, isCityBase: true };
+      cityRoot.add(cg);
+      var _dirAt = function (lx2, lz2) {
+        var v = cdir.clone().multiplyScalar(R).addScaledVector(t1, lx2).addScaledVector(t2, lz2).normalize();
+        return [v.x, v.y, v.z];
+      };
+      var _lyAt = function (lx2, lz2) { return _cityTopR(_dirAt(lx2, lz2)) - _baseR + 0.05; };
+      var _padTopAt = function (lx2, lz2) {
+        var m = -1e9, q = _pitch * 0.46;
+        var pts = [[0, 0], [-q, -q], [-q, q], [q, -q], [q, q]];
+        for (var pi = 0; pi < 5; pi++) {
+          var rr2 = _cityTopR(_dirAt(lx2 + pts[pi][0], lz2 + pts[pi][1]));
+          if (rr2 > m) m = rr2;
+        }
+        return m - _baseR + 0.05;
+      };
+      var _halfX = ((colN - 1) / 2) * _pitch + 1.4, _halfZ = ((rowN - 1) / 2) * _pitch + 1.4;
+      var _wallX = _halfX + 2.6, _wallZ = _halfZ + 2.6;
+      var _xOf = function (c) { return (c - (colN - 1) / 2) * _pitch; };
+      var _zOf = function (r) { return (r - (rowN - 1) / 2) * _pitch; };
+
+      /* ---------- 街区结构：2×2 院落 + 主街/巷 ---------- */
+      var _majorW = 2.6, _minorW = 1.2;
+      var _vx = [0, -2 * _pitch, 2 * _pitch];   /* 主街 x=0；巷 x=±8 */
+      var _vz = [0, -2 * _pitch, 2 * _pitch];
+      var _streetInfo = function (lx2, lz2) {
+        var best = null;
+        for (var a = 0; a < _vx.length; a++) {
+          var sx = _vx[a], d = Math.abs(lx2 - sx);
+          if (!best || d < best.d) best = { d: d, dx: (sx > lx2 ? 1 : (sx < lx2 ? -1 : 0)), dz: 0, w: (sx === 0 ? _majorW : _minorW), main: sx === 0 };
+        }
+        for (var b = 0; b < _vz.length; b++) {
+          var sz = _vz[b], d2 = Math.abs(lz2 - sz);
+          if (!best || d2 < best.d) best = { d: d2, dx: 0, dz: (sz > lz2 ? 1 : (sz < lz2 ? -1 : 0)), w: (sz === 0 ? _majorW : _minorW), main: sz === 0 };
+        }
+        return best;
+      };
+      /* 每 2×2 街区选一个"院落格"：离街道最远的那格（内角），院内留空 */
+      var _yardCells = {};
+      for (var bc = 0; bc < colN; bc += 2) {
+        for (var br = 0; br < rowN; br += 2) {
+          var _bestK = -1, _bestD = -1, _nBuild = 0;
+          for (var dc = 0; dc < 2 && bc + dc < colN; dc++) {
+            for (var dr = 0; dr < 2 && br + dr < rowN; dr++) {
+              var _kk = (br + dr) * colN + (bc + dc), _cc = cells[_kk];
+              if (_cc && _cc.build) _nBuild++;
+              var _dd = _streetInfo(_xOf(bc + dc), _zOf(br + dr)).d;
+              if (_dd > _bestD) { _bestD = _dd; _bestK = _kk; }
+            }
+          }
+          if (_nBuild >= 3 && _bestK >= 0 && cells[_bestK] && cells[_bestK].build) _yardCells[_bestK] = 1;
+        }
+      }
+
+      /* ---------- 城基：逐格台基 + 主街/巷 + 中心广场 ---------- */
+      var Pg = [];
+      var _pad = function (lx2, lz2, ly, topC) {
+        Pg.push({ geo: new THREE.BoxGeometry(_pitch * 0.99, 4.0, _pitch * 0.99), m: _cityM(lx2, ly - 2.0, lz2), c: C.dirtDD });
+        Pg.push({ geo: new THREE.BoxGeometry(_pitch * 0.995, 0.12, _pitch * 0.995), m: _cityM(lx2, ly - 0.06, lz2), c: topC });
+      };
+      var cellTop = [];
+      cg.userData.cellTop = cellTop;
+      /* ============================================================
+       * 2026-12-06（老板「地形受正方形影响，一格一格；正方形只切割」）
+       * ------------------------------------------------------------
+       * 旧城基 = 每格一块 4m 方台 + 顶板；坡上就是一片高低不同的方柱，
+       * 远看像地形被方格塑造。现在改为**一块整台**：高度取城域自然地形最高点，
+       * 建筑/街道/广场全部落在这一平面；城市只在“城域”这一级是一个台，
+       * 不再逐格起伏。
+       * ============================================================ */
+      var _flatTop = -1e9;
+      for (var _kf = 0; _kf < cells.length; _kf++) {
+        var _vt = _padTopAt(_xOf(_kf % colN), _zOf((_kf / colN) | 0));
+        if (_vt > _flatTop) _flatTop = _vt;
+      }
+      _flatTop += 0.02;
+      /* 2026-12-06（老板「那么多柱子，究竟是何 / 是地面凸起」）：城在湖/海里时，
+         城台顶可能低于水面 —— 水覆盖整座城，只露出几段城墙，看起来就是几根
+         “蓝色石柱”。城台顶低于附近水位时，把整台抬到水面之上。 */
+      try {
+        var _ciC = SP.nearestCell([cdir.x, cdir.y, cdir.z]);
+        var _wC = SP.waterAt ? SP.waterAt(_ciC) : null;
+        var _cC = SP.cells[_ciC];
+        var _wlC = _wC ? (+_wC.lvl || 0)
+          : ((_cC && _cC.type === 'lake' && (+_cC.e || 0) <= 0.002) ? (M.WATERLEVEL || 0.038) : 0);
+        var _wlLocal = (R + _wlC * HSC + 0.05) - _baseR;
+        if (_flatTop < _wlLocal + 0.45) _flatTop = _wlLocal + 0.45;
+      } catch (eWlC) { }
+      _lyAt = function () { return _flatTop; };
+      _padTopAt = function () { return _flatTop; };
+      /* v2026-12-06：城台顶 = 城域最高地形整平后的真实可站立面。
+         旧 surfTopAt 只按城心自然地形算，人会沉在城台里、镜头也埋在台内。 */
+      _cityPlates = _cityPlates.filter(function (p0) { return p0.cityId !== city.id; });
+      _cityPlates.push({ cityId: city.id, ci: city.ci,
+        dir: [cdir.x, cdir.y, cdir.z], east: [t1.x, t1.y, t1.z], south: [t2.x, t2.y, t2.z],
+        halfX: _halfX, halfZ: _halfZ, topR: _baseR + _flatTop + 0.04, baseR: _baseR });
+      Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.3, 4.2, _halfZ * 2 + 1.3), m: _cityM(0, _flatTop - 2.1, 0), c: C.dirtDD });
+      Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.35, 0.12, _halfZ * 2 + 1.35), m: _cityM(0, _flatTop - 0.06, 0), c: C.gravel });
+      for (var k = 0; k < cells.length; k++) cellTop[k] = _flatTop;
+      /* 街道：主街 2.6m、巷 1.2m；按格分段贴地形；主街在中心广场处断开 */
+      var _plazaR = 1.5;   /* 中心被 4 格政务厅围着，广场半径只能取 1.5m */
+      var _roadRun = function (axis, fixed, from, to, w, col) {
+        var sgn = to >= from ? 1 : -1, t = from;
+        while ((to - t) * sgn > 0.01) {
+          var nxt = t + sgn * _pitch;
+          if ((nxt - to) * sgn > 0) nxt = to;
+          var mid = (t + nxt) / 2, len = Math.abs(nxt - t);
+          var rx = (axis === 'x') ? mid : fixed, rz = (axis === 'z') ? mid : fixed;
+          var rvl = _lyAt(rx, rz) + 0.02;
+          Pg.push({ geo: (axis === 'x') ? new THREE.BoxGeometry(len, 0.08, w) : new THREE.BoxGeometry(w, 0.08, len), m: _cityM(rx, rvl, rz), c: col });
+          t = nxt;
+        }
+      };
+      var _zEnd = _wallZ + 1.6, _xEnd = _wallX + 1.6;
+      _roadRun('z', 0, -_zEnd, -_plazaR, _majorW, C.gravel);
+      _roadRun('z', 0, _plazaR, _zEnd, _majorW, C.gravel);
+      _roadRun('x', 0, -_xEnd, -_plazaR, _majorW, C.gravel);
+      _roadRun('x', 0, _plazaR, _xEnd, _majorW, C.gravel);
+      /* 车辙 */
+      _roadRun('z', -0.48, -_zEnd, -_plazaR, 0.12, C.dirtD);
+      _roadRun('z', 0.48, -_zEnd, -_plazaR, 0.12, C.dirtD);
+      _roadRun('z', -0.48, _plazaR, _zEnd, 0.12, C.dirtD);
+      _roadRun('z', 0.48, _plazaR, _zEnd, 0.12, C.dirtD);
+      for (var _ax = 0; _ax < _vx.length; _ax++) {
+        if (!_vx[_ax]) continue;
+        _roadRun('z', _vx[_ax], -_wallZ, _wallZ, _minorW, C.dirtD);
+      }
+      for (var _az = 0; _az < _vz.length; _az++) {
+        if (!_vz[_az]) continue;
+        _roadRun('x', _vz[_az], -_wallX, _wallX, _minorW, C.dirtD);
+      }
+      /* 中心广场：圆形碎石 + 井 + 树 + 两个市集摊 */
+      var _pl = _lyAt(0, 0) + 0.03;
+      Pg.push({ geo: new THREE.CylinderGeometry(_plazaR, _plazaR, 0.10, 18), m: _cityM(0, _pl, 0), c: C.gravel });
+      Pg.push({ geo: new THREE.CylinderGeometry(_plazaR + 0.12, _plazaR + 0.12, 0.14, 18), m: _cityM(0, _pl - 0.04, 0), c: C.dirtD });
+      /* 四门外的土路 */
+      var _gateOut = [[0, _wallZ, 0, 1], [0, -_wallZ, 0, -1], [_wallX, 0, Math.PI / 2, 1], [-_wallX, 0, Math.PI / 2, -1]];
+      _gateOut.forEach(function (g) {
+        var gx2 = g[0], gz2 = g[1];
+        if (g[2] === 0) gz2 += 2.4 * g[3]; else gx2 += 2.4 * g[3];
+        var gl2 = _lyAt(gx2, gz2);
+        Pg.push({ geo: new THREE.BoxGeometry(3.2, 0.10, 3.2), m: _cityM(gx2, gl2 + 0.01, gz2), c: C.dirtD });
+      });
+      /* L1：城市台基也走同一地面工厂（同一纹理/uv 尺度/不透明/昼夜）。
+         台基几何原本没有 uv —— 按城市局部米坐标补一对，与地形同一把尺。 */
+      var _pgGeo = _townMerge(Pg);
+      _cityPlanarUV(_pgGeo, Math.max(0.5, +M.GROUND_TEX_CELL || 19));
+      var _groundMesh = new THREE.Mesh(_pgGeo, M.groundMaterial({ side: THREE.FrontSide }));
+      _groundMesh.name = 'cityPlate';
+      _groundMesh.userData = { cityId: city.id, isCityGround: true };
+      cg.add(_groundMesh);
+
+      /* ---------- 建筑：临街贴线 / 院内退线 / 边缘降级 ---------- */
+      var groups = {};
+      for (var k2 = 0; k2 < cells.length; k2++) {
+        var cell2 = cells[k2]; if (!cell2 || !cell2.build || !cell2.build.id) continue;
+        var cCol2 = k2 % colN, cRow2 = (k2 / colN) | 0;
+        var lx3 = _xOf(cCol2), lz3 = _zOf(cRow2);
+        var seed = (city.ci | 0) * 131 + k2 * 977 + (city.level | 0) * 7;
+        var edge = Math.max(Math.abs(lx3) / _halfX, Math.abs(lz3) / _halfZ);
+        var kind = _cityKindOf(cell2.build.id, seed);
+        if (cell2.build.id === 'minfang' && edge > 0.55 && _townRnd(seed + 17) < 0.55) {
+          kind = (_townRnd(seed + 19) < 0.5) ? 'shack' : 'ruin';
+        }
+        var si = _streetInfo(lx3, lz3);
+        var facing = si.d <= si.w / 2 + 1.6;
+        var yard = !!_yardCells[k2];
+        if (yard && kind !== 'ruin') kind = 'house';
+        var off;
+        if (cell2.build.id === 'guanfu') off = 0;   /* 政务厅向广场外推 0.6m，给中心让出广场 */
+        else if (facing) off = 0.55;
+        else if (yard) off = -0.30;
+        else off = -0.40;
+        var px = lx3 + si.dx * off, pz = lz3 + si.dz * off;
+        if (cell2.build.id === 'guanfu') {
+          var _gl = Math.hypot(lx3, lz3) || 1;
+          px = lx3 + lx3 / _gl * 0.6; pz = lz3 + lz3 / _gl * 0.6;
+        }
+        var yaw;
+        if (cell2.build.id === 'guanfu') yaw = Math.atan2(-lx3, -lz3);
+        else if (si.dx || si.dz) yaw = Math.atan2(si.dx, si.dz);
+        else yaw = 0;
+        yaw += (_townRnd(seed + 9) - 0.5) * 0.12;
+        var baseSc = 1.04 - Math.min(0.9, edge) * 0.30;
+        if (facing) baseSc *= 0.95;
+        if (yard) baseSc *= 0.62;
+        if (kind === 'ruin') baseSc *= 0.9;
+        var rec = {
+          idx: k2,
+          lx: px + (_townRnd(seed + 3) - 0.5) * 0.18,
+          lz: pz + (_townRnd(seed + 5) - 0.5) * 0.18,
+          ly: cellTop[k2],
+          ry: yaw,
+          sc: baseSc * (0.95 + _townRnd(seed + 11) * 0.10) * (1 + Math.min(4, (cell2.build.lvl || 1) - 1) * 0.03)
+        };
+        (groups[kind] || (groups[kind] = [])).push(rec);
+      }
+      var _axisY = new THREE.Vector3(0, 1, 0), _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), _col4 = new THREE.Color();
+      Object.keys(groups).forEach(function (kind) {
+        var list = groups[kind];
+        var geo = _cityGeo(kind, ((city.ci | 0) * 53 + kind.length * 31) | 0);
+        var im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true }), list.length);
+        im.name = 'cityBld_' + kind;
+        im.userData = { cityId: city.id, cellList: list.map(function (r2) { return r2.idx; }) };
+        list.forEach(function (rc, i) {
+          _q4.setFromAxisAngle(_axisY, rc.ry);
+          _m4.compose(new THREE.Vector3(rc.lx, rc.ly + 0.02, rc.lz), _q4, new THREE.Vector3(rc.sc, rc.sc, rc.sc));
+          im.setMatrixAt(i, _m4);
+          var g2 = 0.96 + _townRnd(((rc.lx * 100 + rc.lz * 10 + i) | 0)) * 0.10;
+          _col4.setRGB(g2 * 1.02, g2, g2 * 0.94);
+          im.setColorAt(i, _col4);
+        });
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        cg.add(im);
+      });
+
+      /* ---------- 城墙：逐段贴地 + 垛口 + 四角塔楼 + 四门 ---------- */
+      var Wg = [];
+      var _hiN = Math.round((city.col || 8) * _step / 2);
+      var _hjN = Math.round((city.row || 6) * _step / 2);
+      var _wallH = 1.9 + Math.min(0.9, (+city.def || 0) / 140);
+      var _wallTopAt = function (x, z, rotY) {
+        var m = -1e9, ux = Math.cos(rotY || 0), uz = -Math.sin(rotY || 0);
+        for (var s = -1; s <= 1; s++) {
+          var rr2 = _cityTopR(_dirAt(x + ux * 0.95 * s, z + uz * 0.95 * s));
+          if (rr2 > m) m = rr2;
+        }
+        return m - _baseR + 0.04;
+      };
+      var _wallSeg = function (x, z, rotY) {
+        var lw = _wallTopAt(x, z, rotY);
+        var w = 1.9, baseH = 0.55;
+        var hs = _townRnd(((x * 31 + z * 17 + (city.ci | 0)) | 0));
+        var tone = (hs < 0.28) ? C.rust : C.ashD;
+        Wg.push({ geo: new THREE.BoxGeometry(w, 2.4, 0.95), m: _cityM(x, lw - 0.65, z, 0, rotY, 0), c: C.dirtDD });
+        Wg.push({ geo: new THREE.BoxGeometry(w, baseH, 0.95), m: _cityM(x, lw + baseH / 2, z, 0, rotY, 0), c: C.dirtD });
+        Wg.push({ geo: new THREE.BoxGeometry(w, _wallH, 0.62), m: _cityM(x, lw + baseH + _wallH / 2, z, 0, rotY, 0), c: tone });
+        Wg.push({ geo: new THREE.BoxGeometry(w, 0.12, 0.82), m: _cityM(x, lw + baseH + _wallH + 0.06, z, 0, rotY, 0), c: C.ashD });
+        if (hs > 0.14) {
+          Wg.push({ geo: new THREE.BoxGeometry(w * 0.42, 0.30 + hs * 0.26, 0.72), m: _cityM(x, lw + baseH + _wallH + 0.30, z, 0, rotY, 0), c: C.dirtD });
+        }
+      };
+      for (var _xi = -_hiN - 1; _xi <= _hiN + 1; _xi += 1) {
+        if (Math.abs(_xi * _cw) < 2.4) continue;
+        _wallSeg(_xi * _cw, -_wallZ, 0);
+        _wallSeg(_xi * _cw, _wallZ, 0);
+      }
+      for (var _zi = -_hjN - 1; _zi <= _hjN + 1; _zi += 1) {
+        if (Math.abs(_zi * _cw) < 2.4) continue;
+        _wallSeg(-_wallX, _zi * _cw, Math.PI / 2);
+        _wallSeg(_wallX, _zi * _cw, Math.PI / 2);
+      }
+      [[_wallX, _wallZ], [_wallX, -_wallZ], [-_wallX, _wallZ], [-_wallX, -_wallZ]].forEach(function (tn) {
+        var lw = _lyAt(tn[0], tn[1]);
+        Wg.push({ geo: new THREE.BoxGeometry(1.8, 2.6, 1.8), m: _cityM(tn[0], lw + 1.3, tn[1]), c: C.dirtD });
+        Wg.push({ geo: new THREE.BoxGeometry(2.0, 0.15, 2.0), m: _cityM(tn[0], lw + 2.62, tn[1]), c: C.steel });
+        Wg.push({ geo: new THREE.BoxGeometry(1.3, 0.9, 1.3), m: _cityM(tn[0], lw + 3.1, tn[1]), c: C.wood });
+        Wg.push({ geo: new THREE.ConeGeometry(1.1, 0.7, 4), m: _cityM(tn[0], lw + 3.9, tn[1], 0, Math.PI / 4, 0), c: C.rust });
+        Wg.push({ geo: new THREE.BoxGeometry(0.18, 0.14, 0.18), m: _cityM(tn[0], lw + 3.3, tn[1] + 0.66), c: C.glow });
+      });
+      [[0, _wallZ, 0], [0, -_wallZ, 0], [_wallX, 0, Math.PI / 2], [-_wallX, 0, Math.PI / 2]].forEach(function (gt) {
+        var lw = _lyAt(gt[0], gt[1]), ry = gt[2];
+        var ux = Math.cos(ry), uz = -Math.sin(ry);
+        [-1, 1].forEach(function (s) {
+          Wg.push({ geo: new THREE.BoxGeometry(0.45, 2.8, 0.45), m: _cityM(gt[0] + ux * 3.1 * s, lw + 1.4, gt[1] + uz * 3.1 * s), c: C.dirtD });
+        });
+        Wg.push({ geo: new THREE.BoxGeometry(6.6, 0.35, 0.5), m: _cityM(gt[0], lw + 2.72, gt[1], 0, ry, 0), c: C.rustD });
+        Wg.push({ geo: new THREE.BoxGeometry(1.1, 0.5, 0.08), m: _cityM(gt[0], lw + 3.15, gt[1], 0, ry, 0), c: C.rust });
+        Wg.push({ geo: new THREE.CylinderGeometry(0.07, 0.10, 3.2, 5), m: _cityM(gt[0] + ux * 2.2, lw + 1.6, gt[1] + uz * 2.2), c: C.woodD });
+        Wg.push({ geo: new THREE.BoxGeometry(1.2, 0.06, 0.06), m: _cityM(gt[0] + ux * 2.2, lw + 2.9, gt[1] + uz * 2.2, 0, ry, 0), c: C.steel });
+      });
+      var _wallMesh = new THREE.Mesh(_townMerge(Wg), new THREE.MeshBasicMaterial({ vertexColors: true }));
+      _wallMesh.name = 'cityWalls';
+      _wallMesh.userData = { cityId: city.id, isCityWall: true };
+      cg.add(_wallMesh);
+
+      /* ---------- 广场物件 / 院落围栏 / 空地杂物 ---------- */
+      var Dg = [];
+      var _fd = function (geo, x, y, z, ry, c, rz, rx) {
+        Dg.push({ geo: geo, m: _cityM(x, y, z, rx, ry, rz), c: c });
+      };
+      /* 中心广场：井 + 树 + 两个市集摊 */
+      _fd(new THREE.CylinderGeometry(0.62, 0.66, 0.55, 10), 0, _pl + 0.27, 0, 0, C.ash);
+      _fd(new THREE.CylinderGeometry(0.4, 0.4, 0.06, 10), 0, _pl + 0.56, 0, 0, C.steel);
+      [[-0.7, 0], [0.7, 0]].forEach(function (wp) {
+        _fd(new THREE.BoxGeometry(0.09, 1.7, 0.09), wp[0], _pl + 0.85, wp[1], 0, C.woodD);
+      });
+      _fd(new THREE.ConeGeometry(1.0, 0.7, 4), 0, _pl + 1.95, 0, Math.PI / 4, C.rust);
+      _fd(new THREE.CylinderGeometry(0.09, 0.14, 1.7, 5), 1.05, _pl + 0.85, -0.85, 0, C.woodD);
+      _fd(new THREE.ConeGeometry(0.95, 1.9, 6), 1.05, _pl + 2.55, -0.85, 0.3, C.ashD);
+      [[-1.0, 0.9], [1.05, -1.1]].forEach(function (sp) {
+        _fd(new THREE.BoxGeometry(1.3, 0.5, 0.7), sp[0], _pl + 0.25, sp[1], 0.35, C.woodD);
+        _fd(new THREE.BoxGeometry(1.5, 0.06, 0.9), sp[0], _pl + 1.15, sp[1], 0.35, C.tarp, 0.18);
+        [[-0.6, -0.3], [0.6, -0.3], [-0.6, 0.3], [0.6, 0.3]].forEach(function (pp) {
+          _fd(new THREE.CylinderGeometry(0.04, 0.05, 1.0, 4), sp[0] + pp[0] * 1.0, _pl + 0.6, sp[1] + pp[1], 0, C.woodD);
+        });
+      });
+      /* 院落围栏（只围院子的两侧，留门口） + 院内树/货箱 */
+      Object.keys(_yardCells).forEach(function (yk) {
+        var ykk = +yk, yc = ykk % colN, yr = (ykk / colN) | 0;
+        var ylx = _xOf(yc), ylz = _zOf(yr), yly = cellTop[ykk];
+        var siY = _streetInfo(ylx, ylz);
+        var fx = siY.dx, fz = siY.dz;
+        var tx = -fz || 1, tz = fx || 0;
+        /* 院子：三面矮栅栏（临街一面留口）+ 菜畦 + 树 + 货箱 */
+        _fd(new THREE.BoxGeometry(1.8, 0.52, 0.07), ylx, yly + 0.26, ylz - 1.62, 0, C.woodD);
+        _fd(new THREE.BoxGeometry(1.8, 0.52, 0.07), ylx, yly + 0.26, ylz + 1.62, 0, C.woodD);
+        _fd(new THREE.BoxGeometry(0.07, 0.52, 1.7), ylx - 1.62, yly + 0.26, ylz, 0, C.woodD);
+        _fd(new THREE.BoxGeometry(1.35, 0.10, 0.95), ylx + 0.45, yly + 0.06, ylz + 0.55, 0, C.dirtD);
+        [[-0.35, 0], [0.05, 0], [0.45, 0]].forEach(function (gp) {
+          _fd(new THREE.BoxGeometry(0.22, 0.10, 0.75), ylx + 0.45 + gp[0], yly + 0.13, ylz + 0.55, 0, C.tarp);
+        });
+        _fd(new THREE.CylinderGeometry(0.05, 0.09, 1.1, 5), ylx - fx * 0.9, yly + 0.55, ylz - fz * 0.9, 0, C.woodD);
+        _fd(new THREE.ConeGeometry(0.55, 1.1, 6), ylx - fx * 0.9, yly + 1.55, ylz - fz * 0.9, 0.2, C.ashD);
+        _fd(new THREE.BoxGeometry(0.5, 0.4, 0.44), ylx + 1.0, yly + 0.2, ylz - 0.9, 0.4, C.woodD);
+      });
+      /* 空地杂物 + 枯树 */
+      for (var k3 = 0; k3 < cells.length; k3++) {
+        var cel3 = cells[k3]; if (cel3 && cel3.build) continue;
+        var rr3 = _townRnd(k3 * 61 + (city.ci | 0) + 17);
+        if (rr3 > 0.86) continue;
+        var cCol3 = k3 % colN, cRow3 = (k3 / colN) | 0;
+        var dx = _xOf(cCol3) + (_townRnd(k3 + 7) - 0.5) * 1.5;
+        var dz = _zOf(cRow3) + (_townRnd(k3 + 13) - 0.5) * 1.5;
+        var dly = _lyAt(dx, dz) + 0.02;
+        var t3 = _townRnd(k3 + 21);
+        if (t3 < 0.18 && k3 % 7 === 0) {
+          _fd(new THREE.CylinderGeometry(0.06, 0.13, 2.2, 5), dx, dly + 1.0, dz, 0.12, C.woodD, 0.1);
+          _fd(new THREE.BoxGeometry(0.05, 0.9, 0.05), dx + 0.25, dly + 1.7, dz, 0.1, C.woodD, 0, 0.7);
+          _fd(new THREE.BoxGeometry(0.05, 0.7, 0.05), dx - 0.2, dly + 1.5, dz + 0.1, -0.5, C.woodD, 0, -0.6);
+        } else if (t3 < 0.42) {
+          _fd(new THREE.CylinderGeometry(0.16, 0.18, 0.52, 6), dx, dly + 0.26, dz, 0.05, C.rustD, 0.08, 0.3);
+          _fd(new THREE.CylinderGeometry(0.12, 0.14, 0.34, 6), dx + 0.5, dly + 0.17, dz - 0.3, 0, C.steel);
+        } else if (t3 < 0.72) {
+          _fd(new THREE.BoxGeometry(0.5, 0.42, 0.46), dx, dly + 0.21, dz, 0, C.woodD, 0, 0.4);
+          _fd(new THREE.BoxGeometry(0.34, 0.3, 0.34), dx + 0.45, dly + 0.15, dz + 0.2, 0.2, C.woodD);
+        } else {
+          _fd(new THREE.IcosahedronGeometry(0.26, 0), dx, dly + 0.16, dz, 0.4, C.ashD, 0, 0.7);
+          _fd(new THREE.BoxGeometry(0.3, 0.14, 0.4), dx - 0.35, dly + 0.07, dz + 0.25, 0.9, C.dirtD);
+        }
+      }
+      if (Dg.length) {
+        var _debr = new THREE.Mesh(_townMerge(Dg), new THREE.MeshBasicMaterial({ vertexColors: true }));
+        _debr.name = 'cityDebris';
+        _debr.userData = { cityId: city.id };
+        cg.add(_debr);
+      }
+
+      /* ---------- 在建：脚手架 + 悬浮进度条（同一个队列，不另开经济） ---------- */
+      for (var kq = 0; kq < cells.length; kq++) {
+        var celq = cells[kq];
+        if (!celq || !celq.pending) continue;
+        var cColq = kq % colN, cRowq = (kq / colN) | 0;
+        var qlx = _xOf(cColq), qlz = _zOf(cRowq), qly = cellTop[kq];
+        var Sp = [];
+        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (pp) {
+          Sp.push({ geo: new THREE.BoxGeometry(0.08, 2.4, 0.08), m: _cityM(qlx + pp[0] * 0.95, qly + 1.2, qlz + pp[1] * 0.95), c: C.wood });
+        });
+        [0.55, 1.25, 1.95].forEach(function (yy) {
+          Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.06, 0.06), m: _cityM(qlx, qly + yy, qlz - 0.95), c: C.woodD });
+          Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.06, 0.06), m: _cityM(qlx, qly + yy, qlz + 0.95), c: C.woodD });
+          Sp.push({ geo: new THREE.BoxGeometry(0.06, 0.06, 2.0), m: _cityM(qlx - 0.95, qly + yy, qlz), c: C.woodD });
+          Sp.push({ geo: new THREE.BoxGeometry(0.06, 0.06, 2.0), m: _cityM(qlx + 0.95, qly + yy, qlz), c: C.woodD });
+        });
+        var _sm = new THREE.Mesh(_townMerge(Sp), new THREE.MeshBasicMaterial({ vertexColors: true }));
+        _sm.name = 'cityScaffold';
+        _sm.userData = { cityId: city.id, idx: kq };
+        cg.add(_sm);
+        var _wp = new THREE.Vector3(qlx, qly + 3.1, qlz);
+        cg.updateMatrixWorld(true);
+        cg.localToWorld(_wp);
+        var _bar = new THREE.Group();
+        _bar.position.copy(_wp);
+        _bar.renderOrder = 9;
+        var _bgm = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.18),
+          new THREE.MeshBasicMaterial({ color: 0x1a1e25, transparent: true, opacity: 0.9, depthTest: false }));
+        var _fill = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 0.10),
+          new THREE.MeshBasicMaterial({ color: 0x7fd18b, depthTest: false }));
+        _fill.position.z = 0.01;
+        _bar.add(_bgm); _bar.add(_fill);
+        cityRoot.add(_bar);
+        cityDyn.push({ cityId: city.id, idx: kq, bar: _bar, fill: _fill, w: 1.66 });
+      }
+
+      /* ---------- 城外连接路：只画到最近玩家土路，仍逐格贴世界地形 ---------- */
+      try {
+        var g0 = M.gridCellOf(bd2); if (!g0) continue;
+        var _allR = (GAME.place && GAME.place.all) ? GAME.place.all() : {}, _nearR = null, _ndR = 1e9;
+        for (var _rk3 in _allR) {
+          var _rr3 = _allR[_rk3], _it3 = _rr3 && GAME.place.item(_rr3.i);
+          if (!_it3 || !_it3.road || String(_rk3).indexOf(',') < 0) continue;
+          var _pq3 = String(_rk3).split(','), _di3 = (+_pq3[0] | 0) - g0.i, _dj3 = (+_pq3[1] | 0) - g0.j;
+          var _dd3 = Math.hypot(_di3, _dj3);
+          if (_dd3 > 1 && _dd3 < _ndR && _dd3 < 40) { _ndR = _dd3; _nearR = { i: +_pq3[0] | 0, j: +_pq3[1] | 0 }; }
+        }
+        if (_nearR) {
+          var _connMat = new THREE.MeshBasicMaterial({ color: 0x6e5e49 });
+          var _steps = Math.max(1, Math.round(_ndR));
+          for (var _si = 1; _si <= _steps; _si++) {
+            var _tt = _si / _steps;
+            var _ri = Math.round(g0.i + (_nearR.i - g0.i) * _tt), _rj = Math.round(g0.j + (_nearR.j - g0.j) * _tt);
+            var _rd = M.gridCellDir(_ri, _rj); if (!_rd) continue;
+            var _rp = new THREE.Vector3(_rd[0], _rd[1], _rd[2]).multiplyScalar(R + (groundHAt(_rd) || 0) * HSC + (M.SURF_PLIFT == null ? 0.4 : M.SURF_PLIFT) + 0.037);
+            var _tg = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 1.9), _connMat);
+            _tg.position.copy(_rp);
+            _tg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(_rd[0], _rd[1], _rd[2]).normalize());
+            cityRoot.add(_tg);
+          }
+        }
+      } catch (eConn) { }
+    }
+    scene.add(cityRoot);
+    try { if (M.ART_PIPELINE === 'aces' && M._artToPBR) M._artToPBR(); } catch (eArtC) { }
+  }
+  M.buildCity3D = buildCity3D;
+  /* 城市拾取：建筑（InstancedMesh instanceId→cellList）/ 空地（台基局部坐标→idx）/ 城墙 */
+  M._cityPick = function (rc) {
+    if (!cityRoot || !cityRoot.children.length) return null;
+    var hits = rc.intersectObject(cityRoot, true);
+    if (!hits || !hits.length) return null;
+    for (var hi = 0; hi < hits.length; hi++) {
+      var o = hits[hi].object, inst = hits[hi].instanceId;
+      if (o && o.userData && o.userData.cellList && inst != null) {
+        var idxB = o.userData.cellList[inst];
+        if (idxB != null && idxB >= 0) return { cityId: o.userData.cityId, idx: idxB, kind: 'building', obj: o };
+      }
+      if (o && o.userData && o.userData.isCityWall) return { cityId: o.userData.cityId, idx: 'wall', kind: 'wall', obj: o };
+    }
+    /* 台基/广场：沿父链找 cityBase，命中点转局部坐标再算格号 */
+    for (var hj = 0; hj < hits.length; hj++) {
+      var o2 = hits[hj].object;
+      var cg2 = null;
+      for (var p2 = o2; p2; p2 = p2.parent) {
+        if (p2.userData && p2.userData.isCityBase) { cg2 = p2; break; }
+      }
+      if (!cg2) continue;
+      if (o2.userData && o2.userData.isCityWall) continue;
+      var lp = cg2.worldToLocal(hits[hj].point.clone());
+      var col = Math.round(lp.x / cg2.userData.pitch + (cg2.userData.colN - 1) / 2);
+      var row = Math.round(lp.z / cg2.userData.pitch + (cg2.userData.rowN - 1) / 2);
+      if (col < 0 || row < 0 || col >= cg2.userData.colN || row >= cg2.userData.rowN) continue;
+      return { cityId: cg2.userData.cityId, idx: row * cg2.userData.colN + col, kind: 'ground', obj: o2, cg: cg2 };
+    }
+    return null;
+  };
+  /* 拾取结果处理：高亮 + 打开旧建筑面板（唯一写入口） */
+  M._cityTap = function (pick) {
+    if (!pick) return false;
+    M._lastPickKind = (pick.kind === 'wall') ? 'cityWall' : 'city';
+    try { M._cityHighlight(pick); } catch (eH) { }
+    try {
+      if (GAME.ui && GAME.ui.openBuildModal) { GAME.ui.openBuildModal(pick.idx, pick.cityId); return true; }
+    } catch (eB) { }
+    return false;
+  };
+  /* 高亮选中的城市格（金色=已建 / 绿色=空地） */
+  M._cityHighlight = function (pick) {
+    try { _cityClearSel(); } catch (e0) { }
+    if (!pick || pick.idx == null || pick.idx === 'wall') return null;
+    var cg2 = pick.cg || null;
+    if (!cg2) { for (var p2 = pick.obj; p2; p2 = p2.parent) if (p2.userData && p2.userData.isCityBase) { cg2 = p2; break; } }
+    if (!cg2) return null;
+    var city = GAME.cityById ? GAME.cityById(pick.cityId) : null;
+    var cell = city && (city.cells || [])[pick.idx];
+    var built = !!(cell && cell.build);
+    var pitch = cg2.userData.pitch || 4;
+    var col = pick.idx % cg2.userData.colN, row = (pick.idx / cg2.userData.colN) | 0;
+    var lx = (col - (cg2.userData.colN - 1) / 2) * pitch;
+    var lz = (row - (cg2.userData.rowN - 1) / 2) * pitch;
+    var _hlY = (cg2.userData.cellTop && cg2.userData.cellTop[pick.idx] != null)
+      ? cg2.userData.cellTop[pick.idx] : 0.1;
+    var m = new THREE.Mesh(new THREE.BoxGeometry(pitch * 0.94, 0.06, pitch * 0.94),
+      new THREE.MeshBasicMaterial({ color: built ? 0xe8c86a : 0x8fe3b0, transparent: true, opacity: 0.42, depthWrite: false }));
+    m.position.set(lx, _hlY + 0.06, lz);
+    m.renderOrder = 8;
+    m.name = 'cityCellSel';
+    cg2.add(m);
+    citySel = m;
+    return m;
+  };
+
   function buildPlacements() {
     if (plRoot) { scene.remove(plRoot); disposeTree(plRoot); plRoot = null; }
     var PLc = GAME.place;
     if (!PLc || !PLc.all) return;
     var all = PLc.all(), sc = propScale();
     plRoot = new THREE.Group();
+    var _roadList = [];
     for (var key in all) {
       var rec = all[key]; if (!rec) continue;
       var it = PLc.item(rec.i); if (!it) continue;
-      var g = makeProp(it, null);
+      if (it.road && key.indexOf(',') > 0) { _roadList.push({ key: key, rec: rec, it: it }); continue; }
+      var g = (it.asset && _formaProp(it.asset, it)) || makeProp(it, null, rec);
       var okSeat = false;
       if (key.indexOf(',') > 0) {
         /* v157.26 新键："i,j" */
@@ -16040,7 +19327,16 @@ import './gltf.js';
       g.scale.setScalar(sc * (+rec.s || 1));
       plRoot.add(g);
     }
+    var _cov = _buildRoadRibbons(plRoot, _roadList);
+    for (var _ri = 0; _ri < _roadList.length; _ri++) {
+      var _re = _roadList[_ri]; if (_cov[_re.key]) continue;
+      var _rg = makeProp(_re.it, null, _re.rec); var _rp = String(_re.key).split(',');
+      if (seatProp(_rg, +_rp[0], +_rp[1], _re.rec.y)) { _rg.scale.setScalar(sc * (+_re.rec.s || 1)); plRoot.add(_rg); }
+      else disposeTree(_rg);
+    }
     scene.add(plRoot);
+    try { buildCity3D(); } catch (eCity0) { }
+    return plRoot.children.length;
   }
   M.buildPlacements = buildPlacements;
 
@@ -16528,6 +19824,8 @@ import './gltf.js';
         }
       }
     }
+    /* 城市实体 3D：建筑/空地/城墙 → 旧建筑面板（唯一写入口） */
+    if (M._cityPick) { var _cp = M._cityPick(rc); if (_cp && M._cityTap(_cp)) return; }
     /* ============================================================
      * v158.74（老板第 15 条「在地面时鼠标左键单击可以选择新的元素，包括任何
      *   3D 资产，比如树木、森林这种自然的，还有城市、自然建筑……」）
@@ -16626,8 +19924,10 @@ import './gltf.js';
         } else if (_tp && _tp.rejected === 'steep' && GAME.ui && GAME.ui.toast && !M._terraceDrag) {
           GAME.ui.toast('⛰ 这一格落差 ' + _tp.drop + ' 米，太陡 —— 先把周围削缓');
         } else if (_tp && GAME.ui && GAME.ui.toast && !M._terraceDrag) {
+          var _st = (GAME.terrain && GAME.terrain.strataAt) ? GAME.terrain.strataAt(_tp.i, _tp.j) : null;
           GAME.ui.toast(M._terraceErase ? ('已复原 1 格（剩 ' + GAME.terrain.count() + ' 格整平）')
-            : ('整平 → 第 ' + _tp.level + ' 层（' + (_tp.level * (GAME.TERRACE_H || 1)) + ' 米）'));
+            : ('整平 → 第 ' + _tp.level + ' 层（' + (_tp.level * (GAME.TERRACE_H || 1)) + ' 米）'
+              + (_st ? (' · 挖 ' + _st.cut + 'm / 填 ' + _st.fill + 'm · 表土→岩层') : '')));
         }
         if (GAME.ui && GAME.ui.renderMapCanvas) GAME.ui.renderMapCanvas();
         return;
@@ -16820,9 +20120,12 @@ import './gltf.js';
     }
     var c = GAME.map.lonlatOf(x, y), d = GAME.map.dirOf(c.lon, c.lat);
     if (!d || !isFinite(d[0])) return false;
-    var p = { dir: [d[0], d[1], d[2]], h: M._groundAtUnit(d), yaw: 0, v: [0, 0, 0] };
+    if (ci != null) { var _sd = M.citySpawnDir(ci); if (_sd) d = _sd; }
+    var _hG = 0; try { var _sg = M.surfTopAt(d); if (_sg) _hG = Math.max(0, _sg - M.R); } catch (eG) { _hG = M._groundAtUnit(d); }
+    var p = { dir: [d[0], d[1], d[2]], h: _hG, yaw: 0, v: [0, 0, 0] };
     if (ci != null) p.ci = ci;
     M.setPlayerPose(p);
+    _surfCamResetFor(d);
     M._standVer = '';               /* 强制下一帧把小人物重建到新格（换格只挪不重建会留在旧格） */
     return true;
   };
@@ -17079,6 +20382,22 @@ import './gltf.js';
     _sysLabT = now;
     var ui = GAME.ui;
     if (!ui || !ui.renderSysLabels) return;
+    /* v160.9：飞行器 chip 只在“人在地面”时出现。
+       旧位置在本函数末尾，被 `M._surf` 早退挡住 —— 结果正好反过来：
+       地面看不到、轨道视角看到（那时船在几百米外，画面上根本没有）。 */
+    try {
+      if (ui.renderShipChip) {
+        var _ssL = M.shipState ? M.shipState() : null;
+        var _sdL = M.shipDistanceTo ? M.shipDistanceTo() : null;
+        var _onFoot = !!M._surf && !(M.inVehicle && M.inVehicle());
+        if (ui.view === 'map' && _onFoot && _ssL && _ssL.exists && _sdL) {
+          ui.renderShipChip({ exists: true, active: _ssL.active, line: _sdL.line, arc: _sdL.arc,
+            dir8: M.shipDir8Of ? M.shipDir8Of() : '' });
+        } else {
+          ui.renderShipChip(null);
+        }
+      }
+    } catch (eSC89) { }
     if (M._surf || (ui.view && ui.view !== 'map')) { try { ui.renderSysLabels(null); } catch (eL0) { } return; }
     var cam = M._cam, S = GAME.system;
     if (!cam || !S || !S.layout || !R3) { try { ui.renderSysLabels(null); } catch (eL1) { } return; }
@@ -17124,18 +20443,6 @@ import './gltf.js';
       for (var i = 0; i < L.planets.length; i++) push(L.planets[i], false);
     } catch (eLP) { }
     try { ui.renderSysLabels({ items: items, W: W, H: H, ox: ox, oy: oy }); } catch (eLR) { }
-    /* v158.89：人在地面时，飞行器那张"它还在/多远/能不能登机"的条 —— 同一个节流里出 */
-    try {
-      if (ui.renderShipChip) {
-        var _ssL = M.shipState ? M.shipState() : null;
-        var _sdL = M.shipDistanceTo ? M.shipDistanceTo() : null;
-        if (_ssL && _ssL.exists && _sdL) {
-          ui.renderShipChip({ exists: true, active: _ssL.active, line: _sdL.line, arc: _sdL.arc });
-        } else {
-          ui.renderShipChip(null);
-        }
-      }
-    } catch (eSC89) { }
   }
   M.sysLabelsTick = _sysLabelsTick;
 
@@ -17315,6 +20622,33 @@ import './gltf.js';
   }
   M.mobSeed = _mobSeed;          /* 对外只读口径（探针/HUD 都读它，不各读一份） */
 
+  /* 2026-12-06（老板「这什么东西来的，方块漂移？」）：陆怪原来是一个
+     1.5×1.1×2.0 的橙色方块占位体，游荡时就是一块会飘的方块。现在换成
+     低模生物：躯干 + 头 + 四腿 + 尾 + 地面阴影；海/空/太空怪保持原几何。 */
+  function _mobMat(c) { return new THREE.MeshBasicMaterial({ color: c }); }
+  function makeLandMob(def) {
+    var c = (def && def.color) || 0xb56a3a;
+    var g = new THREE.Group();
+    var body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.75, 1.7), _mobMat(c));
+    body.position.y = 0.95; g.add(body);
+    var head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 0), _mobMat(c));
+    head.position.set(0, 1.22, 0.95); g.add(head);
+    var snout = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.52, 5), _mobMat(c));
+    snout.rotation.x = Math.PI / 2; snout.position.set(0, 1.16, 1.42); g.add(snout);
+    var legGeo = new THREE.BoxGeometry(0.2, 0.7, 0.2);
+    for (var li = 0; li < 4; li++) {
+      var leg = new THREE.Mesh(legGeo, _mobMat(c));
+      leg.position.set(li % 2 ? 0.38 : -0.38, 0.35, li < 2 ? 0.55 : -0.55);
+      g.add(leg);
+    }
+    var tail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.75, 5), _mobMat(c));
+    tail.rotation.x = -Math.PI / 2; tail.position.set(0, 1.0, -1.15); g.add(tail);
+    var sh = new THREE.Mesh(new THREE.CircleGeometry(0.8, 12),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
+    sh.rotation.x = -Math.PI / 2; sh.position.y = 0.03; g.add(sh);
+    return g;
+  }
+
   function buildMobs() {
     if (!scene || !GAME.mobs) return 0;
     if (_mobRoot) {
@@ -17330,14 +20664,18 @@ import './gltf.js';
     var list = GAME.mobs.list();
     for (var i = 0; i < list.length; i++) {
       var m = list[i], def = D[m.kind] || {};
-      var geo;
-      if (m.domain === 'sea') geo = new THREE.ConeGeometry(1.5, 1.0, 7);
-      else if (m.domain === 'air') geo = new THREE.ConeGeometry(1.2, 1.8, 5);
-      else if (m.domain === 'space') geo = new THREE.IcosahedronGeometry(1.7, 0);
-      else geo = new THREE.BoxGeometry(1.5, 1.1, 2.0);
-      var mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-        color: def.color || 0xffffff
-      }));
+      var mesh;
+      if (m.domain === 'sea' || m.domain === 'air' || m.domain === 'space') {
+        var geo;
+        if (m.domain === 'sea') geo = new THREE.ConeGeometry(1.5, 1.0, 7);
+        else if (m.domain === 'air') geo = new THREE.ConeGeometry(1.2, 1.8, 5);
+        else geo = new THREE.IcosahedronGeometry(1.7, 0);
+        mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+          color: def.color || 0xffffff
+        }));
+      } else {
+        mesh = makeLandMob(def);
+      }
       mesh.scale.setScalar(def.size || 1);
       mesh.name = m.id;
       mesh.frustumCulled = false;

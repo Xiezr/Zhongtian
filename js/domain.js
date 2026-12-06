@@ -411,6 +411,7 @@ import './state.js';
   GAME.TERRACE_MAX = 60;                /* 层号上限（往上填 60 米） */
 
 
+
   /* ============================================================
    * v157.26（老板：「建造对地面的操作不是依赖正方形网格，而是六边形网格，
    *          这跟我们的设想有差别」）—— 地表层全面切到**方格坐标**
@@ -505,6 +506,28 @@ import './state.js';
       this.setLevel(i, j, applied);
       return { i: i, j: j, level: applied, base: base, want: want, clamped: (applied !== want) };
     }
+  };
+  /* 2026-12-05（老板「土层柱体」）：有限土层厚度。
+     场平/挖填仍只写 state.terrain 的层号；这里只提供**只读**的土层读数，
+     渲染侧壁按这三段分色，不新增存档字段、不改 terrain.paint。 */
+  GAME.terrain.SOIL = { top: 0.8, sub: 3.2, rock: 6.0 };
+  GAME.terrain.SOIL.depth = 10.0;
+  GAME.terrain.strataAt = function (i, j) {
+    var natLv = this.naturalLevelAt(i, j);
+    var lv = this.levelAt(i, j);
+    var tgtLv = (lv == null) ? natLv : lv;
+    var natM = natLv * (GAME.TERRACE_H || 1);
+    var tgtM = tgtLv * (GAME.TERRACE_H || 1);
+    var s = this.SOIL || { top: 0.8, sub: 3.2, rock: 6.0, depth: 10 };
+    return {
+      i: i | 0, j: j | 0,
+      naturalLevel: natLv, level: lv, targetLevel: tgtLv,
+      naturalM: +natM.toFixed(3), targetM: +tgtM.toFixed(3),
+      cut: +Math.max(0, natM - tgtM).toFixed(3),
+      fill: +Math.max(0, tgtM - natM).toFixed(3),
+      top: s.top, sub: s.sub, rock: s.rock, depth: s.depth,
+      prepared: lv != null
+    };
   };
 
 
@@ -743,6 +766,21 @@ import './state.js';
       cap = Math.min(cap, Math.max(_bt191.cap, _hi220));
     }
     return cap;
+  };
+
+  /* ============================================================
+   * v160.8（老板「buildCapOf 次座口径渗进科技闸，面板读数误导」）：
+   * 界面只读展示时**按本座取 piece** —— 不改变 buildCapOf 的旧调用语义，
+   * 但所有“面板显示上限”的调用点不再传空 piece 把 cap 压成 1。
+   * ============================================================ */
+  GAME.buildPieceOf = function (city, bid) {
+    if (!city || !bid) return null;
+    if (bid === 'chengqiang' && city.wall && city.wall.build) return city.wall.build;
+    var cells = city.cells || [];
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i] && cells[i].build && cells[i].build.id === bid) return cells[i].build;
+    }
+    return null;
   };
 
   /* 建造前置的唯一出口（v68 · 逐步探索）：
@@ -5365,10 +5403,17 @@ import './state.js';
     if (!cfg) return 0;
     return cfg.dailyMax > 0 ? Math.max(0, cfg.dailyMax - (cfg.todayCount || 0)) : Infinity;
   };
+  /* 2026-12-05（老板「城外寻路/自动出征避水」）：水域判定的唯一出口。
+     数据源是 SP.water（内陆河/湖，独立于海面），不另算一套；无球面数据时按陆地。 */
+  GAME.isWaterCi = function (ci) {
+    try { return !!(GAME.sphere && GAME.sphere.waterAt && GAME.sphere.waterAt(ci)); }
+    catch (e) { return false; }
+  };
   /* 附近有没有可打的目标（球系：入参 = 格索引 ci） */
   GAME.autoMarchTargetAt = function (cfg, ci, d) {
     var cell = GAME.sphere && GAME.sphere.cells ? GAME.sphere.cells[ci] : null;
     if (!cell || cell.type === 'city') return null;
+    if (GAME.isWaterCi(ci)) return null;                  /* 河/湖不可作为出征目标 */
     if (cfg.target === 'wild') {
       if (GAME.map.wildAt(ci)) return null;              // 已占的野地不重复打
       var lv = GAME.map.wildLevelNow ? GAME.map.wildLevelNow(ci) : GAME.map.wildLevel(ci);
@@ -6015,6 +6060,8 @@ import './state.js';
     for (var i = 0; i < ring.length; i++) {
       var c = ring[i];
       if (F.get(c) !== 0) continue;                 /* 已探明，跳过 */
+      if (GAME.isWaterCi && GAME.isWaterCi(c)) continue;   /* 河/湖不可作为探路终点 */
+      if (SPn.waterAt && SPn.waterAt(c)) continue;         /* 跨星球探路用该星自己的水场 */
       var nb = SPn.adj[c] || [];
       for (var k = 0; k < nb.length; k++) {
         if (F.get(nb[k]) > 0) return c;             /* 与已探明相邻 = 边缘 */

@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>土层柱体 · 200m 垂直切片</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #141a1f; }
+  body { font: 13px/1.5 "Segoe UI", "Microsoft YaHei", monospace; color: #d9e1e8; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; left: 18px; top: 16px; width: 300px; padding: 14px 16px;
+    background: rgba(12, 17, 22, .78); border: 1px solid rgba(255,255,255,.09);
+    border-radius: 12px; backdrop-filter: blur(10px); pointer-events: none;
+  }
+  #hud h1 { margin: 0 0 6px; font-size: 15px; letter-spacing: .04em; color: #f0e6d2; }
+  #hud .sub { color: #8fa0ae; font-size: 11px; margin-bottom: 10px; }
+  #hud .row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 11px; color: #aab8c4; }
+  #hud .row b { color: #e8d8b8; font-weight: 500; }
+  #legend { position: fixed; left: 18px; bottom: 74px; display: flex; gap: 14px; font-size: 11px; color: #aab8c4; }
+  #legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  #bar {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    display: flex; gap: 7px; padding: 8px; border-radius: 14px;
+    background: rgba(12, 17, 22, .82); border: 1px solid rgba(255,255,255,.09);
+    backdrop-filter: blur(10px);
+  }
+  button {
+    appearance: none; border: 1px solid rgba(255,255,255,.12); color: #e6eef5;
+    background: rgba(255,255,255,.055); padding: 8px 12px; border-radius: 9px;
+    font: inherit; cursor: pointer; transition: background .15s, border-color .15s;
+  }
+  button:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.22); }
+  button:active { transform: translateY(1px); }
+  button.warn { color: #ffd7a6; }
+  #status {
+    position: fixed; right: 18px; bottom: 20px; max-width: 460px; text-align: right;
+    color: #b9c6d1; font-size: 11px; text-shadow: 0 1px 3px #000;
+  }
+  #status b { color: #f0d9a8; font-weight: 500; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>土层柱体 · 垂直切片</h1>
+  <div class="sub">200m × 200m · 80 × 80 根土柱 · 有限深度 10m</div>
+  <div class="row"><span>顶面高度</span><b id="s-height">—</b></div>
+  <div class="row"><span>土层 / 心土 / 岩层</span><b>1.2 / 5.0 / 3.8m</b></div>
+  <div class="row"><span>已改动格</span><b id="s-edits">0</b></div>
+  <div class="row"><span>模式</span><b id="s-mode">自然地形</b></div>
+</div>
+<div id="legend">
+  <span><i style="background:#6f7d4e"></i>表土</span>
+  <span><i style="background:#9a7550"></i>心土</span>
+  <span><i style="background:#6e6d66"></i>岩层</span>
+  <span><i style="background:#b08a5c"></i>填方</span>
+  <span><i style="background:#8a7350"></i>场平</span>
+</div>
+<div id="bar">
+  <button id="b-terrace">场平台地</button>
+  <button id="b-cut">挖方 3m</button>
+  <button id="b-fill">填方 3m</button>
+  <button id="b-undo" class="warn">撤销</button>
+  <button id="b-section">剖面</button>
+  <button id="b-reset">重置</button>
+  <button id="b-save">存档</button>
+  <button id="b-load">读档</button>
+  <button id="b-path">寻路到台地</button>
+</div>
+<div id="status">拖动旋转 · 滚轮缩放 · WASD 走动 · 点击地面寻路</div>
+
+<script src="../../../vendor/three.min.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ================= 数据：40×40 根有限土柱 ================= */
+  var N = 80, CELL = 2.5, SIZE = N * CELL, HALF = SIZE / 2;
+  var DEPTH = 10, TOPSOIL = 1.2, SUBSOIL = 5.0;
+  var tops = new Float32Array(N * N);
+  var orig = new Float32Array(N * N);
+  var prepared = new Uint8Array(N * N);   /* 场平台地：顶面统一成压实土色 */
+  var undoStack = [];
+  var SAVE_KEY = 'soil-column-proto-v1';
+
+  function idxOf(i, j) { return j * N + i; }
+  function cx(i) { return -HALF + (i + 0.5) * CELL; }
+  function cz(j) { return -HALF + (j + 0.5) * CELL; }
+  function inGrid(i, j) { return i >= 0 && j >= 0 && i < N && j < N; }
+  function hash2(x, z) {
+    var s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  }
+
+  function baseTop(x, z) {
+    var h = 20;
+    h += 7 * Math.sin(x * 0.031) + 5 * Math.cos(z * 0.043);
+    h += 4 * Math.sin((x + z) * 0.024) + 3 * Math.cos((x - z) * 0.052);
+    h += 9 * Math.exp(-(Math.pow(x - 40, 2) + Math.pow(z - 20, 2)) / 1200);
+    h += 7 * Math.exp(-(Math.pow(x + 45, 2) + Math.pow(z + 35, 2)) / 900);
+    h += 2.5 * Math.sin(x * 0.11) * Math.cos(z * 0.09);
+    return h;
+  }
+
+  function resetTerrain() {
+    for (var j = 0; j < N; j++) {
+      for (var i = 0; i < N; i++) {
+        var k = idxOf(i, j), h = baseTop(cx(i), cz(j));
+        orig[k] = h; tops[k] = h; prepared[k] = 0;
+      }
+    }
+    undoStack = [];
+  }
+
+  /* ================= 场景 ================= */
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x141a1f);
+  scene.fog = new THREE.Fog(0x141a1f, 300, 620);
+
+  var camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 2000);
+  var renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0x9fb0c0, 0.72));
+  var hemi = new THREE.HemisphereLight(0xb5c8d8, 0x3a3024, 0.65);
+  scene.add(hemi);
+  var sun = new THREE.DirectionalLight(0xffd9b0, 1.0);
+  sun.position.set(-120, 190, 90);
+  scene.add(sun);
+  var fillLight = new THREE.DirectionalLight(0x8fa8c0, 0.55);
+  fillLight.position.set(140, 90, 160);
+  scene.add(fillLight);
+  var fillLight2 = new THREE.DirectionalLight(0x7f96ac, 0.35);
+  fillLight2.position.set(-140, 70, -120);
+  scene.add(fillLight2);
+
+  /* ================= 颜色 ================= */
+  var C = {
+    grass: new THREE.Color(0x6f7d4e),
+    grass2: new THREE.Color(0x7d8b57),
+    dirt: new THREE.Color(0x8a6b46),
+    top: new THREE.Color(0x5a4228),
+    sub: new THREE.Color(0x9a7550),
+    rock: new THREE.Color(0x77766f),
+    rock2: new THREE.Color(0x5f5e58),
+    fill: new THREE.Color(0xb08a5c),
+    fill2: new THREE.Color(0x9c7950),
+    stone: new THREE.Color(0x94907f),
+    seam: new THREE.Color(0x3a2e22),
+    platform: new THREE.Color(0x8a7350),
+    platform2: new THREE.Color(0x7c6746)
+  };
+  function mix(a, b, t) { return a.clone().lerp(b, t); }
+  function jitter(c, k) { return c.clone().multiplyScalar(0.92 + 0.16 * k); }
+
+  /* ================= 地形几何 ================= */
+  var terrainMesh = null;
+  var terrainGeo = null;
+  var sectionMode = false;          /* 剖面：只留 j ≤ 39，南边界画满 10m 土柱 */
+
+  function buildTerrain() {
+    var pos = [], col = [];
+    function push(x, y, z, c) {
+      pos.push(x, y, z); col.push(c.r, c.g, c.b);
+    }
+    function tri(a, b, c, cc) { push(a[0], a[1], a[2], cc); push(b[0], b[1], b[2], cc); push(c[0], c[1], c[2], cc); }
+    function quad(a, b, c, d, cc) { tri(a, b, c, cc); tri(a, c, d, cc); }
+
+    function slopeAt(i, j) {
+      var h = tops[idxOf(i, j)], best = 0;
+      var ns = [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]];
+      for (var q = 0; q < 4; q++) {
+        var ni = ns[q][0], nj = ns[q][1];
+        if (!inGrid(ni, nj)) continue;
+        best = Math.max(best, Math.abs(tops[idxOf(ni, nj)] - h));
+      }
+      return best / CELL;
+    }
+
+    function surfaceColor(i, j, h, o) {
+      var k = hash2(i * 1.7, j * 2.3);
+      if (prepared[idxOf(i, j)]) return jitter(mix(C.platform, C.platform2, k), k);
+      if (h > o + 0.25) return jitter(mix(C.fill, C.fill2, k), k);
+      var d = o - h;
+      if (d > TOPSOIL + SUBSOIL) return jitter(mix(C.rock, C.rock2, k), k);
+      if (d > TOPSOIL) return jitter(mix(C.sub, C.dirt, k), k);
+      var s = slopeAt(i, j);
+      if (s > 0.55) return jitter(mix(C.rock, C.rock2, k), k);
+      if (s > 0.25) return jitter(mix(C.dirt, C.top, k), k);
+      return jitter(mix(C.grass, C.grass2, k), k);
+    }
+
+    function wallBands(h, o, mode) {
+      var ref = (mode === 'fill') ? h : o;
+      var low = h - DEPTH, high = h;
+      var bRock = ref - TOPSOIL - SUBSOIL;
+      var bSub = ref - TOPSOIL;
+      var fillTop = (mode === 'fill') ? C.fill : C.top;
+      return [
+        { lo: low, hi: Math.min(high, bRock), c: C.rock },
+        { lo: Math.max(low, bRock), hi: Math.min(high, bSub), c: C.sub },
+        { lo: Math.max(low, bSub), hi: high, c: fillTop }
+      ];
+    }
+
+    function sideWall(x0, x1, z0, z1, axis, dir, hn, h, o, mode) {
+      /* axis 'x' = 东西向墙（x 固定），axis 'z' = 南北向墙 */
+      var lo = Math.max(hn, h - DEPTH);
+      if (lo >= h - 0.01) return;
+      var ref = (mode === 'fill') ? h : o;
+      var capH = (h - hn > 0.6) ? 0.26 : 0;       /* 高处做石质压顶，台地边缘能读出来 */
+      function face(y0, y1, cc, off) {
+        off = off || 0;
+        var a, bb, c, d;
+        if (axis === 'x' && dir > 0) {           /* 东墙，外法线 +X */
+          a = [x1 + off, y0, z0]; bb = [x1 + off, y1, z0]; c = [x1 + off, y1, z1]; d = [x1 + off, y0, z1];
+        } else if (axis === 'x') {                /* 西墙，外法线 -X */
+          a = [x0 - off, y0, z1]; bb = [x0 - off, y1, z1]; c = [x0 - off, y1, z0]; d = [x0 - off, y0, z0];
+        } else if (dir > 0) {                     /* 南墙，外法线 +Z */
+          a = [x1, y0, z1 + off]; bb = [x1, y1, z1 + off]; c = [x0, y1, z1 + off]; d = [x0, y0, z1 + off];
+        } else {                                  /* 北墙，外法线 -Z */
+          a = [x0, y0, z0 - off]; bb = [x0, y1, z0 - off]; c = [x1, y1, z0 - off]; d = [x1, y0, z0 - off];
+        }
+        quad(a, bb, c, d, cc);
+      }
+      var bands = wallBands(h, o, mode);
+      for (var b = 0; b < bands.length; b++) {
+        var loB = Math.max(lo, bands[b].lo), hiB = Math.min(h - capH, bands[b].hi);
+        if (hiB - loB < 0.01) continue;
+        face(loB, hiB, jitter(bands[b].c, hash2(x0 + b, z0 + b)));
+      }
+      /* 层界线：压在墙面前 2cm，避免与土带 z-fighting */
+      [ref - TOPSOIL, ref - TOPSOIL - SUBSOIL].forEach(function (yy) {
+        if (yy > lo + 0.08 && yy < h - capH - 0.08) face(yy - 0.045, yy + 0.045, C.seam, 0.02);
+      });
+      if (capH > 0) face(h - capH, h, jitter(C.stone, hash2(x0, z0)), 0.03);
+    }
+
+    for (var j = 0; j < N; j++) {
+      if (sectionMode && j > 39) break;
+      for (var i = 0; i < N; i++) {
+        var k = idxOf(i, j), h = tops[k], o = orig[k];
+        var x0 = cx(i) - CELL / 2, x1 = cx(i) + CELL / 2;
+        var z0 = cz(j) - CELL / 2, z1 = cz(j) + CELL / 2;
+        var mode = (h > o + 0.25) ? 'fill' : (h < o - 0.25 ? 'cut' : 'natural');
+        quad([x0, h, z0], [x0, h, z1], [x1, h, z1], [x1, h, z0], surfaceColor(i, j, h, o));
+
+        var ne = inGrid(i + 1, j) ? tops[idxOf(i + 1, j)] : h - DEPTH;
+        var nw = inGrid(i - 1, j) ? tops[idxOf(i - 1, j)] : h - DEPTH;
+        var ns = (!sectionMode && inGrid(i, j + 1)) ? tops[idxOf(i, j + 1)]
+          : (sectionMode && j === 39) ? h - DEPTH
+            : (inGrid(i, j + 1) ? tops[idxOf(i, j + 1)] : h - DEPTH);
+        var nn = inGrid(i, j - 1) ? tops[idxOf(i, j - 1)] : h - DEPTH;
+        if (ne < h - 0.02) sideWall(x0, x1, z0, z1, 'x', 1, ne, h, o, mode);
+        if (nw < h - 0.02) sideWall(x0, x1, z0, z1, 'x', -1, nw, h, o, mode);
+        if (ns < h - 0.02) sideWall(x0, x1, z0, z1, 'z', 1, ns, h, o, mode);
+        if (nn < h - 0.02) sideWall(x0, x1, z0, z1, 'z', -1, nn, h, o, mode);
+      }
+    }
+
+    if (terrainMesh) {
+      scene.remove(terrainMesh);
+      terrainGeo.dispose();
+      terrainMesh.material.dispose();
+    }
+    terrainGeo = new THREE.BufferGeometry();
+    terrainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+    terrainGeo.computeVertexNormals();
+    var mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    terrainMesh = new THREE.Mesh(terrainGeo, mat);
+    terrainMesh.name = 'terrain';
+    scene.add(terrainMesh);
+  }
+
+  /* ================= 编辑 ================= */
+  function applyEdit(changes, prepChanges) {
+    if (!changes.length) return;
+    undoStack.push({ changes: changes, prep: prepChanges || [] });
+    buildTerrain();
+    updateHud();
+  }
+  function setTop(k, v, changes) {
+    if (Math.abs(tops[k] - v) < 0.001) return;
+    changes.push({ k: k, prev: tops[k] });
+    tops[k] = v;
+  }
+  function markPrepared(k, prepChanges) {
+    if (prepared[k]) return;
+    prepChanges.push({ k: k, prev: 0 });
+    prepared[k] = 1;
+  }
+
+  function applyTerrace() {
+    var i0 = 14, i1 = 38, j0 = 14, j1 = 38;
+    /* 设计高度取东侧边缘均值：台地像从坡上切出来，东侧坡道落差小。 */
+    var sum = 0, n = 0;
+    for (var j = j0; j <= j1; j++) { sum += tops[idxOf(i1, j)]; n++; }
+    var design = sum / n;
+    var changes = [], prepChanges = [];
+    for (j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) {
+      var kk = idxOf(i, j);
+      setTop(kk, design, changes); markPrepared(kk, prepChanges);
+    }
+    /* 东侧坡道：从台地边缘线性接到原地面，每格落差尽量 ≤0.65m */
+    var rampLen = 28;
+    for (j = j0; j <= j1; j++) {
+      var endI = Math.min(N - 1, i1 + rampLen);
+      var len = endI - i1;
+      if (len <= 0) continue;
+      var hEdge = design;
+      var hStart = orig[idxOf(endI, j)];
+      for (var r = 1; r <= len; r++) {
+        var kk = idxOf(i1 + r, j);
+        setTop(kk, hEdge + (hStart - hEdge) * (r / len), changes);
+        markPrepared(kk, prepChanges);
+      }
+    }
+    applyEdit(changes, prepChanges);
+    status('台地已场平：' + (i1 - i0 + 1) + '×' + (j1 - j0 + 1) + ' 格，东侧 28 格坡道');
+  }
+
+  function applyCut() {
+    var i0 = 50, i1 = 64, j0 = 12, j1 = 26;
+    var changes = [];
+    for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) {
+      var k = idxOf(i, j); setTop(k, tops[k] - 3, changes);
+    }
+    applyEdit(changes);
+    status('挖方 3m：' + (i1 - i0 + 1) + '×' + (j1 - j0 + 1) + ' 格，切坡露出心土/岩层');
+  }
+
+  function applyFill() {
+    var i0 = 50, i1 = 64, j0 = 40, j1 = 54;
+    var changes = [];
+    for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) {
+      var k = idxOf(i, j); setTop(k, tops[k] + 3, changes);
+    }
+    applyEdit(changes);
+    status('填方 3m：' + (i1 - i0 + 1) + '×' + (j1 - j0 + 1) + ' 格，下坡侧形成挡土墙');
+  }
+
+  function undo() {
+    var entry = undoStack.pop();
+    if (!entry) { status('没有可撤销的改动'); return; }
+    var changes = entry.changes || [];
+    for (var q = changes.length - 1; q >= 0; q--) tops[changes[q].k] = changes[q].prev;
+    var prep = entry.prep || [];
+    for (q = prep.length - 1; q >= 0; q--) prepared[prep[q].k] = prep[q].prev;
+    buildTerrain(); updateHud();
+    status('已撤销 ' + changes.length + ' 格改动');
+  }
+
+  function resetAll() {
+    resetTerrain(); buildTerrain(); updateHud();
+    clearPath();
+    status('已重置为自然地形');
+  }
+
+  function editedCount() {
+    var n = 0;
+    for (var k = 0; k < tops.length; k++) if (Math.abs(tops[k] - orig[k]) > 0.01) n++;
+    return n;
+  }
+  function saveGame() {
+    var data = [], prep = [];
+    for (var k = 0; k < tops.length; k++) {
+      if (Math.abs(tops[k] - orig[k]) > 0.01) data.push([k, +tops[k].toFixed(3)]);
+      if (prepared[k]) prep.push(k);
+    }
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ t: data, p: prep })); status('已存档：' + data.length + ' 格'); }
+    catch (e) { status('存档失败：' + e.message); }
+  }
+  function loadGame() {
+    var raw = null;
+    try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { }
+    if (!raw) { status('没有存档'); return; }
+    var obj;
+    try { obj = JSON.parse(raw); } catch (e) { status('存档损坏'); return; }
+    var data = Array.isArray(obj) ? obj : (obj.t || []);
+    var prep = Array.isArray(obj) ? [] : (obj.p || []);
+    for (var k = 0; k < tops.length; k++) { tops[k] = orig[k]; prepared[k] = 0; }
+    for (var q = 0; q < data.length; q++) {
+      var kk = data[q][0] | 0, vv = +data[q][1];
+      if (kk >= 0 && kk < tops.length && isFinite(vv)) tops[kk] = vv;
+    }
+    for (q = 0; q < prep.length; q++) {
+      var pk = prep[q] | 0;
+      if (pk >= 0 && pk < prepared.length) prepared[pk] = 1;
+    }
+    buildTerrain(); updateHud(); clearPath();
+    status('已读档：' + data.length + ' 格');
+  }
+
+  /* ================= 行走 / 碰撞 ================= */
+  var walker = { x: 0, z: 0, i: 68, j: 24, y: 0, speed: 7 };
+  var walkerGroup = null;
+  var keys = {};
+  var path = null, pathLine = null, targetMark = null, autoPath = false;
+  var STEP_LIMIT = 0.75;
+
+  function cellOf(x, z) {
+    var i = Math.floor((x + HALF) / CELL), j = Math.floor((z + HALF) / CELL);
+    if (!inGrid(i, j)) return null;
+    return { i: i, j: j };
+  }
+  function topOfCell(i, j) { return tops[idxOf(Math.max(0, Math.min(N - 1, i)), Math.max(0, Math.min(N - 1, j)))]; }
+  function topAt(x, z) {
+    var c = cellOf(x, z); if (!c) return 0;
+    return topOfCell(c.i, c.j);
+  }
+
+  function placeWalker(i, j) {
+    walker.i = i; walker.j = j;
+    walker.x = cx(i); walker.z = cz(j);
+    walker.y = topOfCell(i, j);
+    if (walkerGroup) {
+      walkerGroup.position.set(walker.x, walker.y, walker.z);
+    }
+  }
+
+  function makeWalker() {
+    var g = new THREE.Group();
+    var body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.75, 0.32),
+      new THREE.MeshLambertMaterial({ color: 0x6d7f91 }));
+    body.position.y = 0.78;
+    var head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34),
+      new THREE.MeshLambertMaterial({ color: 0xd8b58f }));
+    head.position.y = 1.36;
+    var legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.18),
+      new THREE.MeshLambertMaterial({ color: 0x3c4650 }));
+    legL.position.set(-0.13, 0.21, 0);
+    var legR = legL.clone(); legR.position.x = 0.13;
+    g.add(body, head, legL, legR);
+    g.position.set(walker.x, walker.y, walker.z);
+    scene.add(g);
+    walkerGroup = g;
+  }
+
+  function tryMove(dx, dz) {
+    if (!dx && !dz) return false;
+    var moved = false;
+    var nx = walker.x + dx;
+    var c = cellOf(nx, walker.z);
+    if (c) {
+      var h = topOfCell(c.i, c.j);
+      if (Math.abs(h - topOfCell(walker.i, walker.j)) <= STEP_LIMIT) {
+        walker.x = nx; walker.i = c.i; walker.j = c.j; moved = true;
+      }
+    }
+    var nz = walker.z + dz;
+    c = cellOf(walker.x, nz);
+    if (c) {
+      var h2 = topOfCell(c.i, c.j);
+      if (Math.abs(h2 - topOfCell(walker.i, walker.j)) <= STEP_LIMIT) {
+        walker.z = nz; walker.i = c.i; walker.j = c.j; moved = true;
+      }
+    }
+    if (moved) {
+      walker.y = topOfCell(walker.i, walker.j);
+      if (walkerGroup) walkerGroup.position.set(walker.x, walker.y, walker.z);
+    }
+    return moved;
+  }
+
+  /* ================= A* ================= */
+  function walkableStep(i0, j0, i1, j1) {
+    if (!inGrid(i1, j1)) return false;
+    return Math.abs(topOfCell(i0, j0) - topOfCell(i1, j1)) <= STEP_LIMIT;
+  }
+  function aStar(si, sj, gi, gj) {
+    if (!inGrid(si, sj) || !inGrid(gi, gj)) return null;
+    var open = [], best = new Float32Array(N * N), prev = new Int32Array(N * N);
+    for (var q = 0; q < best.length; q++) { best[q] = Infinity; prev[q] = -1; }
+    var sk = idxOf(si, sj), gk = idxOf(gi, gj);
+    best[sk] = 0;
+    open.push({ k: sk, f: 0 });
+    function hcost(i, j) {
+      var dx = Math.abs(i - gi), dz = Math.abs(j - gj);
+      return (dx + dz) + (Math.SQRT2 - 2) * Math.min(dx, dz);
+    }
+    var dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+      [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+    var guard = 0;
+    while (open.length && guard++ < 20000) {
+      var bi = 0;
+      for (var o = 1; o < open.length; o++) if (open[o].f < open[bi].f) bi = o;
+      var cur = open.splice(bi, 1)[0];
+      if (cur.k === gk) break;
+      var ci = cur.k % N, cj = Math.floor(cur.k / N);
+      for (var d = 0; d < dirs.length; d++) {
+        var ni = ci + dirs[d][0], nj = cj + dirs[d][1];
+        if (!walkableStep(ci, cj, ni, nj)) continue;
+        if (dirs[d][0] && dirs[d][1]) {
+          if (!walkableStep(ci, cj, ci + dirs[d][0], cj)) continue;
+          if (!walkableStep(ci, cj, ci, cj + dirs[d][1])) continue;
+        }
+        var nk = idxOf(ni, nj);
+        var ng = best[cur.k] + dirs[d][2];
+        if (ng < best[nk]) {
+          best[nk] = ng; prev[nk] = cur.k;
+          open.push({ k: nk, f: ng + hcost(ni, nj) });
+        }
+      }
+    }
+    if (gk !== sk && prev[gk] === -1) return null;
+    var out = [], k = gk;
+    while (k !== -1 && k !== sk) { out.push({ i: k % N, j: Math.floor(k / N) }); k = prev[k]; }
+    out.push({ i: si, j: sj });
+    out.reverse();
+    return out;
+  }
+
+  function clearPath() {
+    path = null; autoPath = false;
+    if (pathLine) { scene.remove(pathLine); pathLine.geometry.dispose(); pathLine.material.dispose(); pathLine = null; }
+    if (targetMark) { scene.remove(targetMark); targetMark.geometry.dispose(); targetMark.material.dispose(); targetMark = null; }
+  }
+  function drawPath(p, gi, gj) {
+    clearPath();
+    if (!p || p.length < 2) return;
+    path = p; autoPath = true;
+    var pts = [];
+    for (var q = 0; q < p.length; q++) {
+      pts.push(new THREE.Vector3(cx(p[q].i), topOfCell(p[q].i, p[q].j) + 0.45, cz(p[q].j)));
+    }
+    var geo = new THREE.BufferGeometry().setFromPoints(pts);
+    pathLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffc46b }));
+    scene.add(pathLine);
+    var ring = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.12, 6, 24),
+      new THREE.MeshLambertMaterial({ color: 0xffc46b }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(cx(gi), topOfCell(gi, gj) + 0.2, cz(gj));
+    scene.add(ring);
+    targetMark = ring;
+  }
+
+  function goTo(gi, gj) {
+    var p = aStar(walker.i, walker.j, gi, gj);
+    if (!p) { status('不可达：台阶超过 ' + STEP_LIMIT + 'm，先修坡道或台阶'); clearPath(); return; }
+    drawPath(p, gi, gj);
+    status('路径：' + (p.length - 1) + ' 步 · 点击/WASD 可取消');
+  }
+
+  /* ================= 相机 / 输入 ================= */
+  var cam = { yaw: -0.7, pitch: 0.62, radius: 235, target: new THREE.Vector3(0, 20, 0) };
+  var drag = null, movedPx = 0;
+
+  function updateCamera() {
+    var px = cam.target.x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.radius;
+    var py = cam.target.y + Math.sin(cam.pitch) * cam.radius;
+    var pz = cam.target.z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.radius;
+    camera.position.set(px, py, pz);
+    camera.lookAt(cam.target);
+  }
+
+  renderer.domElement.addEventListener('pointerdown', function (e) {
+    drag = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch };
+    movedPx = 0;
+    renderer.domElement.setPointerCapture(e.pointerId);
+  });
+  renderer.domElement.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    movedPx += Math.abs(dx) + Math.abs(dy);
+    cam.yaw = drag.yaw - dx * 0.006;
+    cam.pitch = Math.max(0.12, Math.min(1.35, drag.pitch + dy * 0.005));
+    updateCamera();
+  });
+  renderer.domElement.addEventListener('pointerup', function (e) {
+    if (drag && movedPx < 4) pickAt(e);
+    drag = null;
+  });
+  renderer.domElement.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    cam.radius = Math.max(50, Math.min(520, cam.radius * (1 + Math.sign(e.deltaY) * 0.08)));
+    updateCamera();
+  }, { passive: false });
+
+  var raycaster = new THREE.Raycaster();
+  function pickAt(e) {
+    var r = renderer.domElement.getBoundingClientRect();
+    var nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+    var ny = -((e.clientY - r.top) / r.height) * 2 + 1;
+    raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    var hits = raycaster.intersectObject(terrainMesh, false);
+    if (!hits.length) return;
+    var pt = hits[0].point;
+    var c = cellOf(pt.x, pt.z);
+    if (!c) return;
+    goTo(c.i, c.j);
+  }
+
+  window.addEventListener('keydown', function (e) {
+    var k = e.key.toLowerCase();
+    if (k === 'w' || k === 'a' || k === 's' || k === 'd') {
+      keys[k] = true; autoPath = false; clearPath();
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('keyup', function (e) {
+    var k = e.key.toLowerCase();
+    if (keys[k]) { keys[k] = false; e.preventDefault(); }
+  });
+  window.addEventListener('blur', function () { keys = {}; });
+
+  /* ================= 主循环 ================= */
+  var last = performance.now();
+  function loop(now) {
+    var dt = Math.min(0.05, (now - last) / 1000) || 0.016;
+    last = now;
+
+    if (autoPath && path && path.length > 1) {
+      var nxt = path[1];
+      var tx = cx(nxt.i), tz = cz(nxt.j);
+      var dx = tx - walker.x, dz = tz - walker.z;
+      var dist = Math.hypot(dx, dz);
+      if (dist < 0.25) { path.shift(); }
+      else {
+        var sp = walker.speed * dt;
+        tryMove((dx / dist) * sp, (dz / dist) * sp);
+      }
+      if (path.length <= 1) { clearPath(); status('已到达目标'); }
+    } else {
+      var mx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+      var my = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
+      if (mx || my) {
+        var fwdX = -Math.sin(cam.yaw), fwdZ = -Math.cos(cam.yaw);
+        var rightX = Math.cos(cam.yaw), rightZ = -Math.sin(cam.yaw);
+        var wx = fwdX * my + rightX * mx;
+        var wz = fwdZ * my + rightZ * mx;
+        var wl = Math.hypot(wx, wz) || 1;
+        var sp2 = walker.speed * dt;
+        if (!tryMove((wx / wl) * sp2, (wz / wl) * sp2)) {
+          status('被 ' + STEP_LIMIT + 'm 台阶挡住：先修坡道或台阶');
+        }
+      }
+    }
+
+    var ty = walker.y + 2.2;
+    if (followCam) {
+      cam.target.x += (walker.x - cam.target.x) * 0.12;
+      cam.target.z += (walker.z - cam.target.z) * 0.12;
+      cam.target.y += (ty - cam.target.y) * 0.12;
+    }
+    updateCamera();
+    if (sHeight) sHeight.textContent = walker.y.toFixed(1) + 'm';
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(loop);
+  }
+
+  /* ================= HUD ================= */
+  var sHeight = document.getElementById('s-height');
+  var sEdits = document.getElementById('s-edits');
+  var sMode = document.getElementById('s-mode');
+  var statusEl = document.getElementById('status');
+  function updateHud() {
+    sHeight.textContent = walker.y.toFixed(1) + 'm';
+    sEdits.textContent = String(editedCount());
+    var cut = 0, fill = 0;
+    for (var k = 0; k < tops.length; k++) {
+      if (tops[k] < orig[k] - 0.25) cut++;
+      else if (tops[k] > orig[k] + 0.25) fill++;
+    }
+    sMode.textContent = cut || fill ? ('挖 ' + cut + ' · 填 ' + fill) : '自然地形';
+  }
+  function status(msg) { statusEl.textContent = msg; }
+
+  document.getElementById('b-terrace').onclick = applyTerrace;
+  document.getElementById('b-cut').onclick = applyCut;
+  document.getElementById('b-fill').onclick = applyFill;
+  document.getElementById('b-undo').onclick = undo;
+  document.getElementById('b-section').onclick = function () {
+    sectionMode = !sectionMode;
+    buildTerrain();
+    status(sectionMode ? '剖面模式：南侧 10m 土柱剖面（再按一次恢复）' : '已恢复完整地形');
+  };
+  document.getElementById('b-reset').onclick = resetAll;
+  document.getElementById('b-save').onclick = saveGame;
+  document.getElementById('b-load').onclick = loadGame;
+  document.getElementById('b-path').onclick = function () {
+    goTo(24, 24);   /* 台地中心 */
+  };
+
+  window.addEventListener('resize', function () {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  /* ================= 启动 ================= */
+  resetTerrain();
+  buildTerrain();
+  placeWalker(68, 24);
+  makeWalker();
+  updateCamera();
+  updateHud();
+  requestAnimationFrame(loop);
+
+  /* 提供给无头探针 */
+  var followCam = true;
+  window.__SOIL = {
+    N: N, CELL: CELL, DEPTH: DEPTH,
+    tops: tops, orig: orig,
+    editedCount: editedCount,
+    applyTerrace: applyTerrace, applyCut: applyCut, applyFill: applyFill,
+    undo: undo, reset: resetAll, save: saveGame, load: loadGame,
+    goTo: goTo, walker: walker, aStar: aStar,
+    topAt: topAt, cellOf: cellOf,
+    rebuild: buildTerrain,
+    setTopForTest: function (i, j, v) { tops[idxOf(i, j)] = v; buildTerrain(); updateHud(); },
+    follow: function (on) { followCam = !!on; },
+    section: function (on) { sectionMode = !!on; buildTerrain(); updateHud(); },
+    view: function (x, y, z, radius, yaw, pitch) {
+      followCam = false;
+      cam.target.set(x, y, z);
+      if (radius) cam.radius = radius;
+      if (yaw != null) cam.yaw = yaw;
+      if (pitch != null) cam.pitch = pitch;
+      updateCamera();
+    }
+  };
+})();
+</script>
+</body>
+</html>

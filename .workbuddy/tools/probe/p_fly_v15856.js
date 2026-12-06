@@ -106,8 +106,8 @@ const ang = (a, b) => {
     return { ndcX: v.x, ndcY: v.y, screenY: (1 - v.y) / 2, screenX: (v.x + 1) / 2,
       cfg: M.FLY_SCREEN_Y, fov: cam.fov };
   });
-  ok('③战舰落在屏幕下 2/5、水平正中：screenY∈[0.60,0.72] 且 |ndcX|<0.05',
-    !!st3 && st3.screenY > 0.60 && st3.screenY < 0.72 && Math.abs(st3.ndcX) < 0.05,
+  ok('③战舰落在屏幕下 2/5、水平正中：screenY∈[0.70,0.80] 且 |ndcX|<0.05',
+    !!st3 && st3.screenY > 0.70 && st3.screenY < 0.80 && Math.abs(st3.ndcX) < 0.05,
     st3 ? 'screenY=' + st3.screenY.toFixed(3) + '(cfg ' + st3.cfg + ') ndcX=' + st3.ndcX.toFixed(3) : 'null');
 
   /* ---------- ① 滚轮不改高度 ---------- */

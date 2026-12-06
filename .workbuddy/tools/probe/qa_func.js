@@ -98,6 +98,18 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   };
   const walks = [];
   if (ground0.surf) {
+    /* v160.8：下机点可能在树林/坡旁；F1 测的是**八方向移动通道**，不是碰撞。
+       先传送到一块平地再走，避免把“前面有一棵树”误判成移动坏了。
+       下机点本身由 p_v1606_person_ship.js 单独验收（距离/状态/相机）。 */
+    await p.evaluate(() => {
+      const M = GAME.map3d, SP = GAME.mapSphere;
+      if (!M || !SP || !SP.cells) return;
+      for (let ci = 0; ci < SP.cells.length; ci++) {
+        const c = SP.cells[ci];
+        if (c && c.type === 'plain' && M.teleportTo) { if (M.teleportTo(ci)) break; }
+      }
+    });
+    await sleep(700);
     for (const [keys, lb] of [[['w'], 'W'], [['s'], 'S'], [['a'], 'A'], [['d'], 'D'],
       [['w', 'd'], 'W+D'], [['w', 'a'], 'W+A'], [['s', 'd'], 'S+D'], [['s', 'a'], 'S+A']]) {
       walks.push(await walkTest(keys, lb));

@@ -1,5 +1,5 @@
 {
- "at": "2026-11-02T01:11:49",
+ "at": "2026-12-05T08:22:08",
  "results": [
   {
    "name": "topnav",
@@ -16,6 +16,18 @@
   {
    "name": "city",
    "desc": "城池页全景",
+   "verdict": "same",
+   "ratio": 0
+  },
+  {
+   "name": "marches",
+   "desc": "军务 · 出征总览",
+   "verdict": "same",
+   "ratio": 0
+  },
+  {
+   "name": "bag",
+   "desc": "背包 · 装备页",
    "verdict": "same",
    "ratio": 0
   }

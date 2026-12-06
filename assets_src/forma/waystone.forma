@@ -1,0 +1,3 @@
+box(0.30, 1.55, 0.24)
+  | bevel("all", 0.04)
+  | mat("forma_stone", color=(0.55, 0.53, 0.47), metallic=0.0, roughness=0.92)

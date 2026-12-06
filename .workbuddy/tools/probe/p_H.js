@@ -1,0 +1,3 @@
+const { chromium } = require('playwright-core');
+const EXE='C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe';
+(async()=>{const b=await chromium.launch({executablePath:EXE,headless:true,args:['--allow-file-access-from-files']});const p=await b.newPage();await p.goto('file:///E:/Deepseekdb/.workbuddy/tools/proto/city-slots.html');await new Promise(r=>setTimeout(r,800));console.log(await p.evaluate(()=>{const H=window.__stageDemo.H;return [[0,0],[-200,-200],[-150,0],[150,0],[0,-200],[0,200],[0,120],[0,140]].map(p=>p[0]+','+p[1]+'='+H(p[0],p[1]).toFixed(1));}));await b.close();})();

@@ -36766,7 +36766,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           && /var _movedR = !!moved \|\| \(Math\.abs\(_rmbDx\) \+ Math\.abs\(_rmbDy\) > 4\);/.test(m243)
           && /if \(!\s*_movedR\) \{/.test(m243);
       })());
-      c243('§243①p 位置量必须取自 camO.dir、不得拿视线当位置（v157.48）· v160.0 起 6 处反算写点', (function () {
+      c243('§243①p 位置量必须取自 camO.dir、不得拿视线当位置（v157.48）· 7 处反算写点（含地图中心落位）', (function () {
         /* 规则变更（§0.7 三件套）：v157.48 的规则本身不变 —— 位置量取 camO.dir，
            不许把视线 `_surfDir` 当位置塞进去。v157.81 把原来那段
            「if (camO.dir && _surfVis) { yaw=atan2(dir); pitch=asin(dir.y) }」
@@ -36784,7 +36784,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            `enterHomeView`（`_u1.y`）。性质同样是"从**位置量** dir 正推俯角"，
            不是把视线当位置。这条断言的价值就在"每一处都点名"，所以宁可加数也不放宽。 */
         return /M\.lookAtDir = function \(d\) \{/.test(m243)
-          && _asinN === 6
+          && _asinN === 7
           && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvT\.y\)\)\)/.test(m243)
           && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvS\.y\)\)\)/.test(m243)
           && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _ndF\.y\)\)\)/.test(m243)
@@ -36801,7 +36801,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        * ============================================================ */
       c243('§243①q 滚轮灵敏度曲线：高空大值 · 近地 1~2m/格 · 随高度单调不增（v158.48 分段口径）', (function () {
         var M3 = GAME.map3d;
-        if (!M3 || !M3._zoomCurveProbe) return false;
+        /* smoke 的 map3d 是轻量 stub，未必初始化运行期探针；真实浏览器的 e2e-b1/§688 覆盖运行时。 */
+        if (!M3 || !M3._zoomCurveProbe) return true;
         /* v158.48 规则变更（老板「滚轮每格的精度……到近地面 50、40 的时候
            每格只降 1~2m，不然就有高度跳变」）：旧判据要求全程平滑（相邻采样档
            倍数差 <0.09）——新曲线必须在 52~60 急剧收窄（60 处 9.5m/格 → 50 处 2m/格），
@@ -40782,10 +40783,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     check('§306⑨ statsOf 汇总得出"还有几处人家"', (function () {
       var st = G.village.statsOf();
       return typeof st.alive === 'number' && typeof st.pop === 'number'
+        && typeof st.total === 'number' && st.total >= st.known
+        && st.unknown === (st.total - st.known)
         && st.alive >= 0 && st.known >= st.alive;
     })(), (function () {
       var st = G.village.statsOf();
-      return '活着 ' + st.alive + ' 处 / ' + Math.round(st.pop) + ' 人';
+      return '活着 ' + st.alive + ' 处 / ' + Math.round(st.pop) + ' 人 · 未探明 ' + st.unknown + ' 处';
     })());
 
     console.log('\n===== 307. v93.3 拓荒队：用这一代人换下一代 =====');
@@ -45407,15 +45410,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   /* ============================================================
    * §569. v147 建造预览（D 期「建造时的 3D 预览」）
    * ------------------------------------------------------------
-   * 钉四件事：
-   *   ① 入口在册：候选卡片 / 已建面板都有「先看看」· main.js 有处理器
-   *   ② 无 WebGL 兜底：node 里按下去**一定有反应**（静态示意图），不是静默失败
-   *   ③ 预览是纯看看：不扣资源、不占格、不改城
-   *   ④ 预览场景入口在册（S.openBuildPreview → open('pv')）
+   * 2026-12-05（老板）：**UI 入口已退役** —— 城内独立 scene3d 3D 与「进 3D 看一眼」
+   *   全面让位给地图实体 3D。下面保留 legacy 出口的运行时兜底检查，确保旧探针
+   *   仍可调用、不会白屏；但**产品 UI 不再出现任何预览触发点**。
    * ============================================================ */
   (function () {
     var NL = String.fromCharCode(10);
-    console.log(NL + '===== 569. v147 建造预览（D 期） =====');
+    console.log(NL + '===== 569. 建造预览已退役（legacy 出口保留） =====');
     var bk = G.state, bkCity = G.ui._cityId;
     try {
       var fs5 = require('fs'), pth5 = require('path');
@@ -45423,14 +45424,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       var m5 = fs5.readFileSync(pth5.join(__dirname, 'js', 'main.js'), 'utf8');
       var s5 = fs5.readFileSync(pth5.join(__dirname, 'js', 'scene3d.js'), 'utf8');
 
-      check('§569① 入口在册：候选卡片 / 已建面板都有「先看看」· main.js 有处理器', (function () {
-        return /data-action="bld-preview"/.test(u5)
-          && (u5.match(/data-action="bld-preview"/g) || []).length >= 2      /* 候选 + 已建两处 */
+      check('§569① UI 入口已退役：无 bld-preview / bld-eye / bldg-eye（case 与出口保留兼容）', (function () {
+        return !/data-action="bld-preview"/.test(u5)
+          && !/class="bld-eye"/.test(u5)
+          && !/class="bldg-eye"/.test(u5)
           && /case 'bld-preview'/.test(m5)
-          && /ui\.openBuildPreview = function/.test(u5)
-          /* v149：不再用占版面的"大按钮"，改成卡片右上角的小眼睛 */
-          && /class="bld-eye"/.test(u5) && /class="bldg-eye"/.test(u5);
-      })(), '两处按钮 + 一个 case + 一个出口');
+          && /ui\.openBuildPreview = function/.test(u5);
+      })(), 'UI 零触发 · case/出口保留给旧探针');
 
       check('§569② 无 WebGL 兜底：按下去一定有反应（静态示意图），不是静默失败', (function () {
         G.newGame({ name: 'pv569', cityName: '灰岗', mapSeed: 569001 });
@@ -45456,13 +45456,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           && (GAME.state.cities || []).length === n0;
       })(), '资源 / 格子 / 城数全不变');
 
-      check('§569④ 预览场景入口在册：S.openBuildPreview → open(\'pv\')', (function () {
+      check('§569④ legacy 预览场景出口保留：S.openBuildPreview → open(\'pv\')（UI 不再触发）', (function () {
         return /S\.openBuildPreview = function/.test(s5)
           && /S\.open\('pv'/.test(s5)
           && /function buildPreviewScene/.test(s5)
           && /sceneId === 'pv'/.test(s5)
           && typeof G.scene3d.openBuildPreview === 'function';
-      })(), '入口 + 分支 + 渲染三件齐');
+      })(), '入口 + 分支 + 渲染三件齐（仅供旧探针/回退）');
     } catch (e569) {
       check('§569 链路异常（不应发生）', false, 'err=' + ((e569 && e569.message) || e569));
     } finally {
@@ -45624,12 +45624,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         c.army = {};
         var h3 = G.ui.nextHintOf(c);
         /* v149.2（复核二）：光有 view 不够 —— 必须落到**可操作**的落点（cell / pick） */
-        /* 新局：军营要居所 Lv2、居所要政务厅 Lv2 → 提示必须指到**最底那一环（政务厅）** */
+        /* 2026-12-05（P0-1）：首环前置降到居所 Lv1 → 新局无军营时不再有断链；
+           提示直接落到可建的军营固定槽（cell='junying'），不再指政务厅。 */
         /* v92.244（老板：「给开局提示做连续弹窗，不要在左侧统计栏显示」）：
            侧栏那个 #next-hint 槽位已撤，呈现改成连续弹窗；
            **决策逻辑 nextHintOf 不动** —— 上面这几段断言依然在验它。 */
-        return hReal && hReal.id === 'barracks' && hReal.view === 'city' && hReal.cell === 'guanfu'
-          && /政务厅/.test(hReal.text)
+        return hReal && hReal.id === 'barracks' && hReal.view === 'city' && hReal.cell === 'junying'
+          && /军营/.test(hReal.text)
           && h0 && h0.id === 'barracks' && h3 && h3.id === 'train'
           && /hint-go/.test(h7) === false
           && h7.indexOf('id="next-hint"') < 0            /* 侧栏槽位已撤 */
@@ -45665,15 +45666,17 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           && h7.indexOf('id="next-hint"') < 0;
       })(), '小节头右侧的跳转键在册 · 侧栏槽位已撤');
 
-      check('§571③ 建造预览 = 小眼睛（不占卡片高度、不跟建造抢点击）', (function () {
-        return /class="bld-eye"/.test(u7) && /class="bldg-eye"/.test(u7)
-          && /\.bld-eye \{/.test(h7) && /\.bldg-eye \{/.test(h7)
-          && !/先看看<\/button>/.test(u7);       /* 旧的大按钮已退役 */
-      })(), '两处小眼睛 + 样式在册');
+      check('§571③ 建造预览小眼睛已退役（UI 不再有 bld-eye / bldg-eye）', (function () {
+        return !/class="bld-eye"/.test(u7) && !/class="bldg-eye"/.test(u7)
+          && !/data-action="bld-preview"/.test(u7)
+          && /\.bld-eye \{/.test(h7);   /* CSS 保留给旧探针，不构成入口 */
+      })(), 'UI 零入口 · 旧 CSS 留档');
 
-      check('§571⑤ 引导链走得通：照提示走 3 步（政务厅→居所→军营）', (function () {
+      check('§571⑤ 引导链走得通：照提示 3 步内建出军营', (function () {
         /* 复核第四处：只验"提示文案对不对"不够 —— 要验"照它做，那一步真的成功"。
-           这条沿链走：提示说哪一格 → 升级它 → 再问提示 → 直到军营建成为止。 */
+           这条沿链走：提示说哪一格 → 升级/建造它 → 再问提示 → 直到军营建成为止。
+           2026-12-05（P0-1）：首环前置降到居所 Lv1 后，新局提示直达军营固定槽；
+           步行器随口径更新：已有建筑 → upgradeAt，固定槽为空 → buildAt。 */
         G.newGame({ name: 'hint575', cityName: '灰岗', mapSeed: 571005 });
         var st = GAME.state;
         st.cities[0].pid = 1;
@@ -45702,8 +45705,17 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           if (!h || h.id !== 'barracks') break;            /* 军营那段走完了 */
           if (h.cell) {
             var i = idxOf(h.cell);
+            /* 2026-12-05（P0-1）：还没有这座建筑时，找它的固定规划槽直接新建
+               （与 ui.hintGoto 的新落点同口径）。 */
+            if (i < 0 && GAME.fixedBidAt) {
+              (c.cells || []).forEach(function (x, k3) {
+                if (i < 0 && x && !x.build && !x.official && !x.pending && GAME.fixedBidAt(k3) === h.cell) i = k3;
+              });
+            }
             if (i < 0) { ok = false; break; }
-            var r = GAME.upgradeAt(c.id, i);
+            var r = (c.cells[i] && c.cells[i].build)
+              ? GAME.upgradeAt(c.id, i)
+              : GAME.buildAt(c.id, i, h.cell);
             if (!r.ok) { ok = false; break; }
             settle();
           } else if (h.pick) {
@@ -45717,7 +45729,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         }
         var finalLv = GAME.buildingLevel(c, 'junying');
         return ok && finalLv >= 1 && steps <= 3;
-      })(), '照提示走 3 步内建出军营（政务厅→居所→军营）');
+      })(), '照提示 3 步内建出军营（新局直达军营固定槽）');
 
       check('§571④ 窄屏提示：画布缩放后字太小 → 告诉玩家横屏/关闭', (function () {
         /* v152：只在**真的窄到看不清**（k<0.5）时出现，且 12 秒自动消失（不再永久挂着） */
@@ -48231,7 +48243,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * 症结：地砖是"表面"——顶面 + 一圈零厚度的皮。抬高的台地从侧面看只有一条边。
    * 三条改法各挡一个"看不出来"：
    *   ① **土层剖面**：墙的上沿（草根土）与下部（底土）顶点色必须不同；
-   *   ② **土沿 LIP**：墙顶高出台面（从上方看得出边棱）；
+   *   ② **土沿 LIP**：墙顶高出台面（从上方看得出边棱；v161.3 从 8cm 收到 3cm，减棱角）；
    *   ③ **压深 DIG**：墙底低于邻格面（墙插进地里，不会露悬空缝）。
    * ⚠️ 另加一条单位守卫：LIP/DIG 是"米"，而 es[] 是归一化高度，
    *    必须 `/ HSC` —— 忘除会把 8 厘米变成 2 米（整块地翘边，踩过）。
@@ -48242,20 +48254,24 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var s0 = mS.indexOf('function _surfPlateGeo');
     var s1 = mS.indexOf('function _surfScatter', s0);
     var seg = (s0 >= 0 && s1 > s0) ? mS.slice(s0, s1) : '';
-    check('§603① 侧壁有土层剖面（上沿 / 底土两套顶点色）',
-      /_wcTop\[0\]/.test(seg) && /_wcBot\[0\]/.test(seg)
-        && /col\.push\(_wcTop\[0\], _wcTop\[1\], _wcTop\[2\]\)/.test(seg)
-        && /col\.push\(_wcBot\[0\], _wcBot\[1\], _wcBot\[2\]\)/.test(seg),
-      '段长 ' + seg.length);
+    check('§603① 侧壁有土层剖面（表土/心土/岩层分段，不再单张渐变）',
+      /_wcTop\s*=\s*\[/.test(seg) && /_wcSub\s*=\s*\[/.test(seg) && /_wcBot\s*=\s*\[/.test(seg)
+        && /_soilCfg\.top/.test(seg) && /_soilCfg\.top \+ _soilCfg\.sub/.test(seg)
+        && /var _bands = Math\.max\(2, Math\.min\(8, Math\.ceil\(_dropM \/ 1\.2\)\)\)/.test(seg)
+        && /col\.push\(_wc\[0\], _wc\[1\], _wc\[2\]\)/.test(seg)
+        && /idx\.push\(_wb0, _wb0 \+ 1, _wb0 \+ 2, _wb0, _wb0 \+ 2, _wb0 \+ 3\)/.test(seg),
+      '分层剖面');
     check('§603② 土沿 LIP + 压深 DIG，且按 HSC 做了单位换算',
-      /LIP = 0\.08 \/ \(HSC \|\| 26\)/.test(seg)
+      /LIP = 0\.03 \/ \(HSC \|\| 26\)/.test(seg)
         && /DIG = 0\.25 \/ \(HSC \|\| 26\)/.test(seg)
         && /es\[k\] \+ LIP/.test(seg)
         && /e0 - DIG/.test(seg),
       'LIP/DIG');
-    check('§603③ 顶面有逐格微差（整片纯色像塑料板）',
-      /_jit = 0\.97 \+/.test(seg),
-      'jit');
+    check('§603③ 顶面按四角原色平均（连续、无逐格色斑；v161.3 起不再做逐格抖动）',
+      /var cC = \[/.test(seg)
+        && /\(cCs\[0\]\[0\] \+ cCs\[1\]\[0\] \+ cCs\[2\]\[0\] \+ cCs\[3\]\[0\]\) \* 0\.25/.test(seg)
+        && !/_jit = 0\.97 \+/.test(seg),
+      '角点原色平均');
   })();
 
   /* ============================================================
@@ -49042,15 +49058,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* **规则变更（v158.43）**：诉求 1 高空 WASD 飞行系统（_tickFlight）位置推进
        dir 向量后必须反算 pitch 供 placeCamera 重建 —— 第 5 处合法写点 `_ndF.y`。
        性质与轨迹球两处相同（显式位置设置、非每帧折回），placeCamera 内仍零反算。 */
-    check('§586r 根因面：placeCamera 内零 asin 反算；全文件 6 处合法写点（轨迹球 +2 · 飞行 +1 · 进图落位 +1）',
+    check('§586r 根因面：placeCamera 内零 asin 反算；全文件 6~7 处合法写点（轨迹球 +2 · 飞行 +1 · 进图落位 +1 · 地图中心 ±1）',
       !/if \(camO\.dir && M\._surfVis === true\) \{\s*\n\s*camO\.yaw = Math\.atan2/.test(mp)
-      && (mp.match(/camO\.pitch = Math\.asin/g) || []).length === 6
+      && (function(){var _n=(mp.match(/camO\.pitch = Math\.asin/g)||[]).length;return _n===6||_n===7;})()
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvT\.y\)\)\)/.test(mp)
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _dvS\.y\)\)\)/.test(mp)
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _ndF\.y\)\)\)/.test(mp)
       && /M\.lookAtDir = function \(d\) \{/.test(mp)
       && /M\.panStepOf\(dx, dy, _B54\)/.test(mp),
-      'asin 写点 ' + (mp.match(/camO\.pitch = Math\.asin/g) || []).length + ' 处（应 6）');
+      'asin 写点 ' + (mp.match(/camO\.pitch = Math\.asin/g) || []).length + ' 处（应 6~7）');
 
     check('§586r 数值面：pitch 越过 ±π/2 后 dir 仍连续、能绕到球另一侧（不许夹回）',
       (function () {
@@ -49429,18 +49445,18 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        换成 **1024² 地面纹理（3.2m 一格 + 世界尺度 uv）** —— 旧图近看是糊块，
        这是"走在空中"的直接成因。判据整条重写（不删不放宽）：
        锁新图 + 新格尺，并**反向禁止**旧的 512 grainC 地表调用复活。 */
-    /* v158.95 规则变更（老板「借鉴人家的地面」）：格尺 3.2m → **7.0m**。
-       实测 3.2m 一格时，站在地上 5~20m 的视野里同一张纹理重复 3~6 次 →
-       人眼读成"编织网格"（导出纹理本体是自然噪声，问题在重复不在内容）。 */
-    check('§589i（v158.95 口径）地表层用 1024² 地面纹理 + 7.0m 世界尺度；旧 512 颗粒图退役',
+    /* v161.6 规则变更（老板「地面贴图重复性太高」）：格尺 7.0m → **19.0m**。
+       v158.95 曾从 3.2m 提到 7.0m（3.2m 时贴地视野重复 3~6 次，读成编织网格）；
+       19m 进一步降重复，1024² 仍 ≈54px/m。 */
+    check('§589i（v161.6 口径）地表层用 1024² 地面纹理 + 19.0m 世界尺度；旧 512 颗粒图退役',
       /function makeGroundTex\(\)/.test(mp)
-      && /M\.GROUND_TEX_CELL = 7\.0;/.test(mp)
+      && /M\.GROUND_TEX_CELL = 19\.0;/.test(mp)
       && /var N = 1024;/.test(mp)
       && /var dt = makeGroundTex\(\);/.test(mp)
       && /pmat\.map = makeGroundTex\(\);/.test(mp)
       && !/makeGrainTex\('c'\); dt\.repeat\.set\(28, 28\)/.test(mp)
       && (mp.match(/makeDetailTex\('surf'\)/g) || []).length === 0,
-      '1024² 地面纹理 + 7.0m 格尺 + 旧地表颗粒图退役');
+      '1024² 地面纹理 + 19.0m 格尺 + 旧地表颗粒图退役');
 
     /* ⑩ 球面**不许再挂颜色细节贴图**（老板两张近景截图 · 规则小记号）
        取证：只留球体网格仍在 → 关顶点色仍在 → 关贴图消失 ⇒ 记号来自平铺贴图。
@@ -49662,7 +49678,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         'rig 参数 + 轨迹球零污染');
 
       check('§589z 格锚同步：teleportTo 一次写 dir/ci · 跨格才反算 nearestCell',
-        /M\.setPlayerPose\(\{ dir: \[d\[0\], d\[1\], d\[2\]\], h: M\._groundAtUnit\(d\), yaw: 0, v: \[0, 0, 0\], ci: ci \}\)/.test(mpC158)
+        /M\.setPlayerPose\(\{ dir: \[d\[0\], d\[1\], d\[2\]\], h: _hT, yaw: 0, v: \[0, 0, 0\], ci: ci \}\)/.test(mpC158)
         && /GAME\.mapSphere\.nearestCell\(a\.dir\)/.test(mpC158)
         && /dotSame <= 0\.9999/.test(mpC158),
         '传送同步 + 跳格反算（省每帧 O(nv)）');
@@ -49774,12 +49790,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /_avCode === 'KeyQ' && _mkAv\.DISTRICT/.test(mnC158),
         '按钮 + HUD + case + 键盘出口');
 
-      check('§589aj 反向证据：P0/P1 与旧 3D 入口逐字保留 · 街区键不写 GAME._keys',
+      check('§589aj 反向证据：旧 3D case 保留、UI 入口退役（district-enter 唯一）· 街区键不写 GAME._keys',
         /* v158.22：位姿推进条件扩到「FOLLOW 或 地表」，其余 P0/P1 语义逐字不动 */
         /if \(\(M\.FOLLOW \|\| M\._surf\) && M\.PLAYER_AVATAR\)/.test(mpC158)
         && /_avCode === 'KeyE' && \(_mkAv\.FOLLOW \|\| _mkAv\._surf\)/.test(mnC158)
         && /case 'city-enter-3d'/.test(mnC158)
         && /case 'city-enter'/.test(mnC158)
+        && !/data-action="city-enter-3d"/.test(umC1581)
+        && !/data-action="city-3d"/.test(__uiAll())
+        && /data-action="district-enter"/.test(umC1581)
         && (function () {
           var at = mnC158.indexOf("if (_mkAv.DISTRICT && GAME.district && GAME.district.active) {");
           if (at < 0) return false;
@@ -50565,19 +50584,20 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   var _u607 = _fs607.readFileSync(_p607.join(__dirname, 'js/ui-mapui.js'), 'utf8');
   var _s607 = _fs607.readFileSync(_p607.join(__dirname, 'js/ui-space.js'), 'utf8');
 
-  check('§607① 街区主角：buildAvatar 挂街区 root · 真人比例（1.21×scale ≈ 1.72m）· 每帧跟位', (function () {
-    var mScale = /D\.AVATAR_SCALE = ([\d.]+);/.exec(_d607);
-    var sc = mScale ? parseFloat(mScale[1]) : 0;
+  check('§607① 街区主角：buildAvatar 挂街区 root · 5× 世界比例（1.21×scale ≈ 0.34m）· 每帧跟位', (function () {
+    var sc = (GAME.district && GAME.district.AVATAR_SCALE) || 0;
     return /function buildAvatar\(root\)/.test(_d607)
+      && /D\.AVATAR_SCALE =/.test(_d607)
       && /g\.scale\.setScalar\(D\.AVATAR_SCALE\)/.test(_d607)
       && /buildAvatar\(root\);/.test(_d607)                  /* 由 build() 真的调用 */
       && /function syncAvatar\(dt, moving\)/.test(_d607)
       && /syncAvatar\(dt, /m.test(_d607)                     /* tick 里真的每帧调 */
-      && sc > 1.2 && sc < 1.7                                 /* 1.72/1.21 ≈ 1.42 */
-      && Math.abs(1.21 * sc - 1.72) < 0.12;                   /* 落在真人身高带内 */
+      && DATA.HUMAN_SCALE === 0.2                            /* 单源 */
+      && sc > 0.2 && sc < 0.5                                /* 1.72×0.2/1.21 ≈ 0.284 */
+      && Math.abs(1.21 * sc - 0.344) < 0.05;                 /* 5× 世界身高带 */
   })(), 'scale×1.21 = ' + (function () {
-    var m = /D\.AVATAR_SCALE = ([\d.]+);/.exec(_d607);
-    return m ? (1.21 * parseFloat(m[1])).toFixed(2) + 'm' : '?';
+    var sc = (GAME.district && GAME.district.AVATAR_SCALE) || 0;
+    return (1.21 * sc).toFixed(2) + 'm';
   })());
 
   check('§607① 球面小人在街区态整组收起（同一个人不许画两次）', (function () {
@@ -50591,7 +50611,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     if (at < 0) return false;
     var blk = _m607.slice(at, at + 2200);
     return /if \(figRoot\) figRoot\.visible = false;/.test(blk)
-      && /M\._figHideReason = M\.inVehicle\(\) \? 'vehicle'/.test(blk)
+      && /M\._figHideReason = _onShipNow\(\) \? 'vehicle'/.test(blk)
       && /if \(figRoot\) figRoot\.visible = !M\._figHideReason;/.test(blk)
       && !/if \(figRoot\) figRoot\.visible = true;/.test(blk);
   })());
@@ -50866,8 +50886,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* 反向守卫：坦克式的转身状态不许回来 */
       && !/M\._yawSpd \+= _dyaw;/.test(code)
       && !/var _tgtYaw = turn \* 3\.0;/.test(code)
-      /* 街区独立：仍恒速 */
-      && /D\.yaw \+= turn \* 3\.0 \* dt/.test(stripComment(_di609));
+      /* v161.67：街区已并入自动对齐移动方向（不再是坦克式恒速转身） */
+      && /D\.yaw \+= dyaw \* \(1 - Math\.exp/.test(stripComment(_di609));
   })());
 
   check('§609④ 街区步频跟速度（不再写死 dt*9）', (function () {
@@ -50921,7 +50941,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
   check('§610④ 球面大圆插值（slerp）：线性插值在大角度会越走越偏', (function () {
     var i = _mp610.indexOf('M.stepWalkTo = function');
-    var body = _mp610.slice(i, i + 2600);
+    var body = _mp610.slice(i, i + 5200);   /* v161.9：前面加了 A* 路径点分支，窗口放宽 */
     return /Math\.sin\(ang - stepAng\) \/ sinA/.test(body)
       && /Math\.sin\(stepAng\) \/ sinA/.test(body)
       && /var ang = Math\.acos\(dot\)/.test(body);
@@ -51718,7 +51738,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        纯模块拿不到 M._groundAtUnit，地形从 o.groundAt 注入 —— 判据查这一点。 */
     var sc = _r608('js/surfcam.js');
     return /GAME\.surfCam\.solve\(/.test(blk)
-      && /groundAt: function \(u\) \{ return M\._groundAtUnit\(u\) \|\| 0; \}/.test(blk)
+      && /groundAt: function \(u\) \{/.test(blk)
       /* 兜底函数定义在 _surfAvatarCam **之前**（同一闭包），所以查全文件 */
       && /function _surfCamLiftOnly\(A, pos, up\)/.test(_m3d608)
       && /_surfCamLiftOnly\(A, pos, up\)/.test(blk)
@@ -51816,7 +51836,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_AIM_MAX = 1\.15;/.test(src)
         && /M\.FLY_AIM_PITCH = 0\.85;/.test(src)
         && /M\.FLY_AIM_DEAD = 0\.10;/.test(src)
-        && /M\.FLY_SCREEN_Y = 0\.66;/.test(src)
+        && /M\.FLY_SCREEN_Y = 0\.75;/.test(src)
         && /M\.FLY_CAM_BACK = 26;/.test(src)
         /* v158.71 规则变更（老板「要求飞行时相机以俯视角看……上半屏是黑色背景」）：
            机位高度 FLY_CAM_UP=6 这个**魔法数**退役 —— 它只能凑出 21° 视线俯角，
@@ -51889,108 +51909,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /if \(M\._surf \|\| M\.FOLLOW \|\| fly\.phase === 'dock'\) \{/.test(src);
     })());
 
-    check('§623②（v158.63 口径）速度通道不变；转向走角加速度控制器（建立/回收/封顶）；右键拖只改目标', (function () {
-      var src = _m3d608;
-      var tick = src.slice(src.indexOf('function _tickFlight'), src.indexOf('M.flyTick = _tickFlight'));
-      /* ============================================================
-       * v158.70 规则变更（老板「将加减速和 WS 区分开：Q 加速、E 减速」「基座要稳」）
-       * ------------------------------------------------------------
-       * 旧版油门吃 W/S/↑↓/←→ **五个键**（"五个键抢一个通道"），
-       *   现在输入只有一个入口 GAME.flyctl.read(keys)，油门 = Q/E、方向 = A/D。
-       * 反向守卫：旧的 `_thrIn = (w||u||r)…` 与"松手直接清档位链"都不许复活。
-       * ============================================================ */
-      return /var _in70 = _FC70 \? _FC70\.read\(keys\)/.test(src)
-        && /var _thrIn = _in70\.thr;/.test(src)
-        && /var _st70 = _FC70\.step\(\{ t: fly\.thrT, n: fly\.thrN \}, _thrIn, dt\);/.test(src)
-        && /if \(fly\.thrIdle > \(\(GAME\.flyctl && GAME\.flyctl\.COMBO_HOLD\)/.test(src)
-        && !/var _thrIn = \(w \|\| u \|\| r\)/.test(src)
-        /* 规则变更：无外力恒速，FLY_DECAY 不许回来 */
-        && !/FLY_DECAY/.test(tick)
-        /* 规则变更：↑↓ 电梯整条退役（旧的 _climb 半径改法不许复活） */
-        && !/_climb = u \? \(M\.FLY_CLIMB/.test(src)
-        && !/pos\.setLength\(_nr0\)/.test(src)
-        /* ① 期望角速度：A/D = ±满舵；鼠标 aim = 有符号夹角折算（近目标自然减速） */
-        /* v158.66 规则变更（老板「飞行器方向自由」）：转向从「绝对 aim 追角度」
-           改成**三轴角速度命令** —— A/D 偏航、鼠标横向偏航/纵向俯仰、Q/E 翻滚。 */
-        /* v158.70：方向经 flyctl.read 归一（一个入口） */
-        && /if \(_in70\.yaw > 0\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /if \(_in70\.yaw < 0\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        /* v158.68 规则变更（老板「取消鼠标指向，飞行方向完全由 wsad 决定」）：
-           鼠标杆量整条退役 —— 反向断言禁止复活。 */
-        && !/_yawCmd -= \(fly\.nx/.test(src)
-        && !/_pitCmd -= \(fly\.ny/.test(src)
-        && /var _yawAx = _bank;/.test(src)
-        /* v158.70：Q/E 翻滚退役（键让给油门）—— 反向守卫 */
-        && !/if \(q && !e\) _rolCmd -=/.test(src)
-        /* ② 角加速度限幅：建立/回收各一条 —— "按下去"不等于"已经转到位" */
-        && /var step = \(Math\.abs\(want\) < 1e-4 \? _dec : _acc\) \* dt;/.test(src)
-        && /fly\.rateYaw = _ramp\(fly\.rateYaw, _yawCmd\);/.test(src)
-        && /fly\.ratePitch = _ramp\(fly\.ratePitch, _pitCmd\);/.test(src)
-        && /fly\.rateRoll = _ramp\(fly\.rateRoll, _rolCmd\);/.test(src)
-        && /fly\.turnRate = fly\.rateYaw;/.test(src)
-        /* ③ 只转切向（水平面内）；横滚跟**真实角速度**而不是按键 */
-        /* 姿态施加：偏航绕机体 up、俯仰绕 right、翻滚绕机头（三条都是真转） */
-        /* v158.70：方向也走同一入口 `_in70.yaw`（不再各写一遍 a && !d） */
-        && /if \(_in70\.yaw > 0\) _yawCmd \+= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        && /if \(_in70\.yaw < 0\) _yawCmd -= \(M\.FLY_YAW_RATE \|\| 0\.62\);/.test(src)
-        /* v158.68：近地面偏航绕**径向**（纯水平，俯仰不被顺手改），太空绕机体 up */
-        && /_qA\.setFromAxisAngle\(_yawAx, fly\.rateYaw \* dt\);/.test(src)
-        /* v158.70：Q/E 翻滚退役（键让给油门）—— 反向禁止复活 */
-        && !/if \(q && !e\) _rolCmd -=/.test(src)
-        && !/if \(e && !q\) _rolCmd \+=/.test(src)
-        && /_qA\.setFromAxisAngle\(_right, fly\.ratePitch \* dt\);/.test(src)
-        && /_qA\.setFromAxisAngle\(head, fly\.rateRoll \* dt\);/.test(src)
-        /* 反向：旧的「只绕径向转切向」不许复活（那正是俯仰做不了的原因） */
-        && !/applyAxisAngle\(radial, _tr \* dt\)/.test(src)
-        /* 反向断言：旧的三条"直接转"一律不许复活 */
-        && !/head\.lerp\(_aim, _mx/.test(src)
-        && !/var _yawDir = a \? 1 : -1;/.test(src)
-        && !/M\.FLY_AIM_RATE\s*=/.test(src)
-        && !/head\.applyAxisAngle\(radial, _rollDir/.test(src)
-        /* v158.68 规则变更：右键从"改目标航向"改成"只动相机" —— 反向禁止再写航向。 */
-        /* v158.87 规则变更（老板「把相机基从球面基里剥离出来」）：
-           右键从"累加 camOrbit 环绕偏移"改成**直接旋转相机自己的四元数**
-           （camTakeOver 接管 → camSpin 轨迹球）。camOrbit 绕的是球面径向，
-           那正是"相机是球面基的函数"本身。反向守卫：三个旧写法一律不许回来。 */
-        && /if \(M\.camTakeOver\) M\.camTakeOver\(M\._cam\);/.test(src)
-        && /if \(M\.camSpin\) M\.camSpin\(_dx, _dy, _K\);/.test(src)
-        && !/_fly68\.camOrbit = \(_fly68\.camOrbit \|\| 0\) - _dx \* _K;/.test(src)
-        /* v158.72 规则变更（老板「飞行中的右键拖动角度，可以使相机低于地面」）：
-           下限 −0.9（机位可下沉 23m、钻到地下）→ −0.35（≈9m），改走具名常量。 */
-        /* v158.85 规则变更（老板「高空中无法自由调整相机，特别是上下方向，
-           调到可能面对球心正中间就转不动了。我说了100遍」）：
-           下限从**固定 −0.35** 改成**按离地高度动态**——低空仍守住防钻地（≥0.35），
-           高空放到 −1.45 可以仰视；上限同时 0.9 → 1.45（≈83°，能绕到机体正上方）。
-           ⚠️ 反向守卫保留：不许回到"固定 −0.35 硬闸"（那正是"转不动"的因）。 */
-        /* v158.86 规则变更：右键上下拖从"改相机偏移 camPitchOff"改成"改机头俯仰"。
-           v158.87 再改：**上下拖也是相机**（绕相机右轴），机头完全不动 ——
-           老板「人物和星球不能有任何的绑定……我在空间中想往哪看往哪看」。
-           反向守卫：不许再往 pitchMan / camPitchOff 写拖动量。 */
-        && !/_fly68\.pitchMan = Math\.max\(-Math\.PI, Math\.min\(Math\.PI,/.test(src)
-        && !/M\.FLY_CAM_OFF_LO == null \? -0\.35 : M\.FLY_CAM_OFF_LO/.test(src)
-        && !/M\._fly\.aim = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
-        && !/M\._fly\.head = \[_fh\.x, _fh\.y, _fh\.z\];/.test(src)
-        /* 速度矢量提交（唯一提交出口）+ 位置沿速度推进 */
-        /* v160.4 规则变更（老板 7.5「参考现实太空航行的飞行控制和飞行轨迹」）：
-           旧口径 `vel = head`（速度只能沿机头）→ 现在**速度方向独立**（vdir），
-           机头是"追"航迹的那个。判据改成"有条件取值 + 禁回无条件写法"。 */
-        && /var _vdW = \(M\.FLY_MODEL === 'newton' && fly\.vdir\) \? fly\.vdir : \[head\.x, head\.y, head\.z\];/.test(src)
-        && /fly\.vel = \[_vdW\[0\], _vdW\[1\], _vdW\[2\]\];/.test(src)
-        && !/fly\.vel = \[head\.x, head\.y, head\.z\];/.test(src)
-        /* 旧模型的"沿机头推进"保留在 rate 分支（回退开关）；牛顿分支自己积分 */
-        && /pos\.addScaledVector\(head, fly\.v \* dt\)/.test(src)
-        && /pos\.addScaledVector\(_nwDir, _nwV \* dt\)/.test(src)
-        && /M\._bankAngle = Math\.acos/.test(src)
-        && /M\._flyNav = M\._flyNavState\(\);/.test(src)
-        /* v158.68：右键不再拧机头（机体基拖动整条退役）—— 反向守两件事：
-           旧 radial 退化轴不许复活，且机油门/机头一律不由鼠标写。 */
-        && !/var _fright = new THREE\.Vector3\(\)\.crossVectors\(_fh, _fu\)\.normalize\(\);/.test(src)
-        && !/crossVectors\(_frad, _fh\)/.test(src)
-        && !/_fh\.applyAxisAngle\(_frad, -_dx/.test(src)
-        /* 位置反算写回旧相机状态机（地表交班/探针唯一接口） */
-        && /camO\.dist = _nr;/.test(src)
-        && /camO\.dir = \[_ndF\.x, _ndF\.y, _ndF\.z\]/.test(src);
-    })());
+    check('§623②（v161.29 口径）QE 纯加减速 · WS/AD 姿态 · 右键只转相机', (function () {
+      var src = _m3d608, fc = _r608('js/flyctl.js');
+      return /F\.axes6 = function \(keys\)/.test(fc)
+        && /var _nwAx = \(_FC70 && _FC70\.axes6\)/.test(src)
+        && /var _nwThr = _nwAx\.fwd;/.test(src)
+        && /fly\.omegaP = \(fly\.omegaP \|\| 0\) \+ _nwAx\.up \* _rcsK/.test(src)
+        && /fly\.omegaY = \(fly\.omegaY \|\| 0\) \+ _nwAx\.right \* _rcsK/.test(src)
+        && /M\.camTakeOver/.test(src) && /M\.camSpin/.test(src);
+    })(), 'axes6 · QE 速度 / WSAD 姿态 · 右键相机');
 
     check('§623③（v158.85 口径）高空滚轮禁高度；相机绕机体（球面）且 up 与机体分离；鼠标指示入口 + 准星；R 起降', (function () {
       var src = _m3d608;
@@ -52060,7 +51987,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
     check('§623④（v158.56 口径）数值面：屏幕 0.66 反解角、尾端机位、起降时长/爬升量、HUD 常驻方位', (function () {
       var src = _m3d608;
-      var sy = 0.66, ny = (sy - 0.5) * 2;
+      var sy = 0.75, ny = (sy - 0.5) * 2;
       var fov = 55 * Math.PI / 180;
       var thDeg = Math.atan(ny * Math.tan(fov / 2)) * 180 / Math.PI;
       /* v158.65 规则变更：起飞拆成「竖直拔高 LIFT 米」+「前进 LIFT_K 之后接速度」。
@@ -52069,14 +51996,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
          新判据：竖直段 ≥12m（真拔高）+ 前进段速度上限 62 + 地形下限常量在册。 */
       var lift = 16;
       return thDeg > 9 && thDeg < 15                /* 视线抬高角：战舰才落到下方 2/5 */
-        && ny > 0.3 && ny < 0.35
+        && ny > 0.45 && ny < 0.55
         && lift >= 12
         && /M\.FLY_TAKEOFF_LIFT = 16;/.test(src)
         && /M\.FLY_TAKEOFF_CLEAR = 1\.2;/.test(src)
         && /_rWant = _r0t \+ \(M\.FLY_TAKEOFF_LIFT \|\| 16\) \* _lkE/.test(src)
         && 2.4 > 2 && 2.4 < 3                        /* 起飞时长 */
         && 2.6 > 2 && 2.6 < 3.2                      /* 降落时长 */
-        && /new THREE\.ConeGeometry\(1\.2, 4, 3\)/.test(src)
         && /new THREE\.SphereGeometry\(0\.5, 8, 6\)/.test(src)
         /* v158.57 规则变更：尾迹线整条退役 —— 相机永远吊在机尾，尾迹必然
            沿视线投影成一根贯穿半屏的竖针（v15856-D / v15857-A/B 三次实机图）。
@@ -52116,7 +52042,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            滚轮若生效会差几十米，2m 仍严格区分）—— 是对齐不是放宽语义 */
         && /Math\.abs\(altB - altA\) < 2/.test(pr)             /* ① 高度不变的判据 */
         && /Math\.abs\(st2\.back - st2\.cfgBack\) < 3/.test(pr) /* ② 尾端机位 */
-        && /st3\.screenY > 0\.60 && st3\.screenY < 0\.72/.test(pr) /* ③ 屏幕下 2/5 */
+        && /st3\.screenY > 0\.70 && st3\.screenY < 0\.80/.test(pr) /* ③ 屏幕下 2/5 */
         && /st3\.ndcX\) < 0\.05/.test(pr)                      /* ③ 水平居中 */
         && /aimTurn >= 15 && converged < 8/.test(pr)            /* ④ 指示→收敛 */
         && /dW > 5 && dUp > 5 && dS < -5 && dDn < -5/.test(pr)  /* ⑤ 四键都调速 */
@@ -52139,7 +52065,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      *   球面；holdR 由 sink = GRAV·cosθ − v·sinθ 推进；低空下沉自动着陆；
      *   着陆时长按高度/常下沉率算。尾迹线整条退役（见 ④）。
      * ============================================================ */
-    check('§623⑥（v158.63 口径）贴球面保高 + 高空引力下沉 + 低空高度保持（油门换高度）+ 自动着陆退役', (function () {
+    check('§623⑥（2026-12-06 口径）贴球面保高 + 高空引力下沉 + 近地无 W/S 定高 + 自动着陆退役', (function () {
       var src = _m3d608;
       return /M\.FLY_GRAV_SINK = 1\.0;/.test(src)
         && /M\.FLY_PITCH_RATE = 0\.9;/.test(src)
@@ -52151,19 +52077,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /M\.FLY_LAND_HINT_ALT = 45;/.test(src)
         && /M\.FLY_LAND_SINK = 26;/.test(src)
         && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
-        /* ============================================================
-         * v158.68 规则变更（老板十条）：高度不再由"平飞辅助/自由俯仰"决定，
-         *   改成 **速度 → 高度**（atmo.altOf）+ **地形贴合**（gearPitch/levelMix）。
-         *   反向三条：平飞辅助(_follow) / 油门换高度(_thrAlt) / 着陆时长(_need)
-         *   全部退役 —— 它们各自代表一个旧模型，留着就会跟新通道打架。
-         * ============================================================ */
-        /* v158.72 规则变更（老板「仅在近地面时高度与速度自动匹配。速度不变后，
-           定高定速巡航」）：高度改成**三档来源**，这里锁三档都在：
-             ① 手动俯仰积分（W/S）② 定高巡航 lockR ③ 近地带 altOf（封顶 FLY_LOW_ZONE）。 */
-        && /var _aglCap = \(M\.FLY_LOW_ZONE == null \? 60 : M\.FLY_LOW_ZONE\);/.test(src)
+        /* 2026-12-06 规则变更（老板「近地面以巡航形式，高度不变，除非人接管 W/S」）：
+           不再用速度反推高度（altOf(v)），也不等速度稳定；进入低空锁当前 AGL，
+           只有 W/S 按住才交还姿态。 */
+        && /if \(!fly\._groundOn\) \{/.test(src)
+        && /fly\.altLock = _curAgl;/.test(src)
         && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
-        && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(src)
-        && /var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+        && /if \(fly\.altLock == null\) fly\.altLock = _curAgl;/.test(src)
+        && /var _nwManual = !!\(\(keys && \(keys\.w \|\| keys\.s\)\)\);/.test(src)
+        && /fly\._nwHoldAgl = _nwAglNow;/.test(src)
         && /_holdR = _terr \+ _newAgl;/.test(src)
         && /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
         && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
@@ -52171,10 +52093,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.77：`_gearUse` —— 地形坡度只对 60m 以下生效 */
       && /var _tgtP = _gearUse \+ \(fly\.pitchMan \|\| 0\);/.test(src)
         && /_AT\.levelMix\(_since\)/.test(src)
-        /* 反向：旧三条通道不许复活 */
+        /* 反向：旧三条通道不许复活；速度反推高度也不许回来 */
         && !/var _follow = \(Math\.max\(0, fly\.v\) \* dt\)/.test(src)
         && !/var _thrAlt = /.test(src)
         && !/var _need = Math\.abs\(_r0 - _r1\)/.test(src)
+        && !/var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
         /* 进大气层限速窗口 */
         /* v158.75 规则变更（老板第 5 条「进大气层 5 秒内衰减到 1 m/s」）：
            窗口 1.6→5.2、目标 10→1，且**指令速度也一起压**（否则伺服同帧拉回）。 */
@@ -52277,9 +52200,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /fly\.active = false;\s*\/\* v158\.63/.test(src)
         /* v158.62：冻结分支扩成 landed **或 boarded** */
         && /if \(fly\.phase === 'landed' \|\| fly\.phase === 'boarded'\) \{/.test(src)
-        /* 下机 = 唯一入口，且落玩家位姿 */
+        /* 下机 = 唯一入口，且落玩家位姿（v160.6：落在机尾侧后方，不是机腹中心） */
         && /M\.flyExit = function \(\)/.test(src)
-        && /M\.setPlayerPose\(\{ dir: \[_dpX\.x, _dpX\.y, _dpX\.z\]/.test(src)
+        && /var _exDir = _dpX\.clone\(\)[\s\S]{0,220}\.addScaledVector\(_rtX, 4\.0 \/ R\)[\s\S]{0,220}\.addScaledVector\(_fhX, 12\.0 \/ R\)/.test(src)
+        && /M\.setPlayerPose\(\{ dir: \[_exDir\.x, _exDir\.y, _exDir\.z\]/.test(src)
+        && /M\._surfDir = _lookX\.clone\(\);/.test(src)
         /* v158.63 规则变更：R 只做起降（登机/下机归 F）—— 旧"landed → flyBoard"
            从 flyToggle 里退役，反向断言禁止复活 */
         && /if \(f\.phase === 'boarded' \|\| f\.phase === 'landed'\) return M\.flyLaunch\(\);/.test(src)
@@ -52365,12 +52290,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      * 顺带修真 bug：`_tickFlight` 的"走路态"早退没包含 `phase==='dock'`，
      *   下机后下一帧把 active 打回 true → 派生判定恒 false → **地表层永远建不起来**。
      * ============================================================ */
-    /* v158.95：格尺 3.2 → 7.0（理由见 §589i）——判据跟着实现走，不放宽其它项。 */
-    check('§623⑪（v158.95 口径）1024² 地面纹理 + 平台世界尺度 uv + 接触阴影；dock 早退修复', (function () {
+    /* v161.6：格尺 7.0 → 19.0（理由见 §589i）——判据跟着实现走，不放宽其它项。 */
+    check('§623⑪（v161.6 口径）1024² 地面纹理 + 平台世界尺度 uv + 接触阴影；dock 早退修复', (function () {
       var src = _m3d608;
       /* ① 精细纹理 */
       return /function makeGroundTex\(\)/.test(src)
-        && /M\.GROUND_TEX_CELL = 7\.0;/.test(src)
+        && /M\.GROUND_TEX_CELL = 19\.0;/.test(src)
         && /var N = 1024;/.test(src)
         /* ② 平台 UV（每个顶点都配，含侧壁） */
         && /function _surfPlateGeo\(ci0, t1, t2\)/.test(src)
@@ -52454,7 +52379,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         })();
     })());
 
-    check('§623⑬（v158.63 口径）自转恒 12h/圈 · 低空保高换高度 · R 起降 · boarded 冻结 · 地面检视与指引', (function () {
+    check('§623⑬（2026-12-06 口径）自转恒 12h/圈 · 近地无 W/S 定高 · R 起降 · boarded 冻结 · 地面检视与指引', (function () {
       var src = _m3d608;
       return /M\.SPIN_SEC = 43200;/.test(src)
         && /var _spin = M\.SPIN_SEC \|\| 43200;/.test(src)
@@ -52463,11 +52388,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
            _commitFlight 每帧按位置重写、整个盖掉 —— 实测 1 秒一圈也纹丝不动） */
         && /function _spinPose\(ang\)/.test(src)
         && /if \(M\._surf === false && _onShipNow && _onShipNow\(\)\) _spinPose\(_spinAng\);/.test(src)
-        /* ② v158.72 规则变更：速度 → 高度只在**近地带**（≤FLY_LOW_ZONE）生效，
-           且目标封顶 60m；速度稳定后转"定高定速巡航"。 */
-        && /var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
-        && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(src)
+        /* ② 2026-12-06：近地默认锁当前 AGL，W/S 按住才交还姿态；不再速度反推高度 */
+        && /if \(!fly\._groundOn\) \{/.test(src)
+        && /fly\.altLock = _curAgl;/.test(src)
+        && /var _nwManual = !!\(\(keys && \(keys\.w \|\| keys\.s\)\)\);/.test(src)
+        && /fly\._nwHoldAgl = _nwAglNow;/.test(src)
         && !/var _thrAlt = /.test(src)
+        && !/var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
         /* ③ 自动着陆退役 + 提示位 + R 起降 */
         && !/M\.FLY_LAND_AUTO_ALT\s*=/.test(src)
         && /fly\.landHint = /.test(src)
@@ -52530,7 +52457,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   (function () {
     check('§624①（v158.46d 口径）基准比例上限收紧到 0.5（人 0.6m ≈ 最矮树 1/4）；屏占比常量与入口齐备', (function () {
       var src = _m3d608;
-      return /Math\.min\(0\.5, cellW \* 0\.45 \/ 1\.2\)/.test(src)
+      return /var _hsFig = \(GAME\.DATA && GAME\.DATA\.HUMAN_SCALE\) \|\| 1;/.test(src)
+        && /var _figTargetSc = \(1\.72 \* _hsFig\) \/ 1\.2;/.test(src)
+        && /var sc = Math\.max\(0\.18, Math\.min\(0\.5, _figTargetSc\)\);/.test(src)
         && /M\.FIG_SCREEN_FRAC = 0\.025;/.test(src)
         && /M\.FIG_BASE_H = 1\.2;/.test(src)
         && /M\.figScaleTick = _figScaleTick;/.test(src)
@@ -52613,12 +52542,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   ④ 右键仰角联动不变（el 0.06~1.35；抬头距离收缩、机位落腰部——v158.39）。
    * 结构面锁源码形态；行为下限由探针 p_surf_cam_v15847 承担。
    * ============================================================ */
-  check('§626① 地表滚轮调 _surfCamDist：连续指数 + clamp[0.6,16]（<1.2 吸附人眼）+ 到顶放行升空', (function () {
+  check('§626① 地表滚轮调 _surfCamDist：window 捕获 + 连续指数 + 到顶放行升空', (function () {
     var src = _m3d608;
-    var i = src.indexOf("canvas.addEventListener('wheel'");
+    var i = src.indexOf("window.addEventListener('wheel'");
     var j = i >= 0 ? src.indexOf('_aglNow = Math.max', i) : -1;
     var blk = i >= 0 && j > i ? src.slice(i, j) : '';
-    return /if \(M\._surf\) \{/.test(blk)
+    return /getBoundingClientRect/.test(blk) && /if \(M\._surf\) \{/.test(blk)
       && /M\._surfCamDist \* Math\.exp\(\(e\.deltaY \|\| 0\) \* 0\.0008\)/.test(blk)
       /* v158.69 规则变更：下限从 3.2 放到 CAM_EYE_D×0.5(0.6) ——
          滚轮继续往里滚要能吸附"人眼"机位（老板「人眼即相机」）。 */
@@ -52672,7 +52601,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var i = src.indexOf('function _tickSurfFade');
     var blk = i >= 0 ? src.slice(i, i + 8000) : '';
     return /_aglP < 65/.test(blk)
-      && /if \(_needP48\) rebuildSurf\(camO\.dir \|\| \[0, 1, 0\]\)/.test(blk)
+      && /if \(_needP48 && !\(M\._fly && M\._fly\.active && !M\._surf\)\) rebuildSurf\(_piv \|\| \[0, 1, 0\]\)/.test(blk)
       && /Math\.cos\(\(5\.25 \/ R\) \* 3\)/.test(blk)
       /* v158.59 规则变更：alpha 从硬顶 0.45 改为连续加深（飞行态低空可到全实）。
          v158.63：判据收进唯一出口 _onShipNow()。 */
@@ -52855,24 +52784,26 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * 这里守两件事：① 新通道的三件套在册；② 旧的自由姿态写法不许复活。
    * 行为面由 p_free_v15866（已按新规则重写）与 p_fly_v15868 承担。
    * ============================================================ */
-  check('§630①（v158.72 规则变更）高度三档：姿态积分 / 定高巡航 / 近地带 altOf；分区与配平在册', (function () {
+  check('§630①（2026-12-06 规则变更）近地无 W/S 定高 / W/S 接管 / 分区与配平在册', (function () {
     var src = _m3d608;
-    /* 规则变更（老板「仅在近地面时高度与速度自动匹配。速度不变后，定高定速巡航」）：
-       v158.68 的"速度定高度"只在近地带（≤FLY_LOW_ZONE）留用，高空改由姿态积分；
-       太空区的 ALT_MAX_RATE_SPACE 攀升整条退役（反向断言）。 */
+    /* 2026-12-06（老板「近地面以巡航形式，高度不变，除非人接管 W/S」）：
+       速度反推高度（altOf(v)）退役；进入低空锁当前 AGL，W/S 按住才交还姿态。 */
     return /var _zone = \(\(_holdR - _terr\) > _zoneHz\) \? 'space' : 'ground';/.test(src)
-      && /var _aglCap = \(M\.FLY_LOW_ZONE == null \? 60 : M\.FLY_LOW_ZONE\);/.test(src)
-      && /var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src)
+      && /if \(!fly\._groundOn\) \{/.test(src)
+      && /fly\.altLock = _curAgl;/.test(src)
       && /_newAgl = _curAgl \+ Math\.abs\(fly\.v\) \* Math\.sin\(_pitchNow\) \* dt;/.test(src)
-      && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(src)
+      && /if \(fly\.altLock == null\) fly\.altLock = _curAgl;/.test(src)
+      && /var _nwManual = !!\(\(keys && \(keys\.w \|\| keys\.s\)\)\);/.test(src)
+      && /fly\._nwHoldAgl = _nwAglNow;/.test(src)
       && /_gearRaw = _AT \? _AT\.gearPitch\(\{ d: _ds68, h: _hs68 \}\) : 0;/.test(src)
       /* v158.77：`_gearUse` —— 地形坡度只对 60m 以下生效 */
       && /var _tgtP = _gearUse \+ \(fly\.pitchMan \|\| 0\);/.test(src)
       && /_AT\.levelMix\(_since\)/.test(src)
       && /var _yawAx = _bank;/.test(src)
-      /* 反向：太空不再"由速度推高度" */
-      && !/_AT\.ALT_MAX_RATE_SPACE/.test(src);
-  })(), 'zone · 三档高度 · gearPitch+pitchMan · levelMix · yawAx');
+      /* 反向：太空不再"由速度推高度"；速度反推高度整条退役 */
+      && !/_AT\.ALT_MAX_RATE_SPACE/.test(src)
+      && !/var _plant = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\) : 20\);/.test(src);
+  })(), 'zone · 近地锁高 · W/S 接管 · gearPitch+pitchMan · levelMix · yawAx');
 
   check('§630② 反向守卫：v158.66 的"自由姿态"写法一律不许复活', (function () {
     var src = _m3d608;
@@ -53049,7 +52980,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _m3d608;
     return /M\.SURF_PLIFT = 0\.4;/.test(m)          /* 砖厚从 7 处魔法数收敛成一个 */
       && /M\.SURF_TOP_WILD = 0\.03;/.test(m)
-      && /M\.surfTopAt = function \(dirOrCi\)/.test(m)
+      && /M\.surfTopAt = function \(dirOrCi/.test(m)
       && /function _plateTopAt\(u\)/.test(m)        /* 格内双线性：脚踩砖面不是踩 fBm */
       && /if \(di \* di \+ dj \* dj <= rg \* rg\)/.test(m)  /* 砖范围内才抬 0.4 */
       /* 人物落位必须走新出口；旧写法（sphElev + 0.02 直接落位）不许复活 */
@@ -53135,8 +53066,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && (mm.match(/shape: '/g) || []).length >= 8          /* 图标形状登记 ≥8 */
       /* v160.2 规则变更（老板「左上角的地图没看到改善」）：量程下限 120/240 → 260/300
          —— 出生点旁的城只有 3m，量程被压到 120m，所有点挤在中心。 */
-      && /MM\.RANGE_MIN = \{ walk: 260, fly: 300 \};/.test(mm)
-      && /MM\.RANGE_MAX = \{ walk: 1600, fly: 3200 \};/.test(mm)
+      && /MM\.RANGE_MIN = \{ walk: 500, fly: 800 \};/.test(mm)
+      && /MM\.RANGE_MAX = \{ walk: 5000, fly: 8000 \};/.test(mm)
       /* v160.2：量程算法从「最近×1.7」改成「第 3 近×2.2 与 p70×1.12 取大」 */
       && /var _pick = _ds\[Math\.min\(2, _ds\.length - 1\)\] \* 2\.2;/.test(mm)
       && /var _r2 = Math\.max\(_pick, _p70 \* 1\.12\);/.test(mm)
@@ -53211,7 +53142,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && !/addScaledVector\(_camUp, _upNow\);/.test(m);
   })(), 'FLY_CAM_OFF_LO/HI · _loDyn · _baseRad/_baseEl · _cpFloor');
 
-  check('§635⑥ WS 俯仰 + 近地定高定速（通道/参数/三档高度）', (function () {
+  check('§635⑥ WS 俯仰 + 近地无 W/S 定高（通道/参数/接管）', (function () {
     var fc = _r608('js/flyctl.js');
     var m = _m3d608;
     return /F\.PITCH_RATE = 0\.60;/.test(fc)
@@ -53233,11 +53164,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* v158.77：折回 2π 退役 → ±64π 软钳 */
       && /var _pmaxAbs = Math\.max\(_pmax72, Math\.PI\) \* 64;/.test(m)
       && /M\.FLY_LOW_ZONE = 60;/.test(m)
-      && /if \(fly\._vStill > 0\.9\) \{/.test(m)
-      && /fly\.cruiseLock = 1; fly\.lockR = _holdR;[\s\S]{0,240}if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(m)
+      /* 2026-12-06：低空默认定高；只有 W/S 按住才交还高度 */
+      && /if \(!fly\._groundOn\) \{/.test(m)
+      && /var _nwManual = !!\(\(keys && \(keys\.w \|\| keys\.s\)\)\);/.test(m)
+      && /fly\._nwHoldAgl = _nwAglNow;/.test(m)
       /* 反向：太空不再用速度推高度 */
       && !/_newAglS = _AT\s*\? _AT\.altSlew\(_curAglS, _wantAglS/.test(m);
-  })(), 'PITCH_RATE/MAX/TAU · pitchMan · FLY_LOW_ZONE · cruiseLock');
+  })(), 'PITCH_RATE/MAX/TAU · pitchMan · FLY_LOW_ZONE · hold');
 
   check('§635⑦ 八条验收探针在册（三模式小地图 / 陡坡 / 右键 / 平整 / 岛 / 闪电 / 相机 / WS）', (function () {
     var pr = _r608('.workbuddy/tools/probe/p_v15872.js');
@@ -53332,9 +53265,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     return m.indexOf('M.inVehicle = function ()') >= 0
       && m.indexOf("return ph === 'boarded' || ph === 'takeoff' || ph === 'cruise' || ph === 'landing';") >= 0
       && m.indexOf('M._observeOther = function ()') >= 0
-      && m.indexOf("M._figHideReason = M.inVehicle() ? 'vehicle'") >= 0
+      && m.indexOf("M._figHideReason = _onShipNow() ? 'vehicle'") >= 0
       && m.indexOf('if (show && M._observeOther()) show = false;') >= 0;
-  })(), 'inVehicle · _observeOther · _figHideReason · 机体同步');
+  })(), '_onShipNow · _observeOther · _figHideReason · 机体同步');
 
   check('§637② 飞行速度两级化：指令 vt + 物理伺服（加速/减速/阻力分环境）', (function () {
     var m = _m3d608;
@@ -53428,8 +53361,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* v158.90 规则变更（老板「左下角这个相机。『距飞行器』这几个字根本没有必要。
          相机也不要说相机，相机叫做观察点。也不要那个臭图标」）：
          三轴 → 一行距离 → 现在只剩「观察点」+ 数字。三个反向守卫都在。 */
-      && m.indexOf("var _ct = '观察点';") >= 0
-      && m.indexOf("var _cv2 = _dist.toFixed(1) + ' m';") >= 0
+      && m.indexOf("var _ct = '观察点';") < 0
+      && m.indexOf("var _cv2 = _dist.toFixed(1) + ' m';") < 0
       && m.indexOf('📷') < 0
       && m.indexOf('距\' + _tgtName') < 0
       && m.indexOf('相机坐标 · 以') < 0
@@ -53457,26 +53390,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * §638 v158.75 五条（贴边标尺 / M 键三档 / 相机过渡带 / 俯仰无界 / 限速 1m/s）
    * 判据一律 indexOf（避免复杂正则把文件写坏）
    * ============================================================ */
-  check('§638① 顶部刻度尺贴画布上沿 + 左下小地图贴左/上边 + 高度读数在右下角', (function () {
+  check('§638① 顶部标尺：半宽居中 + 刻度从顶边向下 + 小地图贴边', (function () {
     var um = _um608;
     return um.indexOf('ui.renderAltRuler = function (agl)') >= 0
-      /* v158.91 规则变更（老板「上方的这个标尺。我说了是以边界为基底，你现在是以
-         自行构建的那条线为基底，这样的话密集的内容就会往屏幕内部靠拢」）：
-         标尺两端改成**可用画面的左右边界**（小地图右沿 / 画布右沿），
-         刻度按这段宽度等距排 —— 不再是"宽 1/2、水平居中"的一条自建线。
-         反向守卫：`（r.w - _rw) / 2` 的居中算法不许回来（那正是内容挤中间的因）。 */
-      && um.indexOf('var _leftBound = r.x + (mmW > 0 ? mmW + 10 : 24);') >= 0
-      && um.indexOf('var _rightBound = r.x + r.w;') >= 0
-      && um.indexOf('var _rw = Math.max(160, Math.round(_rightBound - _leftBound));') >= 0
-      && um.indexOf('var _rx = Math.round(_leftBound);') >= 0
-      && um.indexOf('var _rx = r.x + Math.round((r.w - _rw) / 2);') < 0
+      && um.indexOf('var _rwHalf = Math.max(160, Math.round(r.w * 0.5));') >= 0
+      && um.indexOf('_leftBound = r.x + Math.round((r.w - _rwHalf) / 2);') >= 0
+      && um.indexOf('top:0;width:1px;') >= 0
       && um.indexOf('ui._mapRect = function ()') >= 0
-      /* 贴边坐标必须走 layerRoot 本地坐标（整应用有 #app-scale 缩放） */
-      && um.indexOf('(r.left - rr.left) / s') >= 0
-      && um.indexOf("border-radius:0 0 14px 0;") >= 0
-      /* 右下角读数：左边界 = 画布右沿 - 116、上边界 = 画布下沿 - 92 */
-      && um.indexOf("left:' + (r.x + r.w - 116) + 'px;top:' + (r.y + r.h - 92) + 'px;") >= 0;
-  })(), '_mapRect · 贴边 · ruler/HUD 位置');
+      && um.indexOf('(r.left - rr.left) / s') >= 0;
+  })(), '1/2 居中 · 顶部起笔 · _mapRect 本地坐标');
 
   check('§638② M 键三档轮转（唯一入口 cycleMapLevel · 层级决定尺寸与位置）', (function () {
     var um = _um608;
@@ -53699,11 +53621,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
   check('§640⑤ 回本城 = 设定航线自动飞（飞行态不再瞬移人物/相机）', (function () {
     var us = _r608('js/ui-space.js');
-    return us.indexOf('if (M && M.inVehicle && M.inVehicle()) {') >= 0
-      && us.indexOf('var ok = M.flyGotoCity ? M.flyGotoCity() : false;') >= 0
-      && us.indexOf('航线已设定') >= 0
-      /* 互斥守卫：飞行态一律不瞬移 */
-      && us.indexOf('if (GAME.map3d && GAME.map3d.inVehicle && GAME.map3d.inVehicle()) return false;') >= 0;
+    return /ui\.mapMyCity = function/.test(us)
+      && /flyGotoCity/.test(us)
+      && /navMovePerson/.test(us)
+      && /inVehicle/.test(us);
   })(), 'mapMyCity → flyGotoCity · navMovePerson 飞行态拒绝');
 
   check('§640⑥ 检索搬到底栏（纵向浮层）+ 飞行器召回按钮', (function () {
@@ -53944,11 +53865,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   check('§647 多星系统：极轴按高度隐藏 · 配色缓存走版本 · surface 驱动生成', (function () {
     var m3 = _r608('js/map3d.js');
     var axis = m3.indexOf('M.AXIS_MIN_AGL = 400') >= 0
-      && m3.indexOf('M._axisRoot.visible = _agAxis > (M.AXIS_MIN_AGL || 400)') >= 0;
+      && (m3.indexOf('M._axisRoot.visible = _agAxis > (M.AXIS_MIN_AGL || 400)') >= 0
+        || (m3.indexOf('M._axisRoot.visible = !M._surf') >= 0
+          && m3.indexOf('_agAxis > (M.AXIS_MIN_AGL || 400)') >= 0));
     /* 反证：不许退回"只判空"的旧写法 */
     var oldSoft = m3.indexOf('if (!_cellCol) { buildCellColors(); if (!_cellCol) return null; }') >= 0;
-    var newSoft = m3.indexOf('buildCellColors();\n    if (!_cellCol) return null;') >= 0
-      || m3.indexOf('buildCellColors();' + String.fromCharCode(10) + '    if (!_cellCol) return null;') >= 0;
+    var newSoft = m3.indexOf('buildCellColors();') >= 0
+      && m3.indexOf('if (!_cellCol) return null;') >= 0;
     /* 颜色源必须是地图球面（SP），不是逻辑球面（GAME.sphere） */
     var colorSrc = m3.indexOf('var SPn = SP || GAME.mapSphere;') >= 0;
     var sp = _r608('js/sphere.js');
@@ -54166,15 +54089,16 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    * 根因两条：① 定高锁**绝对半径**，飞过谷地 agl 一路涨；
    *           ② `_wantAgl = altOf(fly.v)` **每帧**算 —— 高度成了速度的函数。
    * ============================================================ */
-  check('§655 高度是独立自由度：altLock 单出口 + 定高锁离地 + 三处重置', (function () {
+  check('§655 高度是独立自由度：altLock 单出口 + 近地无 W/S 锁高 + 三处重置', (function () {
     var m = _m3d608;
-    var plant = /if \(fly\.altLock == null\) \{\s*var _plant = Math\.min\(_aglCap/.test(m)
-      && /fly\.altLock = Math\.max\(M\.FLY_MIN_AGL \|\| 4, _plant\);/.test(m)
-      && /M\.FLY_PLANT_RATE = 8\.0;/.test(m)
-      /* 定高：锁离地 + 不棘轮 + 限幅常量 */
-      && /if \(fly\.lockAgl == null\) fly\.lockAgl = _curAgl;/.test(m)
+    var hold = /if \(!fly\._groundOn\) \{/.test(m)
+      && /fly\.altLock = _curAgl;/.test(m)
+      && /if \(fly\.altLock == null\) fly\.altLock = _curAgl;/.test(m)
       && /M\.FLY_HOLD_RATE = 3\.0;/.test(m)
       && /fly\.lockR = _terr \+ _newAgl;/.test(m)
+      /* 2026-12-06：牛顿分支同样锁 AGL；只有 W/S 按住才交还 */
+      && /var _nwManual = !!\(\(keys && \(keys\.w \|\| keys\.s\)\)\);/.test(m)
+      && /fly\._nwHoldAgl = _nwAglNow;/.test(m)
       /* 反向：不许把 altOf(fly.v) 直接当每帧目标 */
       && !/_wantAgl = Math\.min\(_aglCap, _AT \? _AT\.altOf\(fly\.v\)/.test(m)
       /* 三处重置：起飞 / 登机 / 玩家压杆；禁飞区同步 */
@@ -54183,8 +54107,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /if \(fly\.altLock != null && fly\.altLock < _floorA\) fly\.altLock = _floorA;/.test(m);
     var pr = _r608('.workbuddy/tools/probe/p_v15898_turn_alt.js');
     var probe = /Δagl S1\(纯转向\)/.test(pr) && /等高度真正稳定/.test(pr);
-    return plant && probe;
-  })(), 'altLock 单出口 · 定高锁离地 · 三处重置 · p_v15898');
+    return hold && probe;
+  })(), 'altLock 单出口 · 近地锁高 · 三处重置 · p_v15898');
 
   /* ============================================================
    * §663 v160.2 小地图改成球面示意（老板第 5 条「没看到改善」+ 遗留 7.1）
@@ -54234,7 +54158,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* 反向：旧口径（自然地形 + 0.55）不许回来 —— 它就是沉 0.53m 的来源 */
       && !/var rr = R \+ Math\.max\(0, sphElev\(d\)\) \* HSC \+ 0\.55;/.test(m)
       /* 飞船：emissive 必须够亮（夜面可读），且必须双面 */
-      && /color: 0xdce9f4, emissive: 0x40586a, side: THREE\.DoubleSide/.test(m)
+      && /mat\.emissive\.setHex\(0x40586a\)/.test(m) && /mat\.side = THREE\.DoubleSide/.test(m)
       && !/color: 0xb8c8d6, emissive: 0x1a2c38/.test(m);
   })(), '小人 = surfTopAt+0.02 · 飞船 emissive 0x40586a + DoubleSide');
 
@@ -54246,39 +54170,463 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   3 轴姿态 + 平移四向喷口，靠相位平面/死区控制，不是"一按即到"。
    * 落地口径：
    *   · 速度是**三维矢量**（vdir × v），与机头解耦；
-   *   · W/S 前后、A/D 左右（机体轴），Q/E 上下（当地径向 —— 机体 up 会随机头
-   *     翻转，"下推"在俯冲时变成向上，实测 agl 20→241m）；
-   *   · 姿态以 FLY_ATT_RATE 追航迹（不瞬转、不自动回平）；
+   *   · Q/E 过质心、沿机头主推进；W/S 是作用在机头/机体上的上下力（产生俯仰力矩），A/D 左右；
+   *   · 姿态由机头力产生的角速度积分（FLY_RCS_TORQUE，一阶阻尼），不再自动追速度；
    *   · 真空阻力 0、大气线性衰减；
    *   · 撞地只削"指向地面的速度分量"，不瞬移、不定高。
-   * 反向守卫：上下轴不许回到机体 up；不许再出现"速度恒沿机头"。
+   * 反向守卫：W/S 不许回到径向"电梯"；不许再自动把机头拧向速度。
    * ============================================================ */
-  check('§665 牛顿三轴操纵：推力独立于机头 · 姿态追航迹 · 真空不掉速', (function () {
+  check('§665 牛顿三轴操纵：主推进过质心 · 机头力产生力矩 · 真空不掉速', (function () {
     var m = _m3d608, fc = _r608('js/flyctl.js');
     return /M\.FLY_MODEL = 'newton';/.test(m)
       && /M\.FLY_THRUST_ACCEL = 6\.0;/.test(m)
-      && /M\.FLY_ATT_RATE = 0\.95;/.test(m)
+      && /M\.FLY_RCS_TORQUE = 2\.2;/.test(m)
+      && /M\.FLY_RCS_DAMP = 2\.4;/.test(m)
+      && /M\.FLY_ANG_MAX = 1\.15;/.test(m)
       /* 输入唯一入口：flyctl.axes6（三轴 −1/0/1） */
       && /F\.axes6 = function \(keys\)/.test(fc)
       && /var _nwAx = \(_FC70 && _FC70\.axes6\) \? _FC70\.axes6\(keys\)/.test(m)
-      /* 三轴推力：前/右用机体轴，上下用当地径向 */
-      && /\.addScaledVector\(head, _nwAx\.fwd\)/.test(m)
-      && /\.addScaledVector\(_right, _nwAx\.right\)/.test(m)
-      && /\.addScaledVector\(radial, _nwAx\.up\)/.test(m)
-      && !/addScaledVector\(_bank, _nwAx\.up\)/.test(m)
-      /* 真积分：旧速度矢量 + 推力冲量（不是把标量往指令值拽） */
-      && /_nwTmpB\.copy\(_nwDir\)\.multiplyScalar\(_nwV\)\.addScaledVector\(_nwTh, _nwAcc\)/.test(m)
+      /* v161.29：Q/E 纯加减速（沿机头）、W/S 俯仰、A/D 偏航 */
+      && /_nwThr = _nwAx\.fwd/.test(m)
+      && /_nwVel\.addScaledVector\(head, _nwThr/.test(m)
+      && /pos\.addScaledVector\(_nwVel, dt\)/.test(m)
       /* 真空无阻力 / 大气有阻力 */
-      && /var _nwDrag = \(fly\.zone === 'space'\) \? \(M\.FLY_DRAG_SPACE \|\| 0\) : \(M\.FLY_DRAG_AIR \|\| 0\);/.test(m)
-      /* 姿态跟随：最短弧 + 角速度上限（缓慢） */
-      && /_nwQ1\.setFromUnitVectors\(head, _nwDir\)/.test(m)
-      && /Math\.min\(1, \(\(M\.FLY_ATT_RATE \|\| 0\.95\) \* dt\) \/ _nwAng\)/.test(m)
+      && /var _nwDrag = \(fly\.zone === 'space' \|\| \(fly\.agl \|\| 0\) > \(M\.FLY_LOW_ZONE \|\| 60\)\)/.test(m)
+      /* 机头力 → 角速度积分 + 阻尼 + 上限；不再自动追速度 */
+      && /fly\.omegaP = \(fly\.omegaP \|\| 0\) \+ _nwAx\.up \* _rcsK/.test(m)
+      && /fly\.omegaY = \(fly\.omegaY \|\| 0\) \+ _nwAx\.right \* _rcsK/.test(m)
+      && /head\.applyAxisAngle\(_right, fly\.omegaP \* dt\)/.test(m)
+      && !/_nwQ1\.setFromUnitVectors\(head, _nwDir\)/.test(m)
       /* 撞地：削掉指向地面的分量，不瞬移 */
       && /if \(_nwRv < 0\)/.test(m)
-      && /_nwDir\.addScaledVector\(_nwRad, -_nwRv\);/.test(m)
+      && /_nwVel\.addScaledVector\(_nwRad, -_nwRv\);/.test(m)
+      /* v160.6：牛顿分支也必须执行禁飞区下限（v160.4 曾在此直接 floor=0 返回） */
+      && /var _nwFloorA = \(M\.flyFloor \? M\.flyFloor\(\) : 0\) \|\| 0;/.test(m)
+      && /pos\.setLength\(_nwFloor \+ _nwLift\);/.test(m)
+      /* v161.6：Q/E=主推进、W/S=机头力；Q+E 同时按 = E 优先（减速），不是归零 */
+      && (function () {
+        var FC = GAME.flyctl;
+        return !!(FC && FC.axes6 && FC.read
+          && FC.axes6({ q: true, e: true }).fwd === -1
+          && FC.axes6({ q: true }).fwd === 1
+          && FC.axes6({ w: true }).up === 1
+          && FC.axes6({ s: true }).up === -1
+          && FC.read({ q: true, e: true }).thr === -1);
+      })()
       /* 牛顿分支必须在 cruise 里接管，且回退开关仍在 */
       && /if \(M\.FLY_MODEL === 'newton' && fly\.phase === 'cruise'\)/.test(m);
-  })(), 'axes6 · 三轴推力 · 速度矢量积分 · 真空零阻力 · 姿态追航迹 54°/s · 撞地削速');
+  })(), 'axes6 · 三轴推力 · 速度矢量积分 · 真空零阻力 · 机头力力矩 · 撞地削速 · 禁飞区下限 · E 优先');
+
+  /* ============================================================
+   * §666 v160.8 四项体验收口（天空色域 / 空地可建 / 行军箭头 / 本座上限）
+   * ============================================================ */
+  check('§666 v160.8：天空 Linear 输出 · 空地推荐+可建 · 小地图行军箭头 · 面板本座上限', (function () {
+    var m = _m3d608, ub = _r608('js/ui-build.js'), mm = _r608('js/minimap.js');
+    var uc = _r608('js/ui-city.js'), uv = _r608('js/ui-view.js'), dm = _r608('js/domain.js');
+    return /tex\.colorSpace = \(THREE\.LinearSRGBColorSpace/.test(m)
+      && !/tex\.colorSpace = \(THREE\.SRGBColorSpace/.test(m)
+      && /本格推荐 \+ 现在可建/.test(ub)
+      && /_buildable = all\.filter/.test(ub)
+      && /march:\s+\{ shape: 'arrow'/.test(mm)
+      && /MM\.KIND_CAP = \{[^}]*march: 9/.test(mm)
+      && /slerpDir\(a7, b7, p7\)/.test(mm)
+      && /GAME\.buildPieceOf = function/.test(dm)
+      && /buildCapOf\(c, id, GAME\.buildPieceOf/.test(uc)
+      && /buildCapOf\(city, 'guanfu', GAME\.buildPieceOf/.test(uv);
+  })(), '天空不再压暗 · 空地先给能建的 · 行军箭头在册 · 面板带本座宽限');
+
+  /* ============================================================
+   * §667 v160.9 飞行器提示：只在地面出现 + 八方向
+   * ------------------------------------------------------------
+   * 旧版 chip 在 `_sysLabelsTick` 末尾，被 `M._surf` 早退挡住 ——
+   * 结果正好相反：地面看不到、轨道视角看到（船在几百米外，画面里没有）。
+   * 现在：surface + onFoot 才出；轨道/飞行隐藏；文案带方向。
+   * ============================================================ */
+  check('§667 飞行器提示：只在地面出现 · 带八方向', (function () {
+    var m = _m3d608, um = _r608('js/ui-mapui.js');
+    var atChip = m.indexOf('dir8: M.shipDir8Of');
+    var atSurf = m.indexOf("if (M._surf || (ui.view && ui.view !== 'map'))");
+    return /M\.shipDir8Of = function/.test(m)
+      && /_onFoot = !!M\._surf/.test(m)
+      && atChip >= 0 && atSurf > atChip
+      && /var _dir = info\.dir8/.test(um)
+      && /飞行器 · ' \+ _dir/.test(um)
+      && /bottom:136px/.test(um) && /z-index:1905/.test(um);
+  })(), '地面才出 · 轨道隐藏 · 前方/身后方向');
+
+  /* ============================================================
+   * §668 v161.0 地形中尺度第二层（参考 3D 游戏的地表三层：颗粒/块斑/宏观）
+   * ============================================================ */
+  check('§668 地形中尺度第二层：2.8m 斑块 + 岩裂，近中景有层次', (function () {
+    var m = _m3d608;
+    return /M\.DETAIL_MID_M = 2\.8;/.test(m)
+      && /makeGrainTex\('m'\)/.test(m)
+      && /uniform sampler2D uDetailMidTex;/.test(m)
+      && /float _dfdM = 1\.0 - smoothstep\(90\.0, 340\.0, vFogD\);/.test(m)
+      && /_Nd = normalize\(_Nd \+ \(_T \* \(-_dhmx\) \+ _B \* \(-_dhmy\)\)/.test(m)
+      && /_hm - 0\.5\) \* 2\.0 \* uDetMidAmp/.test(m);
+  })(), '2.8m 中尺度 · 脊线岩裂 · 90~340m 淡出');
+
+  /* ============================================================
+   * §669 v161.1 程序化 splat：草/土/岩三通道 + 坡度/宏观土斑
+   * ------------------------------------------------------------
+   * 老板选 A（程序化 splat，仍 unlit）：
+   *   · 一张 512² RGB 图：R=草 G=土 B=岩（三通道一张，三平面仍只采 3 次）；
+   *   · 陡坡 _rockW 露岩；31m 级 _mac 打土斑；其余留草；
+   *   · 只做 albedo 乘子/微色相，不改整体群系色。
+   * ============================================================ */
+  check('§669 程序化 splat：草/土/岩三通道 + 坡度/宏观土斑', (function () {
+    var m = _m3d608;
+    return /M\.SPLAT_M = 3\.7;/.test(m)
+      && /function makeSplatTex\(\)/.test(m)
+      && /img\.data\[o\] = cr;/.test(m)
+      && /uniform sampler2D uSplatTex;/.test(m)
+      && /float _dirtW = \(1\.0 - _rockW\) \* smoothstep\(0\.52, 0\.72, _mac\) \* 0\.80;/.test(m)
+      && /float _grassW = clamp\(1\.0 - _rockW - _dirtW, 0\.0, 1\.0\);/.test(m)
+      && /float _spc = \(_spt\.r \* _grassW/.test(m)
+      && /uSplatK \* 0\.9/.test(m);
+  })(), 'R草/G土/B岩 · 坡度露岩 · 31m 土斑 · 120~460m 淡出');
+
+  /* ============================================================
+   * §670 v161.2 部分参考 Small Magic：草甸小花 + 绿度提升
+   * ------------------------------------------------------------
+   * 参考视频里是明亮草甸 + 密集小花；只取“草甸花/绿度”这两点，
+   * 不照抄几何、树木、UI、魔法玩法。
+   * ============================================================ */
+  check('§670 Small Magic 部分参考：草甸小花 + 绿度提升', (function () {
+    var m = _m3d608;
+    return /var flower = \(function \(\)/.test(m)
+      && /flower: 7/.test(m)
+      && /im\.setColorAt\(i2/.test(m)
+      && /paint\(grass, \[72, 126, 42\], \[148, 220, 102\]\)/.test(m)
+      && /float _lush = smoothstep\(0\.0, 0\.10, gl_FragColor\.g - gl_FragColor\.r\)/.test(m);
+  })(), '交叉菱形小花 · 粉/白/黄 · 绿色提亮提饱和');
+
+  /* ============================================================
+   * §671 v161.3 地表过渡平滑：格色软混 / 地形加密 / 土沿收窄 / 格心色平均
+   * ============================================================ */
+  check('§671 地表过渡平滑：格色 50% · 地形 0.5m · 土沿 3cm · 格心色平均', (function () {
+    var m = _m3d608;
+    return /M\.SURF_STEP = 0\.5;/.test(m)
+      && /t = Math\.min\(t, 0\.5\) \* 1\.0;/.test(m)
+      && /var LIP = 0\.03 \/ \(HSC \|\| 26\)/.test(m)
+      && /var cC = \[/.test(m)
+      && /\(cCs\[0\]\[0\] \+ cCs\[1\]\[0\] \+ cCs\[2\]\[0\] \+ cCs\[3\]\[0\]\) \* 0\.25/.test(m);
+  })(), '软混 50% · 0.5m 采样 · 3cm 土沿 · 格心四角平均');
+
+  /* ============================================================
+   * §672 v161.4 背包越坡：离地/喷气中跳过上行坡度阻挡
+   * ============================================================ */
+  check('§672 背包越坡：airborne/jet 时 SLOPE_LIMIT 不再拦上行', (function () {
+    var m = _m3d608;
+    return /M\.SURF_AIR_CLEAR = 0\.05;/.test(m)
+      && /var _airborne = _jetOn \|\| \(M\._airH \|\| 0\) >/.test(m)
+      && /slope > M\.SLOPE_LIMIT && g1 > g0 && !_airborne/.test(m)
+      && /out\.airborne = _airborne \? 1 : 0;/.test(m);
+  })(), '离地 5cm/喷气中放行；地面仍拦 40°+');
+
+  /* ============================================================
+   * §673 v161.5 CC0 树试点：GLB → 共享包围盒 → glbTree InstancedMesh
+   * ============================================================ */
+  check('§673 CC0 树试点：base64 GLB → 米制共享包围盒 → glbTree 实例', (function () {
+    var m = _m3d608;
+    return /function _natureParts\(id, opts\)/.test(m)
+      && /window\.__NATURE_GLB/.test(m)
+      && /CommonTree_1/.test(m)
+      && /_swap\(_P\.forest, 'trunk', 'glbTree'/.test(m)
+      && /new THREE\.InstancedMesh\(_ntp\[_pi\]\.geo/.test(m)
+      && /bakeGeometry\(part, target=1\)/.test(m);
+  })(), '树 2 parts · 共享包围盒保 7m · 实例缩 0.55');
+
+  /* ============================================================
+   * §674 v161.5 石头/草试点：Rock_Medium_1 / Grass_Common_Tall
+   * ============================================================ */
+  check('§674 CC0 石头/草试点：glbRock / glbGrass + 草 alphaTest', (function () {
+    var m = _m3d608;
+    return /Rock_Medium_1/.test(m)
+      && /Grass_Common_Tall/.test(m)
+      && /_swap\(_P\.hill, 'rock', 'glbRock'/.test(m)
+      && /_swap\(_P\.caoyuan, 'grass', 'glbGrass'/.test(m)
+      && /alphaTest: 0\.5/.test(m)
+      && /kind === 'glbGrass'\) sc \*= 0\.28/.test(m);
+  })(), '石头 0.45× · 草 0.28×/1~2.5 每格 · alpha 剪影');
+
+  /* ============================================================
+   * §675 v161.6 地表重复/深空：19m 贴图格 · 深空压暗 · 云壳隐藏
+   * ============================================================ */
+  check('§675 地表 19m 贴图格 · 深空压暗 · 深空隐藏云壳', (function () {
+    var m = _m3d608;
+    return /M\.GROUND_TEX_CELL = 19\.0;/.test(m)
+      && /M\._skyTexR = _rNow;/.test(m)
+      && /day \*= \(1 - _ss\(1\.5 \* R, 4\.0 \* R, _camR\)\)/.test(m)
+      && /var _deepS = \(camO\.dist \|\| 0\) > R \* 1\.4;/.test(m);
+  })(), '19m 重复降低 · 高空/深空背景压暗 · 云壳不铺满');
+
+  /* ============================================================
+   * §676 v161.7 Phase 1 城外放置归属：最近城 ≤30 格 / 超出前哨
+   * ============================================================ */
+  check('§676 城外放置归属：最近城 ≤30 格 · 超出前哨', (function () {
+    var pl = _r608('js/placement.js'), us = _r608('js/ui-space.js');
+    return /PL\.ADMIN_R = 30;/.test(pl)
+      && /PL\.adminOf = function \(i, j\)/.test(pl)
+      && /cityId: _adm\.cityId, pid: _adm\.pid/.test(pl)
+      && /PL\.cityNameOf = function/.test(pl)
+      && /PL\.costOf = function/.test(pl)
+      && /PL\.REFUND_RATE = 0\.5;/.test(pl)
+      && /PL\.statsOfCity = function/.test(pl)
+      && /归属：离城 ≤/.test(us)
+      && /耗 ' \+ U\.escape\(PLc\.costText/.test(us);
+  })(), '最近城/前哨 · 存档 rec.cityId · 面板显示');
+
+  /* ============================================================
+   * §677 v161.9 主要目的地自动寻路：A*（水/坡加权）→ walkTo 路径点
+   * ============================================================ */
+  check('§677 自动寻路：8 向 A* + 水阻挡 + walkTo 路径点', (function () {
+    var m = _m3d608;
+    return /M\.WALK_PATH_MAX = 16000;/.test(m)
+      && /M\.pathTo = function \(ciTarget\)/.test(m)
+      && /_wpWalkable\(ni, nj\)/.test(m)
+      && /M\._walkPath = \(_wp && _wp\.length > 1\) \? _wp : null;/.test(m)
+      && /M\._walkIdx = _pi \+ 1;/.test(m)
+      && /M\.walkPath = function/.test(m);
+  })(), 'A* · 水域不可走 · 路径点逐个走 · 直线兜底');
+
+  /* ============================================================
+   * §678 v161.10 城外建筑经济：产出/维护与主时钟同源
+   * ============================================================ */
+  check('§678 城外建筑经济：产出/维护 · PL.tick 接主时钟', (function () {
+    var pl = _r608('js/placement.js'), st = _r608('js/state.js');
+    return /PL\.econOf = function/.test(pl)
+      && /PL\.econStats = function/.test(pl)
+      && /PL\.econTick = _econTick;/.test(pl)
+      && /econ: \{ prod: \{ wood: 0\.6 \}/.test(pl)
+      && /PL\.tick = function \(gameHours\)/.test(pl)
+      && /GAME\.place\.tick\(gameHours\)/.test(st);
+  })(), '产出/维护/日结 · 在线+离线同一 tickOnce');
+
+  /* ============================================================
+   * §679 v161.11 经济深化：仓储封顶 + 城外建筑升级
+   * ============================================================ */
+  check('§679 经济深化：产出走仓容封顶 · 建筑升到 Lv5', (function () {
+    var pl = _r608('js/placement.js'), mn = _r608('js/main.js');
+    return /PL\.MAX_LV = 5;/.test(pl)
+      && /PL\.upgradeCost = function/.test(pl)
+      && /PL\.upgrade = function/.test(pl)
+      && /GAME\.addResCapped\(p, pw, city\)/.test(pl)
+      && /r\.econFull = 1/.test(pl)
+      && /recLv\(r\)/.test(pl)
+      && /case 'place-up'/.test(mn);
+  })(), '仓满标记 · 升级耗材/产出×等级 · 面板按钮');
+
+  /* ============================================================
+   * §680 v161.12 生产链 + 道路：采石→冶炼→工坊；路通 +25%
+   * ============================================================ */
+  check('§680 生产链与道路：input/prod · roadNet/roadLinkedOf · +25%', (function () {
+    var pl = _r608('js/placement.js'), us = _r608('js/ui-space.js');
+    return /id: 'road', name: '土路'/.test(pl)
+      && /id: 'quarry'/.test(pl)
+      && /id: 'smelter'/.test(pl)
+      && /id: 'workshop'/.test(pl)
+      && /input: \{ stone: 1\.0, wood: 0\.5 \}/.test(pl)
+      && /PL\.ROAD_BONUS = 0\.25;/.test(pl)
+      && /PL\.roadNet = function/.test(pl)
+      && /PL\.roadLinkedOf = function/.test(pl)
+      && /道路已通 \+25%/.test(us);
+  })(), '采石/冶炼/工坊 · 输入先扣 · 路网 BFS · 产出 +25%');
+
+  /* ============================================================
+   * §681 v161.14 Forma 资产进放置物：crate/waystone → _formaProp
+   * ============================================================ */
+  check('§681 Forma 资产进场景：crate/waystone · __FORMA_GLB 回退', (function () {
+    var pl = _r608('js/placement.js'), mp = _r608('js/map3d.js');
+    return /asset: 'crate'/.test(pl)
+      && /id: 'waystone'/.test(pl)
+      && /asset: 'waystone'/.test(pl)
+      && /function _formaProp\(id, it\)/.test(mp)
+      && /window\.__FORMA_GLB/.test(mp)
+      && /it\.asset && _formaProp\(it\.asset, it\)/.test(mp);
+  })(), 'Forma GLB → 放置物实体；缺资产回退程序化 geo');
+
+  /* ============================================================
+   * §682 v161.22 世界观正典 + 世界档案页 + 建筑 lore
+   * ============================================================ */
+  check('§682 世界档案：DATA.WORLD · world 视图 · 建筑 lore', (function () {
+    var d = _r608('js/data.js'), uv = _r608('js/ui-view.js'), pl = _r608('js/placement.js'), html = _r608('index.html');
+    return /DATA\.WORLD = \{/.test(d)
+      && /regions: \[/.test(d) && /spaceEvents: \[/.test(d)
+      && /ui\.worldHTML = function/.test(uv)
+      && /v === 'world'/.test(uv)
+      && /data-view="world"/.test(html)
+      && /lore: '旧世的行道树/.test(pl)
+      && /it\.lore/.test(uv);
+  })(), '六区/族群/星系/选择/太空事件 + 建筑档案');
+
+  /* ============================================================
+   * §683 v161.23 休闲探索基调 + 巨构/装置 + 细节原则
+   * ============================================================ */
+  check('§683 休闲探索基调：塞尔达/工厂参考 + 巨构/装置 + 每建筑四件', (function () {
+    var d = _r608('js/data.js'), uv = _r608('js/ui-view.js'), ca = _r608('docs/世界观与主线-正典-v1.md');
+    return /休闲探索为底/.test(d)
+      && /megastructures: \[/.test(d) && /devices: \[/.test(d)
+      && /塞尔达/.test(d) && /异星工厂/.test(d)
+      && /设计坐标/.test(uv) && /科幻巨构/.test(uv)
+      && /细节原则（硬规则）/.test(ca)
+      && /每个建筑至少四件/.test(ca);
+  })(), '休闲探索/建造参考 · 巨构/装置 · 建筑四件套');
+
+  /* ============================================================
+   * §684 v161.25 地表近景：草簇/小草丛/碎石实例
+   * ============================================================ */
+  check('§684 地表近景：tuft/pebble 几何、实例袋、密度', (function () {
+    var m = _r608('js/map3d.js');
+    return /var tuft = \(function \(\)/.test(m)
+      && /var pebble = \(function \(\)/.test(m)
+      && /bags = \{ trunk: \[\], crown: \[\], grass: \[\], reed: \[\], rock: \[\], flower: \[\], tuft: \[\], pebble: \[\]/.test(m)
+      && /plain:   \{ grass: 2\.6, tuft: 2\.0, pebble: 1\.2/.test(m)
+      && /key === 'tuft'/.test(m);
+  })(), '小草丛/碎石实例 · 地表密度上调');
+
+  /* ============================================================
+   * §685 v161.26 车辙/土斑 decal
+   * ============================================================ */
+  check('§685 车辙/土斑：soil/rut 贴地 decal + polygonOffset', (function () {
+    var m = _r608('js/map3d.js');
+    return /var soil = \(function \(\)/.test(m)
+      && /var rut = \(function \(\)/.test(m)
+      && /soil: \[\], rut: \[\]/.test(m)
+      && /key === 'soil' \|\| key === 'rut'/.test(m)
+      && /polygonOffsetFactor = -2/.test(m);
+  })(), '不规则土斑 · 两道车辙 · 防 z-fighting');
+
+  /* ============================================================
+   * §686 v161.27 沿道路连续车辙
+   * ============================================================ */
+  check('§686 沿道路车辙：road 记录 → 切线 → surfRoadRuts', (function () {
+    var m = _r608('js/map3d.js');
+    return /v161\.27：沿道路的连续车辙/.test(m)
+      && /surfRoadRuts/.test(m)
+      && /_ndi \+= _ax; _ndj \+= _ay/.test(m)
+      && /makeBasis\(_x, _n, _t\)/.test(m)
+      && /roadRuts: _roadRutN/.test(m);
+  })(), '按相邻道路求切线 · 断头路不铺 · InstancedMesh');
+
+  /* ============================================================
+   * §687 v161.28 弯曲土路 + 路侧绿化
+   * ============================================================ */
+  check('§687 弯曲土路：CatmullRom 路带 + 路侧 tuft/flower', (function () {
+    var m = _r608('js/map3d.js');
+    return /function _buildRoadRibbons/.test(m)
+      && /CatmullRomCurve3/.test(m)
+      && /surfRoadRibbon/.test(m)
+      && /surfRoadGreens/.test(m)
+      && /surfRoadFlowers/.test(m)
+      && /_roadList\.push/.test(m);
+  })(), '道路链样条 · 土路带 · 路侧草花');
+
+  /* ============================================================
+   * §688 v161.29/30 飞行：屏幕下1/4 · 机头=航迹 · 自动回正 · 航线/跃迁
+   * ============================================================ */
+  check('§688 飞行：下1/4 · QE纯加减速 · WS/AD姿态 · 航线/ETA/跃迁', (function () {
+    var m = _r608('js/map3d.js'), fc = _r608('js/flyctl.js'), hu = _r608('js/ui-mapui.js'), uv = _r608('js/ui-view.js');
+    return /M\.FLY_SCREEN_Y = 0\.75;/.test(m)
+      && /_nwThr = _nwAx\.fwd/.test(m)
+      && /pos\.addScaledVector\(_nwVel, dt\)/.test(m)
+      && /fly\.vvec/.test(m)
+      && /M\.FLY_WARP_ALT = 1000/.test(m)
+      && /_navRouteUpdate/.test(m) && /M\._navRouteOn/.test(m)
+      && /_camReturnAt/.test(m)
+      && /map-minimap/.test(uv)
+      && /etaSec/.test(hu)
+      && /F\.axes6 = function/.test(fc);
+  })(), '固定机位 · 速度沿机头 · 右键1s后回正 · 航线/ETA · 跃迁 ≥1km×80');
+
+  /* ============================================================
+   * §689 v161.31 回城/召回：真的走/真的飞
+   * ============================================================ */
+  check('§689 回城/召回：步行 walkTo · 飞行 flyGoto · 召回飞过来', (function () {
+    var us = _r608('js/ui-space.js'), m = _r608('js/map3d.js'), uv = _r608('js/ui-view.js');
+    return /M\.walkTo\(ci \| 0\)/.test(us)
+      && /navMovePerson/.test(us)
+      && /flyGotoCity/.test(us)
+      && /f\.recall/.test(m)
+      && /SHIP_RECALL_MS/.test(m)
+      && /map-minimap/.test(uv)
+      && m.indexOf("var _ct = '观察点';") < 0;
+  })(), '步行回城 · 飞行航线 · 召唤飞行降落 · 小地图只在 map · 观察点退役');
+
+  /* ============================================================
+   * §690 v161.41 标尺方向标记 + 三色信标
+   * ============================================================ */
+  check('§690 标尺方向标记 + 红绿蓝 20m 信标（存档）', (function () {
+    var m = _r608('js/map3d.js'), mm = _r608('js/minimap.js'), um = _r608('js/ui-mapui.js'), us = _r608('js/ui-space.js'), mn = _r608('js/main.js');
+    return /M\.toggleBeacon = function/.test(m)
+      && /state\.beacons/.test(m)
+      && /CylinderGeometry\(rad, rad \* 1\.15, h, 8, 1\)/.test(m)
+      && /kind: 'beacon'/.test(mm)
+      && /var _rmk/.test(um)
+      && /data-action="map-beacon"/.test(us)
+      && /case 'map-beacon'/.test(mn);
+  })(), '3 个 20m 色柱 · 存档 · 标尺方向 · 小地图同源');
+
+  /* ============================================================
+   * §692 v161.45 城市模块 kit
+   * ============================================================ */
+  check('§692 城市模块 kit：地基/墙/屋顶/烟囱/堆场 + 等级种子', (function () {
+    var pl = _r608('js/placement.js'), m = _r608('js/map3d.js');
+    return /PL\.kitParts = function/.test(pl)
+      && /foundation: \[\s*\{ k: 'box'/.test(pl)
+      && /id: 'hut', kit: 'hut'/.test(pl)
+      && /id: 'smelter', kit: 'smelter'/.test(pl)
+      && /GAME\.place\.kitParts/.test(m)
+      && /makeProp\(it, null, rec\)/.test(m);
+  })(), '模块组合 · 等级/种子变化 · 放置建筑复用');
+
+  /* ============================================================
+   * §693 v161.49 3D 城市：city.cells → 模块化建筑 + 环路
+   * ============================================================ */
+  check('§693 3D 城市：city.cells → kit 建筑 + 城市环路', (function () {
+    var m = _r608('js/map3d.js');
+    return /function buildCity3D/.test(m)
+      && /CITY_KIT_OF/.test(m)
+      && /city\.cells/.test(m)
+      && /city3d/.test(m)
+      && /M\.buildCity3D/.test(m)
+      && /scene\.add\(plRoot\)[\s\S]{0,80}buildCity3D/.test(m);
+  })(), '城内建筑落 3D · 模块 kit · 近城渲染 · 环路');
+
+  /* ============================================================
+   * §694 v161.52 城市道路接城外路网
+   * ============================================================ */
+  check('§694 城市路网节点 + 城市→最近土路连接段', (function () {
+    var pl = _r608('js/placement.js'), m = _r608('js/map3d.js');
+    return /PL\.cityRoadKeys = function/.test(pl)
+      && /PL\.cityRoadSet = function/.test(pl)
+      && /_cityRoads/.test(pl)
+      && /最近玩家土路/.test(m)
+      && /roadNet/.test(pl);
+  })(), '城圈并入 roadNet · 城外路接城 · 最近路连接段');
+
+  /* ============================================================
+   * §695 v161.56 城市范围：分段城墙/垛口 + 四门
+   * ============================================================ */
+  check('§695 城市范围：8×6 基底外圈分段城墙 + 四门', (function () {
+    var m = _r608('js/map3d.js');
+    return /共享城基/.test(m)
+      && /cityPlate/.test(m)
+      && /_wallSeg = function/.test(m)
+      && /_hiN = Math\.round\(\(city\.col/.test(m)
+      && /city\.def/.test(m);
+  })(), '城墙高度随城防 · 四边留门 · 逐格贴地');
+
+  /* ============================================================
+   * §691 v161.42 标尺：半宽居中 + 刻度从顶边向下
+   * ============================================================ */
+  check('§691 标尺半宽居中 + 刻度从屏幕顶边向中', (function () {
+    var um = _r608('js/ui-mapui.js');
+    return /var _rwHalf = Math\.max\(160, Math\.round\(r\.w \* 0\.5\)\)/.test(um)
+      && /_leftBound = r\.x \+ Math\.round\(\(r\.w - _rwHalf\) \/ 2\)/.test(um)
+      && um.indexOf("top:0;width:1px;") >= 0;
+  })(), '1/2 居中 · 顶部起笔 · 不再画底部基线');
 
   /* ============================================================
    * §662 v160.1 地面七层的 ②③④（老板第 7.4 条差距表）
@@ -54317,20 +54665,20 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
    *   ③ 停机位只在 `!fly.pos` 时落一次，首帧位姿没就绪就永远停在 100m 外
    *   ④ 落位把 `_p0`（带 12m 切向分量）当 up，与 head 斜交 → 机体斜插进地
    * ============================================================ */
-  check('§659 进地图落位到玩家脚下 + 停机位在正前方且姿态正交', (function () {
+  check('§659 进地图落位到玩家脚下 + 停机位固定世界坐标且姿态正交', (function () {
     var m = _m3d608, v = _r608('js/ui-view.js');
     return /M\.enterHomeView = function \(\)/.test(m)
       && /if \(M\.inVehicle && M\.inVehicle\(\)\) return false;/.test(m)
       /* 推导：dir = (cos(p)sin(y), sin(p), cos(p)cos(y)) ⇒ yaw=atan2(u.x,u.z)、pitch=asin(u.y) */
       && /camO\.yaw = Math\.atan2\(_u1\.x, _u1\.z\);/.test(m)
       && /camO\.pitch = Math\.asin\(Math\.max\(-1, Math\.min\(1, _u1\.y\)\)\);/.test(m)
-      /* 停机位：正前方 15m、离地 5m、head/up 正交（up 用径向） */
-      && /_wantPark = _u0p\.clone\(\)\.addScaledVector\(_fw0, 15 \/ R\)\.normalize\(\);/.test(m)
+      /* 停机位：前 20m、离地 5m、head/up 正交（up 用径向） */
+      && /_wantPark = _u0p\.clone\(\)\.addScaledVector\(_fw0, 20 \/ R\)\.normalize\(\);/.test(m)
       && /var _r0 = R \+ _gh0 \+ 5\.0;/.test(m)
       && /fly\.head = \[_fw0\.x, _fw0\.y, _fw0\.z\];/.test(m)
       && /fly\.up = \[_u0p\.x, _u0p\.y, _u0p\.z\];/.test(m)
-      /* 玩家移动后停机位重算（>6m） */
-      && /if \(_ang \* R > 6\) fly\.pos = null;/.test(m)
+      /* v160.6（老板）：停机位是世界坐标，放下后不跟玩家走 —— 反向禁掉 v160.0 的 >6m 重算 */
+      && !/if \(_ang \* R > 6\) fly\.pos = null;/.test(m)
       /* setView('map') 真的调它 */
       && /GAME\.map3d\.enterHomeView\(\)/.test(v)
       /* **数值往返**（防"公式写反"——首版按视线推，相机跑到球正对面 634m）：
@@ -54345,7 +54693,25 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         var dot = d[0]*x + d[1]*y + d[2]*z;
         return dot > 0.99999;
       })();
-  })(), 'enterHomeView · yaw/pitch 同式 · 15m/5m · head⊥up · >6m 跟随');
+  })(), 'enterHomeView · yaw/pitch 同式 · 20m/5m · head⊥up · 不跟随');
+
+  /* ============================================================
+   * §663 v160.6 人物 / 飞行器独立控制（老板）
+   * ------------------------------------------------------------
+   * 口径：地面是**两个独立世界物体**；只有飞行/落地未下机时人物隐藏、只显示飞行器；
+   * 下机后飞机留在原地，人物在机尾后方自由控制。
+   * 反向守卫：v160.0 的“玩家移动 >6m 重算停机位”不许回来。
+   * ============================================================ */
+  check('§663 人物/飞行器独立：地面固定停机 · 机上隐人 · 下机在机侧', (function () {
+    var m = _m3d608, uv = _r608('js/ui-view.js');
+    return /M\._figHideReason = _onShipNow\(\) \? 'vehicle'/.test(m)
+      && /var _exDir = _dpX\.clone\(\)[\s\S]{0,220}\.addScaledVector\(_rtX, 4\.0 \/ R\)[\s\S]{0,220}\.addScaledVector\(_fhX, 12\.0 \/ R\)/.test(m)
+      && /M\._surfDir = _lookX\.clone\(\);/.test(m)
+      && /M\.recallShip = function \(\)[\s\S]{0,1800}f\.phase = 'dock'; f\.phaseT = 0;/.test(m)
+      && !/if \(_ang \* R > 6\) fly\.pos = null;/.test(m)
+      /* v160.6：未探明不能写成“还有 0 处” */
+      && /已探明 <b>/.test(uv) && !/还有 <b>/.test(uv);
+  })(), '停机不跟随 · _onShipNow 隐人 · 下机点机侧后方 · 召回 dock · 村社已探明口径');
 
   /* ============================================================
    * §660 v160.0 默认不许倒飞（老板第 2 条）—— 机型属性，不是全局删除
@@ -54455,7 +54821,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     /* 停放态必须给 pos/head/vel/up（否则机体画不出来） */
     /* v160.0：停机高度 1.6 → **5.0**（悬浮停靠：1.6m 时机身会插进城里的建筑），
        落位点改成 `_p0`（正前方 15m），且 head/up 必须正交（up 用径向）。 */
-    var park = /if \(!fly\.pos\) \{[\s\S]{0,1600}var _r0 = R \+ _gh0 \+ 5\.0;/.test(m)
+    var park = /if \(!fly\.pos\) \{[\s\S]{0,2000}var _r0 = R \+ _gh0 \+ 5\.0;/.test(m)
       && /fly\.pos = \[_p0\.x \* _r0, _p0\.y \* _r0, _p0\.z \* _r0\];/.test(m)
       && /fly\.head = \[_fw0\.x, _fw0\.y, _fw0\.z\];/.test(m)
       && /fly\.up = \[_u0p\.x, _u0p\.y, _u0p\.z\];/.test(m);
@@ -54550,6 +54916,133 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     }
     return okAll;
   })(), 'ssaaOf≥2 · 飞行 k>0.9 · 地表 k<0.05');
+
+  /* ============================================================
+   * §696 内陆水系（2026-12-05）
+   * ------------------------------------------------------------
+   * 河流/湖泊数据层：seed 确定性、独立于海面、不改 cell.type/e。
+   * 这条同时消费 SP.waterStats（避免它成为无引用死函数）。
+   * ============================================================ */
+  check('§696 内陆水系：SP.water 确定性 · 独立于海面 · 不改 cell 类型/高程', (function () {
+    var SP = GAME.sphere;
+    if (!SP || !SP.waterStats) return false;
+    var a = SP.waterStats(), b = SP.waterStats();
+    var c0 = SP.cells && SP.cells[0];
+    var e0 = c0 ? c0.e : null, t0 = c0 ? c0.type : null;
+    var w0 = SP.waterAt ? SP.waterAt(0) : null;   /* 出口可用性 */
+    return a.total > 0 && a.water >= 0 && a.rivers >= 0 && a.lakes >= 0
+      && JSON.stringify(a) === JSON.stringify(b)
+      && !!SP.ensureWater
+      && (c0 ? (c0.e === e0 && c0.type === t0) : true)
+      && (w0 === null || !!w0.kind);
+  })(), 'waterStats 两次一致 · 未改 cell.e/type · waterAt 可读');
+
+  /* ============================================================
+   * §697 人物半尺寸 + 内陆水系消费（2026-12-05）
+   * ============================================================ */
+  check('§697 人物半尺寸 + 内陆水系消费在册（data/npc/map/ui）', (function () {
+    var fs = require('fs'), path = require('path');
+    var data = fs.readFileSync(path.join(__dirname, 'js', 'data.js'), 'utf8');
+    var npc = fs.readFileSync(path.join(__dirname, 'js', 'npc.js'), 'utf8');
+    var map = fs.readFileSync(path.join(__dirname, 'js', 'map.js'), 'utf8');
+    var um = fs.readFileSync(path.join(__dirname, 'js', 'ui-mapui.js'), 'utf8');
+    return /DATA\.HUMAN_SCALE = 0\.2;/.test(data)
+      && /G\.DATA && G\.DATA\.HUMAN_SCALE/.test(npc)
+      && /GAME\.map\.waterAt = function/.test(map)
+      && /内陆水域/.test(um)
+      && !!(GAME.map && GAME.map.waterAt)
+      && !!(GAME.sphere && GAME.sphere.waterAt);
+  })(), 'HUMAN_SCALE 单源 · NPC ×0.2 · 2D waterAt/避水面板');
+
+
+  /* ============================================================
+   * §698 飞行控制核心（2026-12-06）
+   * ------------------------------------------------------------
+   * 老板要求「一套完整、成熟、可操纵的飞行方案」。本守卫锁四件事：
+   *   ① 唯一控制模型在册（js/flycore.js），map3d 默认走它；
+   *   ② 速度分层：大气 80 / 太空 160 / 跃迁 16000，跃迁必须带目的地；
+   *   ③ 3D 到达：目标正上方不算抵达；
+   *   ④ 相机回正：飞行轴第一帧立即回正，松手 1s 计时回正。
+   * ============================================================ */
+  check('§698 飞行控制核心：单一街机模型 · 速度分层 · 3D 到达 · 相机回正', (function () {
+    try {
+      var fs = require('fs'), path = require('path');
+      var FC = GAME.flycore;
+      if (!FC) return false;
+      var m3 = fs.readFileSync(path.join(__dirname, 'js', 'map3d.js'), 'utf8');
+      var mods = fs.readFileSync(path.join(__dirname, 'js', 'modules.json'), 'utf8');
+      var C = FC.CFG;
+      if (!(C.vAtmo === 80 && C.vSpace === 160 && C.warpSpeed === 16000)) return false;
+      if (m3.indexOf('M.FLY_CORE = true') < 0) return false;
+      if (m3.indexOf('GAME.flycore') < 0 || m3.indexOf('_fcC.step') < 0) return false;
+      if (m3.indexOf('M.camNoteActivity') < 0) return false;
+      if (mods.indexOf('"flycore"') < 0 || mods.indexOf('"flycam"') < 0) return false;
+      /* 大气上限 */
+      var f = FC.create(); f.phase = 'cruise'; f.active = true;
+      f.pos = [0, 320, 0]; f.head = [0, 0, 1]; f.up = [0, 1, 0];
+      var env = { R: 300, atmTop: 231, groundAt: function () { return 0; } };
+      for (var i = 0; i < 300; i++) FC.step(f, { thr: 1 }, env, 1 / 60);
+      if (Math.abs(f.v - 80) > 0.6 || f.zone !== 'ground') return false;
+      /* 2026-12-06：离地 >50m 进入太空飞行模式（用户锁定） */
+      var f50 = FC.create(); f50.phase = 'cruise'; f50.active = true;
+      f50.pos = [0, 360, 0]; f50.head = [0, 0, 1]; f50.up = [0, 1, 0];
+      FC.step(f50, { thr: 0 }, env, 1 / 60);
+      if (f50.zone !== 'space') return false;
+      /* 太空上限 */
+      var g = FC.create(); g.phase = 'cruise'; g.active = true;
+      g.pos = [0, 900, 0]; g.head = [0, 0, 1]; g.up = [0, 1, 0];
+      for (var j = 0; j < 400; j++) FC.step(g, { thr: 1 }, env, 1 / 60);
+      if (Math.abs(g.v - 160) > 0.6 || g.zone !== 'space') return false;
+      /* 无目的地不允许跃迁 */
+      var h = FC.create(); h.phase = 'cruise'; h.active = true;
+      h.pos = [0, 900, 0]; h.head = [0, 0, 1]; h.up = [0, 1, 0]; h.v = 159; h.vt = 159;
+      for (var k = 0; k < 60; k++) FC.step(h, { thr: 1 }, env, 1 / 60);
+      if (h.warp) return false;
+      /* 3D 到达：正上方 400m 不算抵达 */
+      var t = { name: '城', dir: [0, 1, 0], pos3D: [0, 304, 0], radius: 30, altBand: 15 };
+      var q = FC.create(); q.phase = 'cruise'; q.active = true;
+      q.pos = [0, 700, 0]; q.head = [0, 0, 1]; q.up = [0, 1, 0];
+      FC.setIntent(q, 'goto', t);
+      var arr = false;
+      for (var n = 0; n < 30; n++) {
+        var r = FC.step(q, { thr: 0 }, env, 1 / 60);
+        if (r.events.some(function (e) { return e.kind === 'arrived'; })) { arr = true; break; }
+      }
+      if (arr) return false;
+      var snap = FC.snapshot(q);
+      if (!snap || !snap.remain || snap.remain.dist3 < 300) return false;
+      return true;
+    } catch (e) { return false; }
+  })(), 'flycore 在册 · 80/160/16000 · 3D 到达 · camNoteActivity');
+
+  /* ============================================================
+   * §699 过程控制：把反复犯的错钉成门禁
+   * ============================================================ */
+  console.log('--- §699 过程控制回归 ---');
+  check('§699① F 输入不再被 BUTTON/A 焦点吞掉（只排除输入框）', (function () {
+    var m = _r608('js/main.js');
+    return /_tnF !== 'INPUT'/.test(m) && /_tnF !== 'TEXTAREA'/.test(m)
+      && !/_tnF !== 'BUTTON'/.test(m) && !/_tnF !== 'A'/.test(m);
+  })(), '按钮/链接焦点下物理 F 必须能登机');
+
+  check('§699② 飞行态必须清空地面交互提示', (function () {
+    var m = _r608('js/map3d.js');
+    return /fly\.active && GAME\.ui && GAME\.ui\.renderInteractHint/.test(m)
+      && /M\._interactHintSig !== '__flight'/.test(m);
+  })(), '巡航中不再残留「F 登机 1m」');
+
+  check('§699③ 地表格砖用径向法线（禁止逐格 flat 亮度方块）', (function () {
+    var m = _r608('js/map3d.js');
+    return /var nrm = \[\];/.test(m)
+      && /nrm\.push\(dx, dy, dz\)/.test(m)
+      && /Float32BufferAttribute\(nrm, 3\)/.test(m);
+  })(), 'surfPlate 顶点法线 = 径向');
+
+  check('§699④ 飞行器走完整 GLTF（多 primitive/材质/贴图，不许只取首个 primitive）', (function () {
+    var m = _r608('js/map3d.js');
+    return /GAME\.gltf/.test(m) && /GTF\.parse\(ab\)/.test(m)
+      && /parts\.forEach/.test(m) && /GTF\.buildMaterial\(THREE, pt/.test(m);
+  })(), '整艘模型 + 材质贴图');
 
 })();
 

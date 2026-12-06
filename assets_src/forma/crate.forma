@@ -1,0 +1,3 @@
+box(0.82, 0.72, 0.82)
+  | bevel("all", 0.04)
+  | mat("forma_wood", color=(0.52, 0.39, 0.24), metallic=0.0, roughness=0.86)

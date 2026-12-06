@@ -733,6 +733,241 @@ import './core.js';
   }
   SP.build = build;
 
+  /* ============================================================
+   * 2026-12-05 · 内陆水系（河流 + 湖泊，独立于海面）
+   * ------------------------------------------------------------
+   * 老板：「目前缺少河流和湖泊，独立于海面的数量，根据地势做一定密度的水系」
+   * 数据层纯计算、seed 确定性、**不入存档**（球面重建即得）。
+   *   · 河流：六边格最陡下降 → 流量累积；acc ≥ RIVER_T 且陆地 → river。
+   *   · 湖泊：priority-flood 从海格（e≤0）向内淹没，fill>e 的洼地连通簇
+   *           面积 ≥ LAKE_MIN 且高于海面 → lake（水位 = 溢出位）。
+   * 只写 `SP.water[ci] = {kind,lvl,w,acc}`；**不改 cell.type / cell.e**，
+   * 由 2D/放置/寻路与 map3d 水面网格各自消费。
+   * ============================================================ */
+  var _waterCache = null, _waterKey = '';
+  function _waterBuild() {
+    var cells = SP.cells, adj = SP.adj, nv = cells ? cells.length : 0;
+    if (!cells || !adj || !nv) return {};
+    var e = new Float32Array(nv), land = new Uint8Array(nv);
+    var i, j, c;
+    for (i = 0; i < nv; i++) {
+      c = cells[i];
+      e[i] = c ? (+c.e || 0) : -1;
+      land[i] = (c && c.type !== 'lake' && e[i] > 0.002) ? 1 : 0;
+    }
+    /* ① 流量累积（降水=1/陆地格） */
+    var acc = new Float32Array(nv), down = new Int32Array(nv), order = [];
+    for (i = 0; i < nv; i++) { down[i] = -1; if (land[i]) { acc[i] = 1; order.push(i); } }
+    order.sort(function (a, b) { return e[b] - e[a]; });
+    for (var oi = 0; oi < order.length; oi++) {
+      var ci = order[oi], an = adj[ci], best = -1, be = e[ci];
+      for (j = 0; j < an.length; j++) {
+        var nb = an[j];
+        if (nb === ci) continue;
+        if (e[nb] < be - 1e-6) { be = e[nb]; best = nb; }
+      }
+      down[ci] = best;
+      if (best >= 0) acc[best] += acc[ci];
+    }
+    var RIVER_T = 60, out = {};
+    for (i = 0; i < nv; i++) {
+      if (!land[i] || acc[i] < RIVER_T) continue;
+      var w = 1 + Math.min(3, Math.floor(Math.log(acc[i] / RIVER_T) / Math.LN2));
+      out[i] = { kind: 'river', lvl: e[i], w: w, acc: acc[i], down: down[i] };
+    }
+    /* ② 湖泊：priority-flood（二叉堆，最小水位先出） */
+    var visited = new Uint8Array(nv), fill = new Float32Array(nv);
+    var hI = [], hK = [];
+    function hpush(ix, kx) {
+      var n = hI.length; hI.push(ix); hK.push(kx);
+      while (n > 0) {
+        var p = (n - 1) >> 1;
+        if (hK[p] <= hK[n]) break;
+        var ti = hI[p], tk = hK[p]; hI[p] = hI[n]; hK[p] = hK[n]; hI[n] = ti; hK[n] = tk;
+        n = p;
+      }
+    }
+    function hpop() {
+      var top = hI[0], li = hI.pop(), lk = hK.pop();
+      if (hI.length) {
+        hI[0] = li; hK[0] = lk;
+        var n = 0, len = hI.length;
+        for (;;) {
+          var l = n * 2 + 1, r = l + 1, m = n;
+          if (l < len && hK[l] < hK[m]) m = l;
+          if (r < len && hK[r] < hK[m]) m = r;
+          if (m === n) break;
+          var ti = hI[n], tk = hK[n]; hI[n] = hI[m]; hK[n] = hK[m]; hI[m] = ti; hK[m] = tk;
+          n = m;
+        }
+      }
+      return top;
+    }
+    for (i = 0; i < nv; i++) {
+      if (!land[i]) { visited[i] = 1; fill[i] = e[i]; hpush(i, e[i]); }
+    }
+    while (hI.length) {
+      var cur = hpop(), lv = fill[cur], an2 = adj[cur];
+      for (j = 0; j < an2.length; j++) {
+        var nb2 = an2[j];
+        if (visited[nb2]) continue;
+        visited[nb2] = 1;
+        var lv2 = Math.max(e[nb2], lv);
+        fill[nb2] = lv2;
+        hpush(nb2, lv2);
+      }
+    }
+    /* ③ 淹没连通簇 → 湖（面积阈值；湖压过河） */
+    var seen = new Uint8Array(nv), LAKE_MIN = 24, lakes = [];
+    for (i = 0; i < nv; i++) {
+      if (seen[i] || !land[i]) continue;
+      var fl = fill[i];
+      if (!(fl > e[i] + 0.0015 && e[i] > 0.005 && fl > 0.01)) continue;
+      var q = [i], head = 0, comp = [], maxFl = fl;
+      seen[i] = 1;
+      while (head < q.length) {
+        var cc = q[head++]; comp.push(cc);
+        var an3 = adj[cc];
+        for (j = 0; j < an3.length; j++) {
+          var n3 = an3[j];
+          if (seen[n3] || !land[n3]) continue;
+          var f3 = fill[n3];
+          if (!(f3 > e[n3] + 0.0015 && e[n3] > 0.005 && f3 > 0.01)) continue;
+          seen[n3] = 1; q.push(n3);
+          if (f3 > maxFl) maxFl = f3;
+        }
+      }
+      if (comp.length < LAKE_MIN) continue;
+      lakes.push({ cells: comp.slice(), lvl: maxFl });
+      for (j = 0; j < comp.length; j++) out[comp[j]] = { kind: 'lake', lvl: maxFl, w: 0, acc: 0 };
+    }
+    /* ============================================================
+     * 2026-12-06 · 湖中岛屿（老板「造一些岛，参考现实有特点的岛屿」）
+     * ------------------------------------------------------------
+     * 在面积足够的湖里按 seed 确定性地挑 1~2 座岛；形状 round/crescent/twin/ring。
+     * 选中的格：从水面 `out` 删除（水面出现真正的洞）、type 改 plain（长草木）、
+     * 并在 `SP.islands` 登记一个隆起的“土丘”—— map3d 的 sphElev 会把它抬到
+     * 湖面之上，于是地形/台面/行走都是真正的地，不是贴片。
+     * ============================================================ */
+    SP.islands = [];
+    try {
+      var seed0 = (typeof GAME !== 'undefined' && GAME.state && GAME.state.map && GAME.state.map.seed) || SP._builtSeed || 12345;
+      function _mul(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+      for (var L = 0; L < lakes.length; L++) {
+        var lk = lakes[L];
+        if (!lk.cells || lk.cells.length < 34) continue;
+        var rnd = _mul((seed0 | 0) * 31 + L * 977 + lk.cells.length);
+        var set = {}; for (var q0 = 0; q0 < lk.cells.length; q0++) set[lk.cells[q0]] = 1;
+        var nIsl = lk.cells.length > 150 ? 2 : 1;
+        for (var ii = 0; ii < nIsl; ii++) {
+          var ctr = lk.cells[(rnd() * lk.cells.length) | 0];
+          if (!SP.cells[ctr] || !SP.cells[ctr].dir) continue;
+          var rHop = 2 + ((rnd() * 3) | 0);
+          var shape = ['round', 'crescent', 'twin', 'ring'][(rnd() * 4) | 0];
+          var dist = {}, q = [ctr]; dist[ctr] = 0;
+          for (var hd = 0; hd < q.length; hd++) {
+            var cc = q[hd], an = SP.adj[cc] || [];
+            for (var jj = 0; jj < an.length; jj++) {
+              var nb = an[jj];
+              if (set[nb] && dist[nb] == null && dist[cc] < rHop) { dist[nb] = dist[cc] + 1; q.push(nb); }
+            }
+          }
+          var cd = SP.cells[ctr].dir;
+          var sel = [];
+          for (var kk in dist) {
+            var dd = dist[kk], ok = dd <= rHop;
+            if (shape === 'ring') ok = dd >= Math.max(1, rHop - 1) && dd <= rHop;
+            else if (shape === 'crescent') ok = dd <= rHop && !(dd <= rHop * 0.55 && kk !== ctr);
+            else if (shape === 'twin') ok = dd <= Math.max(2, rHop - 1);
+            if (ok) sel.push(kk | 0);
+          }
+          if (sel.length < 3) continue;
+          for (var si = 0; si < sel.length; si++) {
+            var sci = sel[si];
+            delete out[sci];
+            /* ⚠️ 不改 cell.type / cell.e —— 水面缓存会按 seed 重建，改基础格会
+               累积抬高/改型。岛屿的地形由 map3d 的 sphElev 叠加隆起，
+               植被由 scatter 按 SP.islands 判定；基础数据保持只读。 */
+          }
+          SP.islands.push({ ci: ctr, dir: cd, ang: (rHop + 0.4) * 0.0175, lvl: lk.lvl,
+            h: 0.010 + rnd() * 0.008, cells: sel });
+        }
+      }
+      /* 2026-12-06：海洋岛屿 —— `type==='lake'` 是海（17k 格）。按连通簇挑岛，
+         经 sphElev 抬到海面以上（海面 = WATERLEVEL 0.038），形成真正的岛。 */
+      var seaSet = {}, seaList = [];
+      for (var si2 = 0; si2 < nv; si2++) {
+        var sc2 = cells[si2];
+        if (sc2 && sc2.type === 'lake') { seaSet[si2] = 1; seaList.push(si2); }
+      }
+      var seaSeen = {}, nMade = 0;
+      for (var sk = 0; sk < seaList.length && nMade < 24; sk++) {
+        var s0 = seaList[sk];
+        if (seaSeen[s0]) continue;
+        /* 只对“大块海”做岛：BFS 收集簇（限 4000 格，避免一次扫全海） */
+        var cl = [s0], qs = [s0]; seaSeen[s0] = 1;
+        for (var qh = 0; qh < qs.length && cl.length < 4000; qh++) {
+          var an2 = SP.adj[qs[qh]] || [];
+          for (var aj = 0; aj < an2.length; aj++) {
+            var nb2 = an2[aj];
+            if (seaSet[nb2] && !seaSeen[nb2]) { seaSeen[nb2] = 1; cl.push(nb2); qs.push(nb2); }
+          }
+        }
+        if (cl.length < 240) continue;
+        var rnd2 = _mul((seed0 | 0) * 53 + sk * 131 + cl.length);
+        var nIs = 2 + ((rnd2() < 0.35) ? 1 : 0);
+        for (var io = 0; io < nIs && nMade < 24; io++) {
+          var ctr2 = cl[(rnd2() * cl.length) | 0];
+          if (!SP.cells[ctr2] || !SP.cells[ctr2].dir) continue;
+          var r2 = 2 + ((rnd2() * 4) | 0);
+          var shp2 = ['round', 'crescent', 'twin', 'ring'][(rnd2() * 4) | 0];
+          var dist2 = {}, q2 = [ctr2]; dist2[ctr2] = 0;
+          for (var hd2 = 0; hd2 < q2.length; hd2++) {
+            var cc2 = q2[hd2], an3 = SP.adj[cc2] || [];
+            for (var j3 = 0; j3 < an3.length; j3++) {
+              var nb3 = an3[j3];
+              if (seaSet[nb3] && dist2[nb3] == null && dist2[cc2] < r2) { dist2[nb3] = dist2[cc2] + 1; q2.push(nb3); }
+            }
+          }
+          var sel2 = [];
+          for (var k3 in dist2) {
+            var dd2 = dist2[k3], ok2 = dd2 <= r2;
+            if (shp2 === 'ring') ok2 = dd2 >= Math.max(1, r2 - 1) && dd2 <= r2;
+            else if (shp2 === 'crescent') ok2 = dd2 <= r2 && !(dd2 <= r2 * 0.55 && (k3 | 0) !== ctr2);
+            else if (shp2 === 'twin') ok2 = dd2 <= Math.max(2, r2 - 1);
+            if (ok2) sel2.push(k3 | 0);
+          }
+          if (sel2.length < 3) continue;
+          /* 海面高度 = seaLevel（不是内湖 WATERLEVEL）：岛必须抬到海面之上 */
+          var _sea = (SP.seaLevel ? SP.seaLevel() : 0.562);
+          SP.islands.push({ ci: ctr2, dir: SP.cells[ctr2].dir, ang: (r2 + 0.4) * 0.0175,
+            lvl: _sea, h: 0.020 + rnd2() * 0.018, cells: sel2, ocean: true });
+          nMade++;
+        }
+      }
+    } catch (eIsl) { SP.islands = []; }
+    return out;
+  }
+  SP.ensureWater = function () {
+    var s = (typeof GAME !== 'undefined' && GAME.state) ? GAME.state : null;
+    var seed = (s && s.map && s.map.seed) || 0;
+    var key = [SP.nv, seed, SP.sub || '', SP.worldVer || 0].join('|');
+    if (_waterCache && _waterKey === key) return _waterCache;
+    try { _waterCache = _waterBuild(); } catch (eW) { _waterCache = {}; }
+    _waterKey = key;
+    return _waterCache;
+  };
+  SP.waterAt = function (ci) {
+    var w = SP.ensureWater();
+    return (w && w[ci]) || null;
+  };
+  SP.waterStats = function () {
+    var w = SP.ensureWater(), r = 0, l = 0, k;
+    for (k in w) { if (w[k].kind === 'river') r++; else l++; }
+    return { total: SP.cells ? SP.cells.length : 0, water: Object.keys(w).length, rivers: r, lakes: l };
+  };
+  SP._waterBuild = _waterBuild;
+
   /* 确保已构建（幂等；seed/sub 变则重建）。建局/读档后调用。 */
   SP.ensure = function (sub) { return build(sub); };
   /* 保存/恢复 —— 球面地形**原样**随存档往返（不重摇 → 同一颗星球；也免掉 build 的 40962 计算）。*/

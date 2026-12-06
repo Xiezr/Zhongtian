@@ -1,0 +1,22 @@
+'use strict';
+const { chromium } = require('playwright-core');
+const EXE='C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+ const b=await chromium.launch({executablePath:EXE,headless:true,args:['--allow-file-access-from-files']});
+ const p=await b.newPage({viewport:{width:1440,height:900}});const errs=[];
+ p.on('pageerror',e=>errs.push(String(e.stack||e.message).slice(0,600)));
+ p.on('console',m=>{if(m.type()==='error')errs.push('C:'+m.text().slice(0,200));});
+ await p.goto('file:///E:/Deepseekdb/.workbuddy/tools/proto/city-slots.html');await sleep(1400);
+ await p.click('#b-walk');await sleep(600);
+ await p.screenshot({path:'E:/Deepseekdb/.workbuddy/shots/city-walk-spawn.png'});
+ const before=await p.evaluate(()=>({x:window.__stageDemo.state.player.x,z:window.__stageDemo.state.player.z,y:window.__stageDemo.state.player.y,cell:window.__stageDemo.state.player.cell&&window.__stageDemo.state.player.cell.bid}));
+ await p.keyboard.down('w');await sleep(3000);await p.keyboard.up('w');await sleep(200);
+ const after=await p.evaluate(()=>({x:window.__stageDemo.state.player.x,z:window.__stageDemo.state.player.z,y:window.__stageDemo.state.player.y,cell:window.__stageDemo.state.player.cell&&window.__stageDemo.state.player.cell.bid}));
+ await p.screenshot({path:'E:/Deepseekdb/.workbuddy/shots/city-walk-moved.png'});
+ await p.keyboard.down('s');await sleep(3000);await p.keyboard.up('s');await sleep(200);
+ const back=await p.evaluate(()=>window.__stageDemo.state.player.z);
+ const gate=await p.evaluate(()=>({wallZ:(window.__stageDemo.state.originZ||0)+window.__stageDemo.state.rows*14/2+6,playerZ:window.__stageDemo.state.player.z}));
+ console.log(JSON.stringify({errs,before,after,moved:Math.hypot(after.x-before.x,after.z-before.z),gate,back},null,1));
+ await b.close();
+})();

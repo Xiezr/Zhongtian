@@ -502,6 +502,7 @@ import './data.js';
       city.village = true;
     }
     city.wall = { build: null, pending: null };
+    try { if (GAME.cityV2 && GAME.cityV2.ensure) GAME.cityV2.ensure(city); } catch (eV2) { }
     return city;
   };
 
@@ -4764,6 +4765,8 @@ import './data.js';
        忠诚（v14.1 按用户要求）：**只在出征战败时下降**，不再随时间/民心/欠俸衰减。
        保留「忠诚极低有概率离去」的判定 —— 连败才会把人逼走。 */
     var gameHours = ts / 3600;                      // 本 tick 折合的游戏小时
+    /* v161.10：城外建造物经济（产出/维护）与主时钟同源；离线 simulateBulk 也走 tickOnce */
+    try { if (GAME.place && GAME.place.tick) GAME.place.tick(gameHours); } catch (ePlEcon) { }
     /* v89.131（老板「体力精力应随现实时间百分比回复，24h 回满」）：
        回复与倍速解耦 —— 每小时回"上限的 1/24"，1 现实秒 = 上限/86400。
        实现是**直接写字段**（不走 staNow/setStaNow —— 它们带 round，读改写会抹零头）。 */

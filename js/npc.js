@@ -307,6 +307,8 @@ import './core.js';
       var tint = [0x8a6f4d, 0x5f7a6a, 0x7d5a5a, 0x4f5f7d].map(npcMat);
       for (var i = 0; i < N.list.length; i++) {
         var np = N.list[i], grp = new THREE.Group();
+        /* 2026-12-06（老板「1m = 调整后的 5m」）：NPC 与主角同一把尺，读 DATA.HUMAN_SCALE=0.2；只缩模型，不改位置/交互 */
+        grp.scale.setScalar((G.DATA && G.DATA.HUMAN_SCALE) || 1);
         var body = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.60, 0.20), tint[np.tint % tint.length]);
         body.position.y = 0.72;
         grp.add(body);

@@ -1,0 +1,12 @@
+'use strict';
+const { chromium } = require('playwright-core');
+const EXE='C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await chromium.launch({executablePath:EXE,headless:true,args:['--allow-file-access-from-files']});
+ const ctx=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ const p=await ctx.newPage();const errs=[];p.on('pageerror',e=>errs.push(String(e.message).slice(0,250)));
+ await p.goto('file:///E:/Deepseekdb/.workbuddy/tools/proto/city-slots.html');await sleep(1300);
+ await p.evaluate(()=>document.getElementById('b-audio').click());await sleep(500);
+ const state=await p.evaluate(()=>({txt:document.getElementById('b-audio').textContent,on:document.getElementById('b-audio').classList.contains('on'),dpr:window.devicePixelRatio,inner:innerWidth}));
+ await p.screenshot({path:'E:/Deepseekdb/.workbuddy/shots/city-mobile-audio.png'});
+ console.log(JSON.stringify({errs,state},null,1));await b.close();})();

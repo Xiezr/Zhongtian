@@ -63,14 +63,9 @@ import './ui.js';
      * ============================================================ */
     return '<div class="ui-page city-pure">' +
       '<div class="city-iso" style="' + ui.zoomStyle() + '">' + board + '</div>' +
-      /* v140（老板：「如何将城内外转成 3D」）：2D 棋盘旁边给一个 3D 俯瞰入口。
-         不是替换 —— 2D 那套是数值与建造的操作面，3D 是"看看我这城长什么样"。
-         两套读**同一份 city 数据**，所以点不点它都不影响存档与测试。 */
-      '<div style="position:absolute;right:12px;bottom:12px;z-index:6;">'
-      + '<span data-action="city-3d" style="display:inline-block;padding:6px 13px;'
-      + 'border:1px solid var(--gold-light);border-radius:5px;background:rgba(18,20,26,.92);'
-      + 'color:var(--gold-light);font-size:var(--fs-cap);cursor:pointer;"'
-      + ' title="按当前城的格子与建筑，现搭一个 3D 俯瞰">🏙 用 3D 看一眼</span></div>' +
+      /* 2026-12-05（老板）：退役城内「用 3D 看一眼」与独立 scene3d 城内 3D 架构，
+         全面采用地图实体 3D（map3d 城市/街区，地图页「走进街区」）。
+         这里不再给任何 3D 入口；2D 棋盘继续作为数值与建造操作面。 */
       '</div>';
   };
   /* 注意：GAME.extUsed(city) 已由 domain.js 提供（v14 按城市独立），此处不再重复定义 */
@@ -470,7 +465,7 @@ import './ui.js';
     var main = city.cells[idxs[0]];
     var lvl = (main.build && main.build.lvl) || 1;
     var b = DATA.BUILDINGS.guanfu;
-    var isMax = b && main.build && main.build.lvl >= GAME.buildCapOf(city, 'guanfu');
+    var isMax = b && main.build && main.build.lvl >= GAME.buildCapOf(city, 'guanfu', main.build);
     var pending = idxs.some(function (i) { return !!city.cells[i].pending; });
     var pr = pending ? GAME.buildProgress('city', idxs[0]) : null;
 
@@ -1116,11 +1111,7 @@ import './ui.js';
            上排＝操作三键，下排＝关闭。 */
         '<div class="bldg-bottom">' +
           '<div class="bldg-acts">' +
-          /* v147/v149：升级前先看下一级 —— 用**小眼睛**浮在操作区右上角，
-             不占三键的位置（实机自检：四个大键会把"升级"挤出主视线）。 */
-          '<span class="bldg-eye" data-action="bld-preview" data-build="' + b.id +
-            '" data-lvl="' + (cell.build.lvl + 1) + '" title="进 3D 看一眼 Lv' + (cell.build.lvl + 1) + ' 的样子（不占格、不扣费）">👁 Lv' +
-            (cell.build.lvl + 1) + '</span>' +
+          /* 2026-12-05：旧「进 3D 看一眼」预览键退役（全面采用地图实体 3D）。 */
           (upCost
             ? '<button class="btn gold bldg-act" data-action="confirm-upgrade" data-idx="' + idx + '"' +
                 ' title="' + U.escape(ui.buildCostTip(upCost)) + '">升级' +
@@ -1172,15 +1163,11 @@ import './ui.js';
           lockMsg = preTxt; tip += '｜' + preTxt;
         }
         var ic = GAME.icons.forBuilding(bid) || b.icon;
-        /* v147（D 期）：**先看看** —— 建造前先进 3D 预览（不占格、不扣费）。
-           ⚠️ 卡片自身带 data-action（整卡点击 = 建造），里面的小按钮必须
-              `event.stopPropagation` 才能不触发外层（见 main.js 的 bld-preview case）。 */
+        /* 2026-12-05：旧「先看看」3D 预览小眼睛退役（全面采用地图实体 3D）。 */
         return '<div class="troop-card bldg-pick' + afford + '" data-action="confirm-build" data-idx="' + idx +
           '" data-build="' + bid + '" style="cursor:pointer;" title="' + U.escape(tip) + '">' +
           '<div class="ticon">' + ic + '</div><div class="tname">' + b.name + '</div>' +
           (lockMsg ? '<div class="tstat" style="color:var(--red-light);">' + lockMsg + '</div>' : '') +
-          '<span class="bld-eye" data-action="bld-preview" data-build="' + bid +
-            '" title="进 3D 看一眼它建成后的样子（不占格、不扣费）">👁</span>' +
           '</div>';
       });
       /* v2026-10-31（老板）：预留地块点开分两层 ——
@@ -1192,15 +1179,25 @@ import './ui.js';
         : !!(_fixedBid && _fixedBid !== 'minfang' && DATA.BUILDINGS[_fixedBid]);
       var _reco = _isReserve && mode !== 'all';
       var _show = all;
+      var _canNow = all.filter(function (h) { return h.indexOf('bldg-pick disabled') < 0; }).length;
       if (_reco) {
         var _r = all.filter(function (h) { return h.indexOf('data-build="' + _fixedBid + '"') >= 0; });
-        if (_r.length) _show = _r; else _reco = false;   /* 兜底：找不到推荐卡就退回全部 */
+        var _recCard = _r.length ? _r[0] : null;
+        /* v160.8（老板「空地只推荐锁定建筑」）：第一层不再只给推荐位。
+           推荐建筑先列；**现在能建的**也一起列出来 —— 推荐位锁着时，
+           玩家至少能看到“现在能建什么”，而不是对着一颗不能按的卡。 */
+        var _buildable = all.filter(function (h) {
+          return h !== _recCard && h.indexOf('bldg-pick disabled') < 0;
+        });
+        _show = (_recCard ? [_recCard] : []).concat(_buildable);
+        if (!_show.length) { _reco = false; _show = all; }   /* 兜底：没有推荐卡就退回全部 */
       }
       var pgB = ui.modalPage('buildpick', _show, 9, function () { ui.openBuildModal(idx, null, _reco ? 'reco' : 'all'); });
       var _title, _sub, _footExtra = '';
       if (_reco) {
-        _title = '🏗️ 本格推荐建造：' + (DATA.BUILDINGS[_fixedBid] ? DATA.BUILDINGS[_fixedBid].name : _fixedBid);
-        _sub = '规划给本格的建筑　·　第 ' + pgB.page + '/' + pgB.maxPage + ' 页';
+        _title = '🏗️ 本格推荐 + 现在可建';
+        _sub = '推荐：' + (DATA.BUILDINGS[_fixedBid] ? DATA.BUILDINGS[_fixedBid].name : _fixedBid)
+          + '　·　现在能建 ' + _canNow + ' 种　·　第 ' + pgB.page + '/' + pgB.maxPage + ' 页';
         _footExtra = '<button class="btn" data-action="build-other" data-idx="' + idx + '">其他建筑 ▾</button>';
       } else {
         _title = '🏗️ 选择要建造的建筑';

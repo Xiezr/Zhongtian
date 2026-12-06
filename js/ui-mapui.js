@@ -250,17 +250,11 @@ import './ui.js';
       foot: '<div class="m-foot">' +
         (isOwn
           ? '<button class="btn gold" data-action="city-enter" data-city="' + city.id + '">进入城市</button>' +
-            /* v142：地图上的城面板直接进 3D 街区（省掉"先进 2D、再点右下角 3D"两步）。
-               v60 老板说过「不要一点击地图就直接进入城市」，所以入口仍在面板里 ——
-               新按钮只是把"进入"这条路的终点从 2D 棋盘换成了街上。 */
-            '<button class="btn" data-action="city-enter-3d" data-city="' + city.id + '"' +
-              ' title="' + U.escape('直接进 3D 街区：走街串巷，走到建筑旁按 E 进屋（建造/升级仍在城市页那套面板）')
-              + '">🏙 进城逛逛（3D）</button>' +
-            /* v158.2（P2 大世界）：同一坐标系的街区入口 —— 不切场景、不读盘。
-               与上面的 city-enter-3d（旧 scene3d 独立 renderer）并存，互不改写。 */
+            /* 2026-12-05（老板）：旧 scene3d 城内 3D（city-enter-3d）退役，
+               全面采用地图实体 3D —— 同一坐标系的街区是城市 3D 的唯一入口。 */
             '<button class="btn" data-action="district-enter" data-city="' + city.id + '"' +
-              ' title="' + U.escape('走进这座城的街道（无读盘；按 Q 或右下角按钮回星球）')
-              + '">🚶 走进街区</button>' +
+              ' title="' + U.escape('走进这座城的街道（3D · 无读盘；按 Q 或右下角按钮回星球）')
+              + '">🏙 走进城区（3D）</button>' +
             '<button class="btn" data-action="city-dispatch-exp" data-city="' + city.id + '"' +
               ' title="' + U.escape('派遣：把兵力 / 英雄调往本城 —— 在出征界面选主将 + 兵种，抵达即入城（不带货也可发）')
               + '">🛡️ 派遣</button>' +
@@ -542,6 +536,19 @@ import './ui.js';
      * ============================================================ */
     var _ownF193 = GAME.fortOwnAt ? GAME.fortOwnAt(ci) : null;
     if (_ownF193) { ui.openOutpostPanel(_ownF193); return; }
+
+    /* 2026-12-05：**内陆水系避水** —— 河/湖格只显示水域说明，
+       不给占领 / 建造 / 出兵 / 驻军。城市格（tile.type==='city'）优先走原面板。 */
+    var _w05 = (GAME.sphere && GAME.sphere.waterAt) ? GAME.sphere.waterAt(ci) : null;
+    if (_w05 && tile.type !== 'city') {
+      var _wName05 = (_w05.kind === 'river') ? '河流' : '湖泊';
+      ui.openModal('<div class="gold-heading">💧 ' + _wName05 + '（内陆水域）</div>' +
+        '<div class="panel-body" style="text-align:center;color:var(--text-dim);line-height:1.9;">' +
+        '这是独立于海面的内陆水系 —— <b>不可占领、不可建造、不可驻军</b>。<br>' +
+        '沿河/湖行军与放置请在 3D 地图上查看水面。</div>' +
+        '<div class="panel-foot"><button class="btn" data-action="close-modal">关闭</button></div>');
+      return;
+    }
     /* ⛔ v90.80：就近探察（奇遇点位现形）随奇遇系统退役。 */
     var lv = (GAME.map._wildLvOverride != null) ? GAME.map._wildLvOverride
       : (GAME.map.wildLevelNow ? GAME.map.wildLevelNow(ci) : GAME.map.wildLevel(ci));
@@ -1485,14 +1492,17 @@ import './ui.js';
     if (!el) {
       el = document.createElement('div');
       el.id = 'ship-chip';
-      el.style.cssText = 'position:absolute;left:50%;bottom:96px;transform:translateX(-50%);'
-        + 'z-index:1898;pointer-events:none;display:none;white-space:nowrap;'
+      el.style.cssText = 'position:absolute;left:50%;bottom:136px;transform:translateX(-50%);'
+        + 'z-index:1905;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(10,16,24,.78);color:#cfe6f5;'
         + 'border:1px solid rgba(140,200,255,.3);border-radius:14px;'
         + 'padding:4px 14px;font-size:13px;';
       var root = (ui.layerRoot && ui.layerRoot()) || document.body;
       try { root.appendChild(el); } catch (e0) { return null; }
     }
+    /* v161.55：飞行器距离不再用底部文字 chip，改标尺上的飞行器图标。 */
+    if (el) el.style.display = 'none';
+    return el;
     if (ui.view !== 'map' || !info || !info.exists || info.active) {
       el.style.display = 'none';
       return el;
@@ -1501,9 +1511,10 @@ import './ui.js';
     var inRange = (info.arc <= br);
     var txt = info.line >= 1000
       ? (info.line / 1000).toFixed(1) + ' km' : Math.round(info.line) + ' m';
+    var _dir = info.dir8 ? (info.dir8 + ' ') : '';
     el.style.display = 'block';
     el.style.borderColor = inRange ? 'rgba(120,255,170,.5)' : 'rgba(140,200,255,.3)';
-    el.innerHTML = '飞行器 · <span style="color:' + (inRange ? '#8dffb0' : '#9fe8ff') + ';">'
+    el.innerHTML = '飞行器 · ' + _dir + '<span style="color:' + (inRange ? '#8dffb0' : '#9fe8ff') + ';">'
       + txt + '</span>' + (inRange ? ' · 按 F 登机' : ' · 走近 ' + br + 'm 可登机');
     return el;
   };
@@ -1607,10 +1618,15 @@ import './ui.js';
     var _leftBound = r.x + (mmW > 0 ? mmW + 10 : 24);
     var _rightBound = r.x + r.w;
     var _rw = Math.max(160, Math.round(_rightBound - _leftBound));
+    /* v161.36：老板要求标尺长度 = 画面 1/2、居中；刻度仍按这段排。 */
+    var _rwHalf = Math.max(160, Math.round(r.w * 0.5));
+    _leftBound = r.x + Math.round((r.w - _rwHalf) / 2);
+    _rightBound = _leftBound + _rwHalf;
+    _rw = _rwHalf;
     var _rx = Math.round(_leftBound);
     el.style.cssText = 'position:absolute;pointer-events:none;display:block;'
       + 'left:' + _rx + 'px;top:' + r.y + 'px;'
-      + 'width:' + _rw + 'px;height:26px;z-index:1900;'
+      + 'width:' + _rw + 'px;height:22px;z-index:1900;'
       + 'background:linear-gradient(to bottom,rgba(8,14,22,.52),rgba(8,14,22,.14) 70%,rgba(8,14,22,0));'
       + 'border-top:1px solid rgba(150,205,245,.55);'
       + 'box-shadow:0 1px 0 rgba(0,0,0,.25);';
@@ -1618,7 +1634,47 @@ import './ui.js';
     var pct = ui._altPctOf(agl);
     var mx = ui._altScaleOf(agl);
     var _rd = ui._altReadOf(agl);
-    var sig = Math.round(pct * 400) + ':' + mx + ':' + w + ':' + _rd.mode + ':' + _rd.num;
+    /* v161.41：标尺方向标记 —— 重要地点/玩家三色信标按相对方位落点。 */
+    var _rmk = '';
+    try {
+      var _M = GAME.map3d, _self = null;
+      if (_M && _M._fly && _M._fly.active && _M._fly.pos) {
+        var _lv = Math.hypot(_M._fly.pos[0], _M._fly.pos[1], _M._fly.pos[2]) || 1;
+        _self = [_M._fly.pos[0] / _lv, _M._fly.pos[1] / _lv, _M._fly.pos[2] / _lv];
+      } else if (_M && _M.playerPose) {
+        var _pp = _M.playerPose(); if (_pp && _pp.dir) _self = _pp.dir;
+      }
+      if (_self && GAME.minimap && GAME.minimap.build) {
+        var _cam = _M && _M._cam;
+        var _fw = (_cam && _cam.quaternion) ? new THREE.Vector3(0, 0, -1).applyQuaternion(_cam.quaternion) : null;
+        var _bs = GAME.minimap.basisOf(_self);
+        var _hd = 0;
+        if (_fw) { _fw.addScaledVector(new THREE.Vector3(_self[0], _self[1], _self[2]), -_fw.dot(new THREE.Vector3(_self[0], _self[1], _self[2]))); _hd = Math.atan2(_fw.dot(new THREE.Vector3(_bs.east[0], _bs.east[1], _bs.east[2])), _fw.dot(new THREE.Vector3(_bs.north[0], _bs.north[1], _bs.north[2]))) * 180 / Math.PI; }
+        var _md = GAME.minimap.build({ mode: (_M && _M._fly && _M._fly.active) ? 'fly' : 'walk', selfDir: _self, heading: _hd, R: _M.R || 300, alt: (_M && _M._fly && _M._fly.agl) || 0 });
+        var _bl = _md.blips || [];
+        for (var _bi = 0; _bi < _bl.length; _bi++) {
+          var _b = _bl[_bi];
+          if (!_b || ['ownCity','foeCity','wonder','quest','beacon'].indexOf(_b.kind) < 0) continue;
+          var _x = Math.max(2, Math.min(98, 50 + (_b.rel / 180) * 50));
+          var _col = _b.color || ((_md.icons && _md.icons[_b.kind] && _md.icons[_b.kind].color) || '#9fe8ff');
+          var _nm = _b.label || _b.kind;
+          _rmk += '<i title="' + U.escape(_nm) + ' · ' + Math.round(_b.dist || 0) + 'm" style="position:absolute;left:' + _x + '%;top:0;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:8px solid ' + _col + ';transform:translateX(-50%);"></i>';
+        }
+        /* v161.55：飞行器小图标也上标尺；不再用底部文字。 */
+        try {
+          var _shf = _M._fly;
+          if (_shf && _shf.pos) {
+            var _sl = Math.hypot(_shf.pos[0], _shf.pos[1], _shf.pos[2]) || 1;
+            var _sd = [_shf.pos[0] / _sl, _shf.pos[1] / _sl, _shf.pos[2] / _sl];
+            var _sp = GAME.minimap.polarOf(_self, GAME.minimap.basisOf(_self), _sd, _M.R || 300);
+            var _srel = GAME.minimap.relOf(_sp.bearing, _hd);
+            var _sx = Math.max(2, Math.min(98, 50 + (_srel / 180) * 50));
+            _rmk += '<i title="飞行器 · ' + Math.round(_sp.dist || 0) + 'm" style="position:absolute;left:' + _sx + '%;top:0;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:9px solid #8fe3ff;transform:translateX(-50%);"></i>';
+          }
+        } catch (eShipMk) { }
+      }
+    } catch (eRmk) { }
+    var sig = Math.round(pct * 400) + ':' + mx + ':' + w + ':' + _rd.mode + ':' + _rd.num + ':' + _rmk;
     if (el._sig === sig) return el;
     el._sig = sig;
     /* 刻度：11 条等距竖线，两端（0% / 100%）就落在**左右边界**上。
@@ -1629,13 +1685,13 @@ import './ui.js';
       var x = (i / 10) * 100;
       var big = (i % 5 === 0);
       var mid = (i % 2 === 0);
-      ticks += '<i style="position:absolute;left:' + x + '%;bottom:0;width:1px;'
+      ticks += '<i style="position:absolute;left:' + x + '%;top:0;width:1px;'
         + 'height:' + (big ? 11 : (mid ? 7 : 5)) + 'px;background:rgba(170,215,250,'
         + (big ? '.95' : '.55') + ');"></i>';
       if (big) {
         var _tx = (i === 0) ? 'transform:none;'
           : ((i === 10) ? 'transform:translateX(-100%);' : 'transform:translateX(-50%);');
-        ticks += '<b style="position:absolute;left:' + x + '%;top:1px;' + _tx
+        ticks += '<b style="position:absolute;left:' + x + '%;top:12px;' + _tx
           + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
           + ui._fmtLen(ui._altTickVal(i)) + '</b>';
@@ -1644,15 +1700,14 @@ import './ui.js';
     /* 游标：一条竖线 + 数值气泡（贴在刻度条下沿，不遮挡画面中央） */
     var cur = '<i style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;top:0;bottom:0;'
       + 'width:2px;background:#7fe3ff;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
-      + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;bottom:2px;'
+      + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;top:13px;'
       + 'transform:translateX(-50%);padding:0 4px;border-radius:3px;'
       + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:9px;font-weight:700;'
       + 'white-space:nowrap;">' + _rd.num + _rd.unit + '</b>';
     /* 一条实底线 + 挂在它上面的刻度 —— 这样才像"尺"，而不是一排飘着的小短线 */
     el.innerHTML = '<div style="position:absolute;inset:0;">'
+      + _rmk
       + ticks
-      + '<i style="position:absolute;left:0;right:0;bottom:0;height:1px;'
-      + 'background:rgba(160,210,245,.55);"></i>'
       + cur + '</div>';
     return el;
   };
@@ -1928,16 +1983,11 @@ import './ui.js';
       return el;
     }
     el.style.cssText = 'position:absolute;z-index:' + (_big ? 1904 : 1902) + ';pointer-events:none;'
-      + 'display:block;width:' + _S + 'px;box-sizing:content-box;'
+      + 'display:block;width:' + _S + 'px;height:' + _S + 'px;box-sizing:content-box;'
       + (_big
         ? ('left:' + ((_r ? _r.x + _r.w / 2 : 640) - _S / 2) + 'px;'
-          + 'top:' + ((_r ? _r.y + _r.h / 2 : 400) - _S / 2) + 'px;'
-          + 'background:rgba(8,14,22,.9);border:1px solid rgba(90,160,220,.55);'
-          + 'border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.65);padding:8px;')
-        : ('left:' + (_r ? _r.x : 10) + 'px;top:' + (_r ? _r.y : 52) + 'px;'
-          + 'background:rgba(10,16,24,.84);border:1px solid rgba(90,160,220,.45);'
-          + 'border-width:0 1px 1px 0;border-radius:0 0 14px 0;'
-          + 'box-shadow:0 6px 18px rgba(0,0,0,.5);padding:6px;'));
+          + 'top:' + ((_r ? _r.y + _r.h / 2 : 400) - _S / 2) + 'px;')
+        : ('left:' + (_r ? _r.x : 10) + 'px;top:' + (_r ? _r.y : 52) + 'px;'));
     var R = 74, C = 84;                       /* 半径 / 圆心（含 padding 的画布 168） */
     var mode = data.mode || 'walk';
     var blips = data.blips || [];
@@ -1972,6 +2022,14 @@ import './ui.js';
         return '<path d="M' + x.toFixed(1) + ' ' + (y - sz * 1.25).toFixed(1)
           + ' L' + (x + sz).toFixed(1) + ' ' + (y + sz).toFixed(1)
           + ' L' + (x - sz).toFixed(1) + ' ' + (y + sz).toFixed(1)
+          + ' Z" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
+      }
+      if (ic.shape === 'arrow') {
+        /* v160.8：行军箭头（上=前方）；颜色区分于任务点的金三角 */
+        return '<path d="M' + x.toFixed(1) + ' ' + (y - sz * 1.3).toFixed(1)
+          + ' L' + (x + sz * 0.85).toFixed(1) + ' ' + (y + sz * 0.85).toFixed(1)
+          + ' L' + x.toFixed(1) + ' ' + (y + sz * 0.25).toFixed(1)
+          + ' L' + (x - sz * 0.85).toFixed(1) + ' ' + (y + sz * 0.85).toFixed(1)
           + ' Z" fill="' + c + '" stroke="rgba(0,0,0,.55)" stroke-width=".7"/>';
       }
       if (ic.shape === 'diamond') {
@@ -2052,13 +2110,8 @@ import './ui.js';
     /* 顶部"前"标记 */
     svg += '<text x="84" y="15" text-anchor="middle" font-size="9" fill="rgba(143,216,255,.8)" '
       + 'font-weight="700">前</text>';
-    /* 距离环标注（量程 / 2/3）—— 没有数字的"外圈"没有尺度感 */
-    if (data.range) {
-      svg += '<text x="' + (84 + R * 0.67 * 0.72).toFixed(1) + '" y="' + (84 - R * 0.67 + 8).toFixed(1)
-        + '" font-size="7" fill="rgba(150,200,235,.55)">' + Math.round(data.range * 0.67) + 'm</text>';
-      svg += '<text x="' + (84 + R * 0.95 * 0.62).toFixed(1) + '" y="' + (84 - R * 0.95 + 8).toFixed(1)
-        + '" font-size="7" fill="rgba(150,200,235,.55)">' + Math.round(data.range) + 'm</text>';
-    }
+    /* 距离环标注退役（2026-12-05 老板：只留圆盘，不要读数）。
+       环仍在，但不再写"量程 2/3 / 满量程"数字。 */
 
     if (mode === 'space') {
       /* 太空：星球盘（大小随高度收缩）+ 中心飞船 */
@@ -2101,9 +2154,12 @@ import './ui.js';
       svg += shapeOf('self', 84, 58, 4.4, '#ffe9a8');
     } else {
       /* 地面：blips 按 rel 摆（上=前），超出量程的贴边并画成小三角 */
+      var _lUsed = [];   /* 已占用的标签矩形（viewBox 168 坐标）—— 贪婪避让 */
       for (var b = 0; b < blips.length; b++) {
         var bp = blips[b];
-        var kk = Math.max(0, Math.min(1, bp.dist / (data.range || 140)));
+        var kk = (GAME.minimap && GAME.minimap.radialFrac)
+          ? GAME.minimap.radialFrac(bp.dist, data.range || 140)
+          : Math.max(0, Math.min(1, bp.dist / (data.range || 140)));
         /* v158.72：贴身目标至少离圆心 8px，否则被中心 chevron 整个盖住
            （实机 v15872-C：飞船停在 14m，图上一点都看不见）。 */
         var rad = Math.max(8, kk * R * 0.92);
@@ -2111,10 +2167,45 @@ import './ui.js';
         var bx = 84 + Math.sin(ar) * rad, by = 84 - Math.cos(ar) * rad;
         var edge = kk > 0.985;
         svg += shapeOf(bp.kind, bx, by, edge ? 2.2 : 3.2);
-        /* v158.74（第 7 条）：合并过的簇标 ×N —— 否则玩家只会看到"点少了"，不知道原因 */
-        if (bp.count > 1) {
-          svg += '<text x="' + (bx + 4.5).toFixed(1) + '" y="' + (by - 3).toFixed(1)
-            + '" font-size="7.5" font-weight="700" fill="#dfefff">×' + bp.count + '</text>';
+        /* 2026-12-06（老板「直接显示上边每个点是什么」）：点旁直接标名称/类型。
+           城用城名，村社/营地/奇观/资源/任务等用 ICONS 的 label；合并簇带 ×N。
+           贴边（超出量程）的点补距离，避免误以为"走到边上就有东西"。
+           小字 + 黑描边 + 贪婪避让，压在暗盘上仍可读。 */
+        var _lb = bp.label || (icons[bp.kind] && icons[bp.kind].label) || '';
+        var _PT = { forest: '林场', farm: '农场', quarry: '采石场', mine: '矿场', oil: '油井', fishery: '渔场' };
+        if (bp.kind === 'plant' && _PT[_lb]) _lb = _PT[_lb];
+        if (bp.count > 1) _lb = (_lb || '') + ' ×' + bp.count;
+        if (edge) _lb += ' ' + Math.round(bp.dist) + 'm';
+        if (_lb) {
+          if (_lb.length > 11) _lb = _lb.slice(0, 11);
+          var _lw = Math.min(52, _lb.length * 3.3 + 2), _lh = 5.6;
+          var _cands = [
+            [bx + 4.6, by - 3.4, 'start'], [bx + 4.6, by + 6.0, 'start'],
+            [bx - 4.6, by - 3.4, 'end'], [bx - 4.6, by + 6.0, 'end'],
+            [bx + 4.6, by - 9.5, 'start'], [bx + 4.6, by + 12.0, 'start'],
+            [bx - 4.6, by - 9.5, 'end'], [bx - 4.6, by + 12.0, 'end']
+          ];
+          var _pick = null;
+          for (var _ci2 = 0; _ci2 < _cands.length; _ci2++) {
+            var _c = _cands[_ci2];
+            var _x0 = (_c[2] === 'start') ? _c[0] : _c[0] - _lw;
+            var _y0 = _c[1] - 5.0;
+            var _x1 = _x0 + _lw, _y1 = _y0 + _lh;
+            if (_x0 < 2 || _x1 > 166 || _y0 < 2 || _y1 > 166) continue;
+            var _hit = false;
+            for (var _ui = 0; _ui < _lUsed.length; _ui++) {
+              var _u = _lUsed[_ui];
+              if (_x0 < _u[2] && _x1 > _u[0] && _y0 < _u[3] && _y1 > _u[1]) { _hit = true; break; }
+            }
+            if (!_hit) { _pick = { x: _c[0], y: _c[1], a: _c[2], x0: _x0, y0: _y0, x1: _x1, y1: _y1 }; break; }
+          }
+          if (_pick) {
+            _lUsed.push([_pick.x0, _pick.y0, _pick.x1, _pick.y1]);
+            svg += '<text x="' + _pick.x.toFixed(1) + '" y="' + _pick.y.toFixed(1)
+              + '" text-anchor="' + _pick.a + '" font-size="6.2" font-weight="700" fill="#eaf6ff" '
+              + 'stroke="rgba(0,0,0,.8)" stroke-width="1.7" stroke-linejoin="round" paint-order="stroke">'
+              + U.escape(_lb) + '</text>';
+          }
         }
       }
       /* 中心：自己（chevron 朝上=前方） */
@@ -2123,34 +2214,9 @@ import './ui.js';
     }
     svg += '</svg>';
 
-    var ro = data.readout || {};
-    var line1, line2;
-    /* v158.92：与飞行 HUD 同一口径 —— 去图标、去「球心」（调试量，不改变决策）。
-       小地图底下只留一行：速度 + 离地。 */
-    if (mode === 'space' || mode === 'fly') {
-      line1 = Math.round(ro.spd || 0) + ' m/s';
-      /* v159.1：与飞行仪表/顶部刻度**同一口径**（出圈即"距球心"） */
-      line2 = ui._altMiniLine(ro.range, ro.alt);
-    } else {
-      line1 = '步行 · ' + Math.round(ro.spd || 0) + ' m/s';
-      /* v160.2：步行也要有"旁边有什么"—— 取最近的那个 blip，报类型 + 距离 */
-      var _nb = null;
-      for (var _bi2 = 0; _bi2 < blips.length; _bi2++) {
-        /* 站在目标格上时 dist≈0 —— 报"资源建筑 0m"没意义，跳过贴身的 */
-        if (!isFinite(blips[_bi2].dist) || blips[_bi2].dist < 3) continue;
-        if (!_nb || blips[_bi2].dist < _nb.dist) _nb = blips[_bi2];
-      }
-      line2 = _nb ? ((icons[_nb.kind] && icons[_nb.kind].label) || '目标') + ' ' + Math.round(_nb.dist) + ' m' : '';
-    }
-    el.innerHTML = (_big
-      ? ('<div style="font-size:13px;font-weight:800;color:#9fe8ff;padding:2px 6px 4px;">'
-        + '🗺 星球图 · 量程 ' + Math.round(data.range || 0) + ' m'
-        + '<span style="float:right;font-weight:600;opacity:.7;font-size:11px;">M 关闭</span></div>')
-      : '') + svg
-      + '<div style="margin-top:2px;font-size:11px;font-weight:700;color:#9fe8ff;text-align:center;">'
-      + U.escape(line1) + '</div>'
-      + '<div style="font-size:10px;opacity:.72;color:#cfe9ff;text-align:center;">'
-      + U.escape(line2) + '</div>';
+    /* 2026-12-05（老板）：去掉速度/距离读数与外框 —— 只留圆盘。
+       readout 数据仍由 minimap 层算好（飞行 HUD 等其它地方可能用），这里只不渲染。 */
+    el.innerHTML = svg;
     el.style.display = 'block';
     return el;
   };
@@ -2330,7 +2396,7 @@ import './ui.js';
           /* v158.92：太空区那行（含"高度上限 3600m"）删除 —— 常量和分区名
              不改变任何操作决策。只保留"导航中"这种**正在发生**的状态。 */
           return (f.goto
-            ? '<div style="margin-top:3px;color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + ' m</div>'
+            ? '<div style="margin-top:3px;color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + ' m' + (f.etaSec != null ? ' · 约 ' + (f.etaSec < 60 ? Math.ceil(f.etaSec) + 's' : (f.etaSec / 60).toFixed(1) + 'min') : '') + '</div>'
             : '') + _flLine0();
         }
         function _flLine0() { return ''; }
@@ -2352,7 +2418,7 @@ import './ui.js';
            已经有离地读数），不是系统心里的目标值。只保留两件**正在发生**的事：
            禁飞区抬升（解释为什么压不下去）、导航中（目的地与剩余距离）。 */
         return (f.goto
-          ? '<div style="margin-top:3px;color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + ' m</div>'
+          ? '<div style="margin-top:3px;color:#ffd479;">导航中 ' + Math.round(f.gotoDist || 0) + ' m' + (f.etaSec != null ? ' · 约 ' + (f.etaSec < 60 ? Math.ceil(f.etaSec) + 's' : (f.etaSec / 60).toFixed(1) + 'min') : '') + '</div>'
           : '') + _flLine + _camLine + _cap + _lock;
       })()
       /* ============================================================
@@ -2427,7 +2493,8 @@ import './ui.js';
       return el;
     }
     el.innerHTML = '<span style="display:inline-block;background:var(--gold,#c9a44c);color:#1a1206;'
-      + 'border-radius:4px;padding:1px 7px;margin-right:8px;font-size:13px;">E</span>'
+      + 'border-radius:4px;padding:1px 7px;margin-right:8px;font-size:13px;">'
+      + U.escape(String(hit.key || 'E')) + '</span>'
       + U.escape(String(hit.verb || '查看') + String(hit.name || '目标'));
     el.setAttribute('data-ci', String(hit.ci));
     el.setAttribute('data-kind', String(hit.kind || ''));

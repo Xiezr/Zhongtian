@@ -522,13 +522,10 @@ ui.openDuel = function (fid, moveId) {
     var h = '<div class="gold-heading">🏘 ' + U.escape(w.name) + '　<span style="font-size:var(--fs-cap);color:var(--text-dim);">' + U.escape(w.tierName) + '</span></div>';
     h += '<div class="panel-body">';
 
-    if (rec.dead) {
-      h += '<div class="q-empty">'
-        + (rec.dead === 'fled'
-          ? '空了。他们把能带的都带走了，门框上还留着挂过东西的印子。'
-          : '没人了。屋顶塌了一半，风从里面穿过去。')
-        + '</div>';
-    } else {
+    /* v161.43：荒废/空村不再弹‘屋顶塌了’这种文案，直接不开面板。 */
+    if (rec.dead) { ui.toast('这里已经荒废，没有人了'); return; }
+    {
+
       var moodText = rec.mood >= 60 ? '他们认得你的旗子，会点头' : rec.mood >= 30 ? '他们不冷不热地看着你' : '他们把孩子往身后藏';
       h += '<div class="exp-info exp-info-l">' + U.numText(Math.round(rec.pop), 0) + ' 人住在这里。' + moodText + '。</div>';
       if (rec.guardAt > 0) {

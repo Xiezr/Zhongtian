@@ -43,7 +43,10 @@
        新登记两类世界元素 —— 各占一个形状/颜色，不与上面撞车：
        资源建筑（我方产地）= 菱形青绿；任务点 = 金色三角（"去做点事"）。 */
     plant:   { shape: 'diamond', color: '#7fe3c0', label: '资源建筑' },
-    quest:   { shape: 'triangle', color: '#ffe08a', label: '任务点' }
+    quest:   { shape: 'triangle', color: '#ffe08a', label: '任务点' },
+    /* v160.8（增量）：行军中的队伍 —— 用橙色箭头，和“任务点”的金三角分开。 */
+    march:   { shape: 'arrow', color: '#ffb86b', label: '行军' },
+    beacon:  { shape: 'triangle', color: '#ff6b6b', label: '信标' }
   };
 
   /* 显示半径（米）：**自适应** —— 取"最近的重要地点 × 1.7"，再夹在上下限里。
@@ -55,8 +58,20 @@
      而出生点旁边就有城（3m）和产地（十几米）→ 量程被压到 120m，
      整张图上所有点挤在中心 20px 内、外面一大片空 —— 读起来"什么都没有"。
      抬高下限后点散开，才看得出"谁在左、谁在前"。 */
-  MM.RANGE_MIN = { walk: 260, fly: 300 };
-  MM.RANGE_MAX = { walk: 1600, fly: 3200 };
+  /* 2026-12-06（老板「再增大比例尺，让地图版面都有内容」）：下限抬到 500/800，
+     上限 5000/8000 —— 出生点周围的城/村/产地都能进盘，而不是只占中心两圈。 */
+  MM.RANGE_MIN = { walk: 500, fly: 800 };
+  MM.RANGE_MAX = { walk: 5000, fly: 8000 };
+  /* 2026-12-05（老板「比例尺太大，全挤在中心一点，没有区分度」）：
+     径向改为**对数刻度** —— 近处 3/10/30m 拉开，远处 1km+ 压缩。
+     d0=8m：贴身与近景的差异被放大，同时不丢远处目标。 */
+  MM.RADIAL_D0 = 8;
+  MM.radialFrac = function (dist, range) {
+    var d = Math.max(0, +dist || 0);
+    var R0 = Math.max(1, +range || 140);
+    var k = Math.log(1 + d / MM.RADIAL_D0) / Math.log(1 + R0 / MM.RADIAL_D0);
+    return Math.max(0, Math.min(1, k));
+  };
   MM.MAX_BLIPS = 28;       /* 同屏最多 28 个 —— 再多就看不清谁是谁 */
   /* ============================================================
    * v158.74（老板第 7 条「左上角地图绿点好多，根本分不清」）
@@ -71,7 +86,7 @@
    * 这样"一串绿点"会变成"3 个绿点 ×5"，信息量反而更高。
    * ============================================================ */
   MM.KIND_CAP = { ownCity: 99, foeCity: 99, wonder: 99, quest: 99,
-    village: 6, camp: 4, plant: 6, ship: 1, self: 1, planet: 99 };
+    village: 6, camp: 4, plant: 6, march: 9, ship: 1, self: 1, planet: 99 };
   MM.CLUSTER_DEG = 9;
   MM.CLUSTER_FRAC = 0.06;
   MM.BLIP_MIN_PX = 8;      /* 贴身目标也不许压在中心：至少离圆心 8px */
@@ -156,7 +171,10 @@
       var vs = (GAME.state && GAME.state.villages) || {};
       for (var k2 in vs) {
         var d2 = dirOfCi(k2);
-        if (d2) out.push({ kind: 'village', dir: d2, label: '村社', ci: +k2 });
+        if (d2) {
+          var _vr = (GAME.village && GAME.village.peek) ? GAME.village.peek(+k2) : null;
+          if (!(_vr && _vr.dead)) out.push({ kind: 'village', dir: d2, label: '村社', ci: +k2 });
+        }
       }
     } catch (e2) { }
     /* ③ 营地 */
@@ -167,6 +185,18 @@
         if (d3) out.push({ kind: 'camp', dir: d3, label: '营地', ci: +k3 });
       }
     } catch (e3) { }
+    /* ③b v161.40：玩家三色信标（红/绿/蓝）—— 小地图与标尺共用。 */
+    try {
+      var _bs = (GAME.state && GAME.state.beacons) || [];
+      for (var _bi = 0; _bi < _bs.length; _bi++) {
+        var _b = _bs[_bi];
+        if (_b && _b.dir && _b.dir.length === 3) out.push({
+          kind: 'beacon', dir: _b.dir, label: (_b.c || '') + '信标',
+          beacon: _b.c || 'red', color: ({ red: '#ff5a5a', green: '#5dff8a', blue: '#6fb4ff' })[_b.c] || '#ffd479'
+        });
+      }
+    } catch (eB) { }
+
     /* ④ 资源建筑（我方产地）：v158.74 新增 —— 玩家自己建的东西当然要能在地图上找到 */
     try {
       var RS = GAME.resource;
@@ -201,8 +231,36 @@
         }
       }
     } catch (e6) { }
+    /* ⑦ 行军中的队伍（v160.8 增量）：从出发城到目标格按进度插值。
+       小地图上能看见“我的队在哪”，而不是只有到达后的城/野地。 */
+    try {
+      var ms = (GAME.state && GAME.state.marches) || [];
+      for (var i7 = 0; i7 < ms.length; i7++) {
+        var m7 = ms[i7];
+        if (!m7) continue;
+        var c7 = GAME.cityById ? GAME.cityById(m7.cityId) : null;
+        var a7 = c7 ? dirOfCi(c7.ci) : null;
+        var b7 = dirOfCi(m7.tci);
+        if (!a7 || !b7) continue;
+        var p7 = m7.returning
+          ? 1 - Math.max(0, Math.min(1, (m7.returnElapsed || 0) / Math.max(1, m7.returnTotal || 1)))
+          : Math.max(0, Math.min(1, (m7.elapsed || 0) / Math.max(1, m7.totalTime || 1)));
+        var d7 = slerpDir(a7, b7, p7);
+        if (d7) out.push({ kind: 'march', dir: d7, label: '行军', ci: m7.tci });
+      }
+    } catch (e7) { }
     return out;
   };
+
+  /* 球面方向插值（行军位置用）；退化时取起点 */
+  function slerpDir(a, b, t) {
+    var A = MM._n(a), B = MM._n(b);
+    var d = Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2]));
+    var ang = Math.acos(d);
+    if (ang < 1e-6) return [A[0], A[1], A[2]];
+    var s = Math.sin(ang), k0 = Math.sin((1 - t) * ang) / s, k1 = Math.sin(t * ang) / s;
+    return [A[0] * k0 + B[0] * k1, A[1] * k0 + B[1] * k1, A[2] * k0 + B[2] * k1];
+  }
 
   /* ============================================================
    * 三、三种模式的构建
@@ -290,7 +348,7 @@
       var s0 = spots[i0];
       var p0 = MM.polarOf(selfDir, basis, s0.dir, R);
       raw.push({ kind: s0.kind, label: s0.label, ci: s0.ci, dist: p0.dist,
-        rel: MM.relOf(p0.bearing, heading) });
+        rel: MM.relOf(p0.bearing, heading), beacon: s0.beacon || null, color: s0.color || null });
       if (p0.dist < near) near = p0.dist;
     }
     /* ============================================================
@@ -354,7 +412,7 @@
         if (dRel <= MM.CLUSTER_DEG && dDst <= range * MM.CLUSTER_FRAC) { hit = m3; break; }
       }
       if (hit) { hit.count = (hit.count || 1) + 1; continue; }
-      merged.push({ kind: b3.kind, label: b3.label, ci: b3.ci, dist: b3.dist, rel: b3.rel, count: 1 });
+      merged.push({ kind: b3.kind, label: b3.label, ci: b3.ci, dist: b3.dist, rel: b3.rel, count: 1, beacon: b3.beacon || null, color: b3.color || null });
     }
     merged.sort(function (a, b) { return a.dist - b.dist; });
     out.blips = merged.slice(0, MM.MAX_BLIPS);

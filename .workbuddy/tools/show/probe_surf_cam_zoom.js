@@ -1,0 +1,30 @@
+'use strict';
+module.paths.unshift('C:/Users/18811/.workbuddy/binaries/node/workspace/node_modules');
+var pw = require('playwright-core');
+(async function () {
+  var b = await pw.chromium.launch({ executablePath: 'C:/Users/18811/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe', headless: true, args: ['--allow-file-access-from-files'] });
+  var p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  var errs = []; p.on('pageerror', function (e) { errs.push(String(e && (e.message || e))); });
+  await p.goto('file:///E:/Deepseekdb/index.html');
+  await p.waitForFunction('window.GAME && window.GAME.ui');
+  await p.evaluate(function () { try { localStorage.clear(); } catch (e) { } });
+  await p.reload(); await p.waitForFunction('window.GAME && window.GAME.ui');
+  await p.evaluate(function () { GAME.newGame({ name: 'Z', cityName: '灰岗', region: '碎垣', mapSeed: 20261205 }); GAME.ui.enterGame(); GAME.ui.setView('map'); GAME.map3d.surfaceMode(true); });
+  await p.waitForTimeout(2000);
+  var st = function () { return p.evaluate(function () { var M = GAME.map3d; var pp = M.playerPose ? M.playerPose() : null; var cam = M._renderer ? null : null; return { surf: !!M._surf, surfCamDist: M._surfCamDist, camDist: M._surfCamDist, pp: pp && pp.dir, agl: pp && pp.h, n: M.SURF_CAM_DIST, el: M.SURF_CAM_EL }; }); };
+  var before = await st();
+  await p.mouse.move(640, 400);
+  await p.mouse.wheel(0, -600); await p.waitForTimeout(500);
+  var inD = await st();
+  await p.mouse.wheel(0, 1200); await p.waitForTimeout(500);
+  var outD = await st();
+  /* 玩家在屏幕上的位置（NDC） */
+  var ndc = await p.evaluate(function () { var M = GAME.map3d; var v = M.playerScreen ? M.playerScreen() : null; return v; });
+  console.log('BEFORE ' + JSON.stringify(before));
+  console.log('IN ' + JSON.stringify(inD));
+  console.log('OUT ' + JSON.stringify(outD));
+  console.log('NDC ' + JSON.stringify(ndc));
+  console.log('ERRS ' + JSON.stringify(errs.slice(0, 4)));
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/surf-cam-zoom.png' });
+  await b.close();
+})().catch(function (e) { console.error('ERR', e && (e.stack || e.message)); process.exit(1); });

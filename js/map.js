@@ -104,6 +104,15 @@ import './state.js';
     GAME.map._ccs = { sig: sig, set: set };
     return set;
   };
+  /* 2026-12-05：2D 地图/放置的内陆水系查询 —— 与 SP.water 同一出口。
+     只读；不改变 terrainAt 的玩法语义（城市/建造判定另有出口）。 */
+  GAME.map.waterAt = function (x, y) {
+    var SP = GAME.sphere;
+    if (!SP || !SP.waterAt || !SP.ciOfXY) return null;
+    if (x < 0 || y < 0 || x >= DATA.MAP_W || y >= DATA.MAP_H) return null;
+    var ci = SP.ciOfXY(x, y);
+    return ci >= 0 ? (SP.waterAt(ci) || null) : null;
+  };
   /* 平面格视图（兼容旧调用）—— 由 terrainAt + ciOfXY 现算，**不再是存储对象**。 */
   GAME.map.tile = function (x, y) {
     var s = GAME.state;
@@ -1710,14 +1719,18 @@ import './state.js';
         var c0 = gxy(gx2, gy2);
         /* 屏幕包围盒外再放一格余量（菱形的四个尖角会伸出格心 ±HW/±HH） */
         if (c0.x < -cell || c0.x > cvW + cell || c0.y < -cell || c0.y > cvH + cell) continue;
-        drawList.push({ gx: gx2, gy: gy2, terrain: GAME.map.terrainAt(gx2, gy2) || 'plain' });
+        var _wt = GAME.map.waterAt ? GAME.map.waterAt(gx2, gy2) : null;
+        drawList.push({ gx: gx2, gy: gy2,
+          terrain: _wt ? 'lake' : (GAME.map.terrainAt(gx2, gy2) || 'plain'), water: _wt });
       }
     }
     drawList.sort(function (a, b) { return (a.gx + a.gy) - (b.gx + b.gy); });
 
     drawList.forEach(function (d) {
-      var tint = TERRAIN_TINT[d.terrain] || TERRAIN_TINT.plain;
-      var el = elevFor(d.terrain, d.gx, d.gy);
+      var tint = d.water
+        ? (d.water.kind === 'river' ? '#4c8cc8' : '#3a78b8')
+        : (TERRAIN_TINT[d.terrain] || TERRAIN_TINT.plain);
+      var el = d.water ? 0 : elevFor(d.terrain, d.gx, d.gy);
       var c = gxy(d.gx, d.gy, el);
       d.el = el; d.c = c; d.tint = tint;
       /* ① 基底：整块菱形铺该地形的土色（v49 减少格子感）—— 缝里露的是**邻格土色**，

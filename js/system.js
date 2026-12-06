@@ -37,6 +37,23 @@
 
   /* 邻居星球的距离带：从 2400 起、每颗 +760，最远约 5200 ——
      都在太空远裁剪面（42000）之内，也都在 EXTENT 之外（飞不到）。 */
+  /* P0.5：可活动空间 = 以太阳为中心、半径 50km 的球（直径 100km）。
+     只钳位置/目标，不重烘焙星球与太阳坐标。 */
+  SYS.SPACE_R = 50000;
+  SYS.sunCenter = function () {
+    var d = SYS.sunDir();
+    return [d[0] * SYS.SUN.dist, d[1] * SYS.SUN.dist, d[2] * SYS.SUN.dist];
+  };
+  SYS.clampToSpace = function (pos) {
+    if (!pos || pos.length < 3) return pos;
+    var c = SYS.sunCenter();
+    var dx = pos[0] - c[0], dy = pos[1] - c[1], dz = pos[2] - c[2];
+    var d = Math.hypot(dx, dy, dz);
+    if (!(d > SYS.SPACE_R)) return pos;
+    var k = SYS.SPACE_R / d;
+    return [c[0] + dx * k, c[1] + dy * k, c[2] + dz * k];
+  };
+
   SYS.PLANET_D0 = 2400;
   SYS.PLANET_STEP = 760;
   /* v158.88（老板「其他星球……要显示表面形态和景观色」）：半径 90~210 → 150~300。
