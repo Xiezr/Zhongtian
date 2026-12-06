@@ -29,7 +29,9 @@
   V.ensure = function (city) {
     if (!city) return null;
     if (city.v2 && city.v2.version === V.VERSION) return city.v2;
-    return V.fromLegacy(city);
+    var v = V.fromLegacy(city);
+    if (city.v2save) V._loadDelta(city, city.v2save);
+    return v;
   };
 
   /* 旧 48 格 → v2。只读 city.cells，不改旧数据，便于回退。 */
@@ -92,7 +94,8 @@
       region: { parcels: parcels, byKey: byKey, boundary: null },
       buildings: buildings, footprints: footprints,
       walls: city.wall && city.wall.build ? [{ id: 'w:' + city.id + ':0', lvl: city.wall.build.lvl || 1, gates: [] }] : [],
-      styles: { era: 'waste' }
+      styles: { era: 'waste' },
+      delta: { builds: [], added: [], removed: [] }
     };
     try { Object.defineProperty(city, 'v2', { value: v2, writable: true, configurable: true, enumerable: false }); }
     catch (eDef) { city.v2 = v2; }
@@ -134,6 +137,9 @@
       bodyScale: bodyScale == null ? 1 : bodyScale, style: style || v.styles.era, status: 'built' };
     f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) p.buildingId = b.id; });
     v.buildings.push(b); v.footprints.push(f);
+    var rec = { gx: f.gx, gz: f.gz, w: f.w, h: f.h, bid: bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
+    (v.delta = v.delta || { builds: [], added: [], removed: [] }).builds.push(rec);
+    V.save(city);
     return b;
   };
 
@@ -154,9 +160,10 @@
           terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
         add.push(p);
       }
-      add.forEach(function (p) { v.region.parcels.push(p); v.region.byKey[_key(p.gx, p.gz)] = p; });
+      add.forEach(function (p) { v.region.parcels.push(p); v.region.byKey[_key(p.gx, p.gz)] = p; (v.delta = v.delta || { builds: [], added: [], removed: [] }).added.push({ gx: p.gx, gz: p.gz }); });
       minx--; maxx++; minz--; maxz++;
     }
+    V.save(city);
     return v.region.parcels.length;
   };
 
@@ -174,6 +181,126 @@
       if (!used[_key(gx - 1, gz)]) add([gx, gz + 1], [gx, gz]);
     });
     return edges;
+  };
+
+
+  /* ---------- 存档：只存“相对旧 cells 的增量” ---------- */
+  V.save = function (city) {
+    if (!city || !city.v2) return null;
+    var d = city.v2.delta || { builds: [], added: [], removed: [] };
+    city.v2save = { v: 2, added: (d.added || []).slice(), builds: (d.builds || []).slice(), removed: (d.removed || []).slice() };
+    return city.v2save;
+  };
+  V._loadDelta = function (city, d) {
+    var v = V.ensure(city); if (!v || !d) return v;
+    (d.added || []).forEach(function (a) {
+      if (!v.region.byKey[_key(a.gx, a.gz)]) {
+        var p = { id: _id(city, a.gx, a.gz), gx: a.gx, gz: a.gz, x: 0, z: 0,
+          w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
+          terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
+        v.region.parcels.push(p); v.region.byKey[_key(a.gx, a.gz)] = p;
+      }
+    });
+    (d.removed || []).forEach(function (r) {
+      var b = v.buildings.find(function (x) { return x.anchor && x.anchor.gx === r.gx && x.anchor.gz === r.gz; });
+      if (!b) return;
+      var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
+      (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+      v.buildings = v.buildings.filter(function (x) { return x !== b; });
+      v.footprints = v.footprints.filter(function (x) { return x !== fp; });
+    });
+    (d.builds || []).forEach(function (r) {
+      if (!V.canReserve(city, r.gx, r.gz, r.w || 1, r.h || 1)) {
+        for (var dz = 0; dz < (r.h || 1); dz++) for (var dx = 0; dx < (r.w || 1); dx++) {
+          var gx = r.gx + dx, gz = r.gz + dz;
+          if (!v.region.byKey[_key(gx, gz)]) {
+            var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: 0, z: 0, w: 1, h: 1,
+              status: 'empty', buildingId: null, footprintId: null,
+              terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
+            v.region.parcels.push(p); v.region.byKey[_key(gx, gz)] = p;
+          }
+        }
+      }
+      var f = V.canReserve(city, r.gx, r.gz, r.w || 1, r.h || 1); if (!f) return;
+      f.id = 'f:' + city.id + ':' + r.gx + ':' + r.gz + ':' + (r.w || 1) + 'x' + (r.h || 1);
+      V._placeRecord(city, f, r);
+    });
+    v.delta = { builds: [], added: (d.added || []).slice(), removed: (d.removed || []).slice() };
+    return v;
+  };
+  V._placeRecord = function (city, f, r) {
+    var v = V.ensure(city);
+    f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'built'; p.footprintId = f.id; } });
+    var b = { id: _buildingId(city, v.buildings.length + 1), bid: r.bid, lvl: r.lvl || 1,
+      footprint: { w: f.w, h: f.h }, anchor: { gx: f.gx, gz: f.gz }, footprintId: f.id,
+      bodyScale: r.bodyScale == null ? 1 : r.bodyScale, style: r.style || 'waste', status: 'built' };
+    f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) p.buildingId = b.id; });
+    v.buildings.push(b); v.footprints.push(f);
+    return b;
+  };
+
+  V.quoteBuild = function (city, bid, w, h) {
+    var def = G.DATA && G.DATA.BUILDINGS && G.DATA.BUILDINGS[bid];
+    if (!def || !def.buildCost) return { ok: false, msg: '该建筑不可建造' };
+    var mult = Math.max(1, Math.min(8, (w || 1) * (h || 1) * .5));
+    var cost = {};
+    Object.keys(def.buildCost).forEach(function (k) { if (typeof def.buildCost[k] === 'number') cost[k] = Math.ceil(def.buildCost[k] * mult); });
+    try { if (G.buildCostDiscountOf) cost = G.buildCostDiscountOf(cost); } catch (eD) { }
+    var t = 60;
+    try { var lc = def.levelCost && def.levelCost(0); if (lc && lc.time) t = lc.time; } catch (eL) { }
+    try { t = Math.max(t * G.cityBuildMult(city), G.buildMinTime ? G.buildMinTime() : 1); } catch (eT) { t = Math.max(t, 1); }
+    var afford = G.canAffordIn ? G.canAffordIn(city, cost) : true;
+    return { ok: afford, cost: cost, time: t, msg: afford ? '可建造' : (G.costLackMsg ? G.costLackMsg(city, cost) : '资源不足') };
+  };
+  V.startBuild = function (city, f, bid, bodyScale, style) {
+    if (!f) return { ok: false, msg: '没有占地' };
+    var q = V.quoteBuild(city, bid, f.w, f.h);
+    if (!q.ok) return q;
+    var ff = V.reserveFootprint(city, f.gx, f.gz, f.w, f.h);
+    if (!ff) return { ok: false, msg: '占地不可用' };
+    try { if (G.payCostIn) G.payCostIn(city, q.cost); } catch (eP) { return { ok: false, msg: '扣费失败' }; }
+    var job = { pid: G.pidOf ? G.pidOf(city) : null, cityId: city.id, type: 'v2build',
+      v2: { gx: ff.gx, gz: ff.gz, w: ff.w, h: ff.h, bid: bid, lvl: 1, bodyScale: bodyScale == null ? 1 : bodyScale, style: style || 'waste' },
+      paidCost: G.resOnlyOf ? G.resOnlyOf(q.cost) : q.cost, elapsed: 0, totalTime: q.time };
+    try { if (G.city && G.city.queueAdd) G.city.queueAdd('build', job); else G.state.queues.build.push(job); }
+    catch (eQ) { G.state.queues.build.push(job); }
+    return { ok: true, job: job, msg: '开始建造' };
+  };
+  V.completeJob = function (q) {
+    var city = G.cityById ? G.cityById(q.cityId) : null; if (!city || !q.v2) return null;
+    var v = V.ensure(city), r = q.v2;
+    var f = { id: 'f:' + city.id + ':' + r.gx + ':' + r.gz + ':' + r.w + 'x' + r.h, gx: r.gx, gz: r.gz, w: r.w, h: r.h, parcelIds: [] };
+    for (var dz = 0; dz < r.h; dz++) for (var dx = 0; dx < r.w; dx++) {
+      var p = v.region.byKey[_key(r.gx + dx, r.gz + dz)]; if (!p) return null;
+      f.parcelIds.push(p.id);
+    }
+    return V.build(city, f, r.bid, r.lvl, r.bodyScale, r.style);
+  };
+  V.demolish = function (city, buildingId) {
+    var v = V.ensure(city); if (!v) return false;
+    var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
+    var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
+    (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+    v.buildings = v.buildings.filter(function (x) { return x !== b; });
+    v.footprints = v.footprints.filter(function (x) { return x !== fp; });
+    v.delta = v.delta || { builds: [], added: [], removed: [] };
+    var old = v.delta.builds.findIndex(function (r) { return r.gx === b.anchor.gx && r.gz === b.anchor.gz; });
+    if (old >= 0) v.delta.builds.splice(old, 1); else v.delta.removed.push({ gx: b.anchor.gx, gz: b.anchor.gz });
+    V.save(city);
+    return true;
+  };
+
+  V.move = function (city, buildingId, gx, gz) {
+    var v = V.ensure(city); if (!v) return false;
+    var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
+    var w = b.footprint.w || 1, h = b.footprint.h || 1;
+    var f = V.canReserve(city, gx, gz, w, h); if (!f) return false;
+    var rec = { bid: b.bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
+    V.demolish(city, buildingId);
+    f.id = 'f:' + city.id + ':' + gx + ':' + gz + ':' + w + 'x' + h;
+    V.build(city, f, rec.bid, rec.lvl, rec.bodyScale, rec.style);
+    V.save(city);
+    return true;
   };
 
   V.stats = function (city) {

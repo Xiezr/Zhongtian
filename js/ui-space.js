@@ -1204,6 +1204,19 @@ import './ui.js';
       for (var _uk in _ec.upkeep) _et.push('-' + _uk + ' ' + (+_ec.upkeep[_uk]).toFixed(2) + '/日');
       if (_et.length) h += '<div class="mk-lbl" style="margin:4px 0;">城外经济：' + U.escape(_et.join(' · ')) + '</div>';
     }
+    /* 选中工厂 → 输入→加工→输出 流程条（读 PL.flowOf 唯一口径）。 */
+    if (ui._placeItem && PLc.flowOf) {
+      var _fl = PLc.flowOf(ui._placeItem);
+      if (_fl) {
+        var _fs = function (a) { return a.map(function (x) { return U.escape(x.name + ' ' + x.rate); }).join(' · ') || '—'; };
+        h += '<div class="op-zone" style="margin:6px 0;"><div class="op-zone-t">生产流程</div>'
+          + '<div class="attr"><span class="k">输入</span><span class="v">' + _fs(_fl.inputs) + '</span></div>'
+          + '<div class="attr"><span class="k">加工</span><span class="v">' + U.escape(_fl.name) + '</span></div>'
+          + '<div class="attr"><span class="k">输出</span><span class="v">' + _fs(_fl.outputs) + '</span></div>'
+          + (_fl.upkeep.length ? '<div class="attr"><span class="k">维护</span><span class="v">' + _fs(_fl.upkeep) + '</span></div>' : '')
+          + '<div class="attr"><span class="k">状态</span><span class="v">' + U.escape(_fl.status ? _fl.status.label : '—') + '</span></div></div>';
+      }
+    }
     for (var i = 0; i < items.length; i++) {
       var it = items[i], on = (ui._placeItem === it.id);
       var gTag = it.ground ? (gName[it.ground] || it.ground) : '陆地';
@@ -1244,8 +1257,7 @@ import './ui.js';
         : '';
       h += '<div class="mk-lbl" style="margin:4px 0;"><b>' + U.escape(it2 ? it2.name : rec.i) + '</b>　' + U.escape(pos)
         + '　Lv' + _lv
-        + (rec.econShort ? '　· 停工（缺维护）' : '')
-        + (rec.econFull ? '　· 仓满' : '')
+        + (PLc.statusText ? ('　· ' + U.escape(PLc.statusText(rec.i))) : '')
         + (rec.roadLinked ? '　· 道路已通 +25%' : '')
         + '　归属：' + U.escape(rec.cityId && GAME.cityById ? ((GAME.cityById(rec.cityId) || {}).name || '城市') : '前哨（无主）')
         + '　<button class="btn sm" data-action="place-rot" data-key="' + U.escape(String(key)) + '">转 45°</button>'

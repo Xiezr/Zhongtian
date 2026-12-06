@@ -415,11 +415,17 @@
       b.push({ k: 'cyl', r: 0.22, h: 0.36, y: 1.58, c: 0x8a5c3b });
       b.push({ k: 'box', w: 0.30, h: 0.18, d: 0.06, y: 0.28, z: 0.44, c: 0xff7a2a });
       if (lv >= 3) b = b.concat(_KIT.pipe);
+      /* 输入/输出堆场：石块+木料在左，铁锭在右（静态形，状态灯另做）。 */
+      b.push({ k: 'box', w: 0.24, h: 0.20, d: 0.24, x: -0.48, y: 0.10, z: 0.34, c: 0x777063 });
+      b.push({ k: 'box', w: 0.18, h: 0.30, d: 0.18, x: -0.50, y: 0.15, z: 0.05, c: 0x7a6448 });
+      b.push({ k: 'box', w: 0.22, h: 0.14, d: 0.22, x: 0.46, y: 0.07, z: 0.34, c: 0x9aa4ad });
+      b.push({ k: 'box', w: 0.18, h: 0.12, d: 0.18, x: 0.48, y: 0.18, z: 0.08, c: 0xb0b8bf });
       return b;
     }
     if (kind === 'workshop') {
       var c = _KIT.foundation.concat(_KIT.wall(0x7d6a52)).concat(_KIT.flatRoof(roofC));
       c = c.concat(_KIT.crates).concat(_KIT.sign);
+      c.push({ k: 'box', w: 0.22, h: 0.16, d: 0.22, x: 0.46, y: 0.08, z: 0.32, c: 0xc9a44c });
       if (lv >= 3) c.push({ k: 'box', w: 0.24, h: 0.55, d: 0.24, x: -0.42, y: 0.28, c: 0x6e6a63 });
       return c;
     }
@@ -577,6 +583,37 @@
     for (var ki in (e.input || {})) if (e.input[ki] > 0) a.push('耗' + (rn[ki] || ki) + ' ' + e.input[ki] + '/日');
     for (var k2 in (e.upkeep || {})) if (e.upkeep[k2] > 0) a.push('-' + (rn[k2] || k2) + ' ' + e.upkeep[k2] + '/日');
     return a.join(' · ');
+  };
+  /* 生产状态：给 3D 建筑灯/面板一个唯一口径（不让 UI 自己拼 econShort/econFull）。 */
+  PL.statusOf = function (itemId) {
+    var e = PL.econOf(itemId); if (!e) return null;
+    var b = bucket(false), rec = null;
+    if (b) for (var k in b) { if (b[k] && b[k].i === itemId) { rec = b[k]; break; } }
+    if (!rec) return { state: 'idle', color: 0x9fb8c8, label: '未运行', why: '' };
+    if (rec.econShort) return { state: 'short', color: 0xff5a5a, label: '停工', why: '缺维护/原料' };
+    if (rec.econFull) return { state: 'full', color: 0xffc46b, label: '仓满', why: '产物未取走' };
+    if (rec.roadLinked === 0) return { state: 'noroad', color: 0x9fb8c8, label: '未连路', why: '产出无 +25%' };
+    return { state: 'run', color: 0x8dffb0, label: '运转', why: '' };
+  };
+  /* 生产流程（输入→加工→输出）——面板只读这一份，不自己拼 econ 字段。 */
+  PL.flowOf = function (itemId) {
+    var it = PL.item(itemId), e = it && it.econ; if (!e) return null;
+    function rows(o) {
+      var out = [];
+      for (var k in (o || {})) if (+o[k] > 0) out.push({ key: k, name: (GAME.resName ? GAME.resName(k) : k), rate: +o[k] });
+      return out;
+    }
+    return { name: it.name, inputs: rows(e.input), outputs: rows(e.prod), upkeep: rows(e.upkeep), status: PL.statusOf(itemId) };
+  };
+  PL.flowText = function (itemId) {
+    var f = PL.flowOf(itemId); if (!f) return '';
+    function s(a) { return a.map(function (x) { return x.name + ' ' + x.rate; }).join(' · ') || '—'; }
+    return '输入 ' + s(f.inputs) + ' → ' + f.name + ' → 输出 ' + s(f.outputs)
+      + (f.upkeep.length ? '（维护 ' + s(f.upkeep) + '）' : '')
+      + (f.status ? '　· ' + f.status.label : '');
+  };
+  PL.statusText = function (itemId) {
+    var s = PL.statusOf(itemId); return s ? (s.label + (s.why ? ' · ' + s.why : '')) : '';
   };
   PL.econStats = function (cityId) {
     var b = bucket(false), prod = {}, up = {}, inp = {}, n = 0;

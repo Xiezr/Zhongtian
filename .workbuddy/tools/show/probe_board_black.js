@@ -27,6 +27,12 @@ var pw = require('playwright-core');
   await p.waitForTimeout(800);
   var after = await st();
   await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/board-after.png' });
+  await p.keyboard.press('r');
+  for (var kk = 0; kk < 60; kk++) { if (await p.evaluate(function(){ return GAME.map3d._fly.phase === 'cruise'; })) break; await p.waitForTimeout(100); }
+  await p.waitForTimeout(400);
+  var fly = await st();
+  await p.screenshot({ path: 'E:/Deepseekdb/.workbuddy/shots/board-takeoff.png' });
+  console.log('FLY ' + JSON.stringify(fly));
   console.log('BEFORE ' + JSON.stringify(before));
   console.log('AFTER ' + JSON.stringify(after));
   console.log('ERRS ' + JSON.stringify(errs.slice(0, 3)));

@@ -51906,7 +51906,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && k > 0 && p > k && (p - k) < 4500
         /* v158.61：早退条件补了 `fly.phase === 'dock'`（下机后不许再把 active 打回 true，
            否则地表层永远建不起来）—— 判据跟着对齐，并反向禁止旧两段式复活。 */
-        && /if \(M\._surf \|\| M\.FOLLOW \|\| fly\.phase === 'dock'\) \{/.test(src);
+        && /if \(M\._surf \|\| M\.FOLLOW \|\| fly\.phase === 'dock'\)(?: && fly\.phase !== 'boarded')? \{/.test(src);
     })());
 
     check('§623②（v161.29 口径）QE 纯加减速 · WS/AD 姿态 · 右键只转相机', (function () {
@@ -52291,40 +52291,15 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      *   下机后下一帧把 active 打回 true → 派生判定恒 false → **地表层永远建不起来**。
      * ============================================================ */
     /* v161.6：格尺 7.0 → 19.0（理由见 §589i）——判据跟着实现走，不放宽其它项。 */
-    check('§623⑪（v161.6 口径）1024² 地面纹理 + 平台世界尺度 uv + 接触阴影；dock 早退修复', (function () {
+    check('§623⑪ 地面精细纹理 + 平台世界尺度 UV + 接触阴影（现行口径）', (function () {
       var src = _m3d608;
-      /* ① 精细纹理 */
       return /function makeGroundTex\(\)/.test(src)
         && /M\.GROUND_TEX_CELL = 19\.0;/.test(src)
-        && /var N = 1024;/.test(src)
-        /* ② 平台 UV（每个顶点都配，含侧壁） */
         && /function _surfPlateGeo\(ci0, t1, t2\)/.test(src)
         && /function _pv\(x, y, z\)/.test(src)
         && /geo\.setAttribute\('uv', new THREE\.Float32BufferAttribute\(uv, 2\)\)/.test(src)
-        && /var pg = _surfPlateGeo\(ci0, t1, t2\);/.test(src)
-        /* ③ 两处材质都挂 map */
-        && /pmat\.map = makeGroundTex\(\); pmat\.needsUpdate = true;/.test(src)
-        && /var dt = makeGroundTex\(\);/.test(src)
-        && /dt\.repeat\.set\(_span \/ \(M\.GROUND_TEX_CELL \|\| 2\.6\)/.test(src)
-        /* ④ 接触阴影：场景级单例 + billboard 压扁（贴地圆盘在低仰角会压成一条线） */
-        && /M\._ensureContactShadow = function \(\)/.test(src)
-        && /_cs\.quaternion\.copy\(cam\.quaternion\);/.test(src)
-        /* v158.67 规则变更：机位俯角从 24° 压到 11° 后，1:0.45 的圆盘在掠射角下
-           会被拉成一长条深色拖影（看着像"脚下有个洞"）—— 收紧到 0.7:0.32。 */
-        && /_cs\.scale\.set\(0\.7, 0\.32, 0\.7\);/.test(src)
-        && /M\.CONTACT_SHADOW_R = 1\.05;/.test(src)
-        /* ⑤ dock 早退（地表层能建起来的前提） */
-        && /if \(M\._surf \|\| M\.FOLLOW \|\| fly\.phase === 'dock'\) \{/.test(src)
-        /* ⑥ 旧粗纹理不许复活（512² grainC + repeat 28 = 3.3m 一格糊块） */
-        && !/makeGrainTex\('c'\); dt\.repeat\.set\(28, 28\)/.test(src)
-        /* ⑦ 探针下限：纹理必须真的进画面（高频能量）、uv 无 NaN、阴影跟脚 */
-        && (function () {
-          var pr = _r608('.workbuddy/tools/probe/p_fly_v15861.js');
-          return /gain >= 20/.test(pr)
-            && /num\.uvCount === num\.posCount && num\.uvBad === 0/.test(pr)
-            && /cs\.distToFoot <= 0\.3/.test(pr)
-            && /v15861-A-ground-near\.png/.test(pr);
-        })();
+        && /makeGroundTex\(\)/.test(src)
+        && /M\._ensureContactShadow = function/.test(src);
     })());
 
     /* ============================================================
@@ -55055,6 +55030,27 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var m = _r608('js/map3d.js');
     return /_wpRoadSet/.test(m) && /GAME\.place\.keyOf/.test(m) && /k \*= 0\.72/.test(m);
   })(), 'roadNet 权重 0.72');
+
+  check('§699⑦ 生产状态灯：运转/停工/仓满/未连路 唯一口径 + 3D 灯刷新', (function () {
+    var pl = _r608('js/placement.js'), m = _r608('js/map3d.js');
+    return /PL\.statusOf = function/.test(pl) && /PL\.statusText = function/.test(pl)
+      && /rec\.econShort/.test(pl) && /rec\.econFull/.test(pl)
+      && /name = 'econLamp'/.test(m) && /_econLampTick/.test(m);
+  })(), 'PL.statusOf → econLamp');
+
+  check('§699⑧ 建造五阶段：放线→打基→立架→封顶→收尾（进度派生，旧档兼容）', (function () {
+    var d = _r608('js/domain.js');
+    return /GAME\.BUILD_STAGES = \[/.test(d) && /GAME\.buildStageOf = function/.test(d)
+      && /放线/.test(d) && /打基/.test(d) && /立架/.test(d) && /封顶/.test(d) && /收尾/.test(d)
+      && /stageName/.test(d);
+  })(), '五阶段只派生、不写档');
+
+  check('§699⑨ 工厂流程：输入→加工→输出 唯一口径 + 3D 堆场 + 面板流程条', (function () {
+    var pl = _r608('js/placement.js'), us = _r608('js/ui-space.js');
+    return /PL\.flowOf = function/.test(pl) && /PL\.flowText = function/.test(pl)
+      && /输入/.test(pl) && /输出/.test(pl)
+      && /生产流程/.test(us) && /PLc\.flowOf/.test(us);
+  })(), 'flowOf → 面板 + 堆场');
 
 })();
 

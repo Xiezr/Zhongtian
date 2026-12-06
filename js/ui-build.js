@@ -861,7 +861,7 @@ import './ui.js';
             ? ('data-build-progress="city:' + q.gridIndex + '"')
             : ('data-ext-progress="ext:' + q.extIdx + '"');
           return '<div class="attr"><span class="k">' + U.escape(nm) + '</span>' +
-            '<span class="v">' + what + ' · <b ' + attr + '>' + (pr ? pr.label : '…') + '</b></span></div>';
+            '<span class="v">' + what + (pr && pr.stageName ? (' · ' + U.escape(pr.stageName)) : '') + ' · <b ' + attr + '>' + (pr ? pr.label : '…') + '</b></span></div>';
         }).join('')
           : '<div class="attr"><span class="v" style="color:var(--text-dim);">本城暂无在建工程</span></div>') : '') +
         '</div>';

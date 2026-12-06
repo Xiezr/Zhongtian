@@ -17,7 +17,7 @@
   var M = G.map3d, V = G.cityV2;
   var active = false, city = null, base = null, root = null, scene = null;
   var tiles = [], previewTiles = [], ray = null, size = 1, sel = null, bid = 'minfang';
-  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [];
+  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [], moveId = null;
 
   var BIDS = [
     ['minfang', '居所'], ['shichang', '交易站'], ['cangku', '战储仓'],
@@ -25,7 +25,14 @@
     ['kezhan', '征召'], ['fenghuotai', '瞭望塔']
   ];
 
-  function _canvas() { try { return G.ui && G.ui.canvasEl ? G.ui.canvasEl() : null; } catch (e) { return null; } }
+  function _canvas() {
+    try { var c0 = G.ui && G.ui.canvasEl ? G.ui.canvasEl() : null; if (c0) return c0; } catch (e) { }
+    try {
+      var best = null, ba = 0, cs = document.querySelectorAll('canvas');
+      for (var i = 0; i < cs.length; i++) { var r = cs[i].getBoundingClientRect(), a = r.width * r.height; if (a > ba) { ba = a; best = cs[i]; } }
+      return best;
+    } catch (e2) { return null; }
+  }
   function _hideLegacy() {
     if (!scene) return;
     scene.traverse(function (o) {
@@ -104,29 +111,39 @@
     if (panel) {
       var s = panel.querySelector('.v2-sel');
       if (s) s.textContent = ok ? ('锚点 ' + sel.gx + ',' + sel.gz + ' · ' + size + '×' + size + ' 可用') : ('锚点 ' + sel.gx + ',' + sel.gz + ' · 放不下/已占');
-      var okBtn = panel.querySelector('.v2-ok'); if (okBtn) okBtn.disabled = !ok;
+      var q = (V.quoteBuild ? V.quoteBuild(city, bid, size, size) : null);
+      var m = panel.querySelector('.v2-msg');
+      if (m) m.textContent = q ? (G.costString ? G.costString(q.cost) : JSON.stringify(q.cost)) + ' · ' + Math.round(q.time) + 's' : '';
+      var okBtn = panel.querySelector('.v2-ok'); if (okBtn) okBtn.disabled = !ok || !!(q && !q.ok);
     }
   }
 
   function _selectAt(clientX, clientY) {
-    var cv = _canvas(); if (!cv || !ray || !M || !M._cam) return;
+    B.lastClick = { x: clientX, y: clientY, at: 'enter' };
+    var cv = _canvas(); if (!cv || !ray || !M || !M._cam) { B.lastClick.why = 'no cv/ray/cam'; return; }
     var r = cv.getBoundingClientRect();
     var ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, M._cam);
     var hits = ray.intersectObjects(tiles.map(function (t) { return t.mesh; }), false);
+    B.lastClick.hits = hits.length; B.lastClick.ndc = [ndc.x, ndc.y];
     if (!hits.length) return;
     sel = hits[0].object.userData.parcel;
+    if (moveId) {
+      var mid = moveId; moveId = null;
+      V.move(city, mid, sel.gx, sel.gz);
+      _refreshTiles();
+      return;
+    }
     _refreshPreview();
   }
 
   function _place() {
     if (!sel) return;
-    var f = V.reserveFootprint(city, sel.gx, sel.gz, size, size);
-    if (!f) return;
     var body = 0.55 + Math.random() * .75;       /* 占地与体量解耦：同占地可小屋可高塔 */
-    V.build(city, f, bid, 1, body, 'waste');
-    sel = null;
-    _refreshTiles();
+    var r = V.startBuild(city, { gx: sel.gx, gz: sel.gz, w: size, h: size }, bid, body, 'waste');
+    var m = panel && panel.querySelector('.v2-msg');
+    if (m) m.textContent = r && r.msg ? r.msg : '建造失败';
+    if (r && r.ok) { sel = null; _refreshTiles(); }
   }
 
   function _expand() {
@@ -141,18 +158,29 @@
     panel.style.cssText = 'position:fixed;right:16px;top:96px;width:228px;padding:12px 14px;background:rgba(14,16,15,.93);border:1px solid rgba(255,255,255,.12);border-radius:12px;z-index:60;color:#e8e1d2;font:12px/1.6 "Microsoft YaHei",sans-serif';
     panel.innerHTML = '<div style="font-size:14px;color:#ead6aa;margin-bottom:2px">3D 圈地建造</div>'
       + '<div style="font-size:10px;color:#969082;margin-bottom:8px">占地 X×X · 建筑体量独立</div>'
-      + '<div class="v2-sel" style="font-size:11px;color:#bdb4a2;margin-bottom:8px">点选 3D 地块</div>'
+      + '<div class="v2-sel" style="font-size:11px;color:#bdb4a2;margin-bottom:4px">点选 3D 地块</div>'
+      + '<div class="v2-msg" style="font-size:10px;color:#d6b97c;margin-bottom:8px;min-height:14px"></div>'
       + '<div style="display:flex;gap:4px;margin-bottom:8px">'
       + [1, 2, 3].map(function (n) { return '<button data-size="' + n + '" style="flex:1;padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + n + '×' + n + '</button>'; }).join('')
       + '</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px">'
       + BIDS.map(function (b) { return '<button data-bid="' + b[0] + '" style="padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + b[1] + '</button>'; }).join('')
       + '</div><button class="v2-ok" style="width:100%;padding:7px;border:1px solid #8f7a4d;background:#4a3f2a;color:#f0d9a8;border-radius:7px">建造</button>'
-      + '<div style="display:flex;gap:4px;margin-top:6px"><button class="v2-expand" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">扩地一环</button>'
+      + '<div style="display:flex;gap:4px;margin-top:6px"><button class="v2-move" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">移动</button>'
+      + '<button class="v2-demolish" style="flex:1;padding:6px;border:1px solid #7a4d45;background:#2a2222;color:#d9a89a;border-radius:6px">拆除</button>'
+      + '<button class="v2-expand" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">扩地一环</button>'
       + '<button class="v2-exit" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">退出</button></div>';
     document.body.appendChild(panel);
     panel.querySelectorAll('[data-size]').forEach(function (b) { b.onclick = function () { size = +b.dataset.size; _refreshPreview(); }; });
     panel.querySelectorAll('[data-bid]').forEach(function (b) { b.onclick = function () { bid = b.dataset.bid; }; });
     panel.querySelector('.v2-ok').onclick = _place;
+    panel.querySelector('.v2-move').onclick = function () {
+      if (!sel || !sel.buildingId) return; moveId = sel.buildingId;
+      var m = panel.querySelector('.v2-msg'); if (m) m.textContent = '移动中：点新锚点（' + size + '×' + size + '）';
+    };
+    panel.querySelector('.v2-demolish').onclick = function () {
+      if (!sel || !sel.buildingId) return;
+      V.demolish(city, sel.buildingId); sel = null; _refreshTiles();
+    };
     panel.querySelector('.v2-expand').onclick = _expand;
     panel.querySelector('.v2-exit').onclick = B.exit;
   }
@@ -176,17 +204,34 @@
     }
     V.ensure(city);
     oldVisible = base.visible; base.visible = false;
-    root = new THREE.Group(); root.position.copy(base.position); root.quaternion.copy(base.quaternion); scene.add(root);
+    root = new THREE.Group();
+    try {
+      var SP = G.mapSphere || G.sphere, cc = SP && SP.cells && SP.cells[city.ci];
+      if (cc && cc.dir && M.avatarBasis && M.surfTopAt) {
+        var fr0 = M.avatarBasis(cc.dir), rr0 = M.surfTopAt(cc.dir) + 0.03;
+        var up0 = new THREE.Vector3(fr0.up[0], fr0.up[1], fr0.up[2]);
+        var e0 = new THREE.Vector3(fr0.east[0], fr0.east[1], fr0.east[2]);
+        var s0 = new THREE.Vector3(fr0.south[0], fr0.south[1], fr0.south[2]);
+        root.position.set(cc.dir[0] * rr0, cc.dir[1] * rr0, cc.dir[2] * rr0);
+        root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(e0, up0, s0));
+      } else { root.position.copy(base.position); root.quaternion.copy(base.quaternion); }
+    } catch (eRoot) { root.position.copy(base.position); root.quaternion.copy(base.quaternion); }
+    scene.add(root);
+    try {
+      var upW = new THREE.Vector3(0,1,0).applyQuaternion(root.quaternion);
+      var southW = new THREE.Vector3(0,0,1).applyQuaternion(root.quaternion);
+      var cp = root.position.clone().addScaledVector(upW, 22).addScaledVector(southW, 18);
+      var lk = root.position.clone().addScaledVector(upW, 1);
+      M._v2BuildCam = { pos: cp.toArray(), look: lk.toArray(), up: upW.toArray() };
+    } catch (eV2C) { }
     ray = new THREE.Raycaster();
     active = true;
     _hideLegacy();
     hideTimer = setInterval(_hideLegacy, 120);
-    /* 相机拉到城内 */
+    /* 相机拉到城内：先把位姿落到城内空地，再进地表机位 */
+    try { M.teleportTo && M.teleportTo(city.ci); } catch (eT) { }
     try { M.enterHomeView && M.enterHomeView(); } catch (eC) { }
-    var cv = _canvas();
-    if (cv) {
-      cv.addEventListener('click', _clickCapture, true);
-    }
+    try { document.addEventListener('click', _clickCapture, true); } catch (eLst) { }
     _refreshTiles(); _ui();
     if (button) button.textContent = '退出圈地';
     return true;
@@ -194,19 +239,22 @@
 
   function _clickCapture(e) {
     if (!active) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('#v2build-panel, #v2build-btn')) return;
     e.preventDefault(); e.stopPropagation();
     _selectAt(e.clientX, e.clientY);
   }
 
   B.exit = function () {
     if (!active) return;
-    var cv = _canvas(); if (cv) cv.removeEventListener('click', _clickCapture, true);
+    try { document.removeEventListener('click', _clickCapture, true); } catch (eLst2) { }
     if (root) { scene.remove(root); _dispose(root); root = null; }
+    if (M) M._v2BuildCam = null;
     if (base) base.visible = oldVisible;
     if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
     hiddenBases.forEach(function (g) { try { g.visible = true; } catch (eH) { } });
     hiddenBases = [];
-    tiles = []; previewTiles = []; sel = null; active = false;
+    tiles = []; previewTiles = []; sel = null; moveId = null; active = false;
     if (panel) { panel.remove(); panel = null; }
     if (button) button.textContent = '3D 圈地';
     city = null; base = null;
@@ -217,7 +265,15 @@
     return B.enter();
   };
   B.active = function () { return active; };
+  B.refresh = function () { if (active) _refreshTiles(); };
   B.deps = function () { return { three: !!THREE, V: !!V, M: !!M, scene: !!scene, base: !!base, last: B.lastReason || null }; };
+  B.debug = function () {
+    var out = { active: active, base: base && base.name, baseVisible: base && base.visible, hidden: hiddenBases.length, tiles: tiles.length, rootChildren: root ? root.children.length : 0 };
+    if (root) { out.rootPos = root.position.toArray(); out.rootQ = root.quaternion.toArray(); }
+    if (tiles.length) { var t = tiles[0].mesh; out.tileLocal = t.position.toArray(); out.tileWorld = t.getWorldPosition(new THREE.Vector3()).toArray(); out.tileColor = t.material.color.getHex(); }
+    if (M && M._cam) out.cam = M._cam.position.toArray();
+    return out;
+  };
   /* 探针/调试入口（真实玩家走 3D 点击） */
   B.selectParcel = function (gx, gz) {
     if (!active || !city || !V) return false;
@@ -226,6 +282,15 @@
   };
   B.setSize = function (n) { size = Math.max(1, Math.min(3, n | 0)); _refreshPreview(); return size; };
   B.setBid = function (b) { if (b) bid = b; return bid; };
+  B.screenOf = function (gx, gz) {
+    if (!active || !M || !M._cam) return null;
+    var t = tiles.find(function (x) { return x.parcel.gx === gx && x.parcel.gz === gz; });
+    if (!t) return null;
+    var w = t.mesh.getWorldPosition(new THREE.Vector3()), v = w.clone().project(M._cam);
+    var cv = _canvas(), r = cv ? cv.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+  };
+  B.selected = function () { return sel ? { gx: sel.gx, gz: sel.gz } : null; };
   B.place = function () { if (!active) return null; _place(); return true; };
 
   function _makeButton() {

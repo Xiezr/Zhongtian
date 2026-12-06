@@ -13704,6 +13704,14 @@ window.GAME = window.GAME || {};
   /* 建造完成 */
   GAME.applyBuildDone = function (q) {
     var s = GAME.state;
+    if (q && q.type === 'v2build') {
+      try { if (GAME.cityV2 && GAME.cityV2.completeJob) GAME.cityV2.completeJob(q); } catch (eV2D) { }
+      try { if (GAME.cityV2Build && GAME.cityV2Build.refresh) GAME.cityV2Build.refresh(); } catch (eV2R) { }
+      if (GAME.sfx) GAME.sfx('build');
+      if (GAME.log) GAME.log((q.v2 && q.v2.bid ? (GAME.DATA.BUILDINGS[q.v2.bid] ? GAME.DATA.BUILDINGS[q.v2.bid].name : q.v2.bid) : '建筑') + '建造完成', 'sys', 'build');
+      if (GAME.statBump) GAME.statBump('buildDone', 1);
+      return;
+    }
     if (GAME.sfx) GAME.sfx('build');      /* v89.93（E4）：落成有声音（反馈层） */
     /* v158.13（S4）：采集场施工完成 —— 落到**星球地块**上（RS 唯一写出口）。
        ⚠️ 与上面 ext_build 分支是两条账：extGrid 迁移后已清零，
@@ -14524,7 +14532,9 @@ window.GAME = window.GAME || {};
   V.ensure = function (city) {
     if (!city) return null;
     if (city.v2 && city.v2.version === V.VERSION) return city.v2;
-    return V.fromLegacy(city);
+    var v = V.fromLegacy(city);
+    if (city.v2save) V._loadDelta(city, city.v2save);
+    return v;
   };
 
   /* 旧 48 格 → v2。只读 city.cells，不改旧数据，便于回退。 */
@@ -14587,7 +14597,8 @@ window.GAME = window.GAME || {};
       region: { parcels: parcels, byKey: byKey, boundary: null },
       buildings: buildings, footprints: footprints,
       walls: city.wall && city.wall.build ? [{ id: 'w:' + city.id + ':0', lvl: city.wall.build.lvl || 1, gates: [] }] : [],
-      styles: { era: 'waste' }
+      styles: { era: 'waste' },
+      delta: { builds: [], added: [], removed: [] }
     };
     try { Object.defineProperty(city, 'v2', { value: v2, writable: true, configurable: true, enumerable: false }); }
     catch (eDef) { city.v2 = v2; }
@@ -14629,6 +14640,9 @@ window.GAME = window.GAME || {};
       bodyScale: bodyScale == null ? 1 : bodyScale, style: style || v.styles.era, status: 'built' };
     f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) p.buildingId = b.id; });
     v.buildings.push(b); v.footprints.push(f);
+    var rec = { gx: f.gx, gz: f.gz, w: f.w, h: f.h, bid: bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
+    (v.delta = v.delta || { builds: [], added: [], removed: [] }).builds.push(rec);
+    V.save(city);
     return b;
   };
 
@@ -14649,9 +14663,10 @@ window.GAME = window.GAME || {};
           terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
         add.push(p);
       }
-      add.forEach(function (p) { v.region.parcels.push(p); v.region.byKey[_key(p.gx, p.gz)] = p; });
+      add.forEach(function (p) { v.region.parcels.push(p); v.region.byKey[_key(p.gx, p.gz)] = p; (v.delta = v.delta || { builds: [], added: [], removed: [] }).added.push({ gx: p.gx, gz: p.gz }); });
       minx--; maxx++; minz--; maxz++;
     }
+    V.save(city);
     return v.region.parcels.length;
   };
 
@@ -14669,6 +14684,126 @@ window.GAME = window.GAME || {};
       if (!used[_key(gx - 1, gz)]) add([gx, gz + 1], [gx, gz]);
     });
     return edges;
+  };
+
+
+  /* ---------- 存档：只存“相对旧 cells 的增量” ---------- */
+  V.save = function (city) {
+    if (!city || !city.v2) return null;
+    var d = city.v2.delta || { builds: [], added: [], removed: [] };
+    city.v2save = { v: 2, added: (d.added || []).slice(), builds: (d.builds || []).slice(), removed: (d.removed || []).slice() };
+    return city.v2save;
+  };
+  V._loadDelta = function (city, d) {
+    var v = V.ensure(city); if (!v || !d) return v;
+    (d.added || []).forEach(function (a) {
+      if (!v.region.byKey[_key(a.gx, a.gz)]) {
+        var p = { id: _id(city, a.gx, a.gz), gx: a.gx, gz: a.gz, x: 0, z: 0,
+          w: 1, h: 1, status: 'empty', buildingId: null, footprintId: null,
+          terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
+        v.region.parcels.push(p); v.region.byKey[_key(a.gx, a.gz)] = p;
+      }
+    });
+    (d.removed || []).forEach(function (r) {
+      var b = v.buildings.find(function (x) { return x.anchor && x.anchor.gx === r.gx && x.anchor.gz === r.gz; });
+      if (!b) return;
+      var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
+      (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+      v.buildings = v.buildings.filter(function (x) { return x !== b; });
+      v.footprints = v.footprints.filter(function (x) { return x !== fp; });
+    });
+    (d.builds || []).forEach(function (r) {
+      if (!V.canReserve(city, r.gx, r.gz, r.w || 1, r.h || 1)) {
+        for (var dz = 0; dz < (r.h || 1); dz++) for (var dx = 0; dx < (r.w || 1); dx++) {
+          var gx = r.gx + dx, gz = r.gz + dz;
+          if (!v.region.byKey[_key(gx, gz)]) {
+            var p = { id: _id(city, gx, gz), gx: gx, gz: gz, x: 0, z: 0, w: 1, h: 1,
+              status: 'empty', buildingId: null, footprintId: null,
+              terrain: { h: 0, slope: 0, buildable: true }, legacyIdx: null };
+            v.region.parcels.push(p); v.region.byKey[_key(gx, gz)] = p;
+          }
+        }
+      }
+      var f = V.canReserve(city, r.gx, r.gz, r.w || 1, r.h || 1); if (!f) return;
+      f.id = 'f:' + city.id + ':' + r.gx + ':' + r.gz + ':' + (r.w || 1) + 'x' + (r.h || 1);
+      V._placeRecord(city, f, r);
+    });
+    v.delta = { builds: [], added: (d.added || []).slice(), removed: (d.removed || []).slice() };
+    return v;
+  };
+  V._placeRecord = function (city, f, r) {
+    var v = V.ensure(city);
+    f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'built'; p.footprintId = f.id; } });
+    var b = { id: _buildingId(city, v.buildings.length + 1), bid: r.bid, lvl: r.lvl || 1,
+      footprint: { w: f.w, h: f.h }, anchor: { gx: f.gx, gz: f.gz }, footprintId: f.id,
+      bodyScale: r.bodyScale == null ? 1 : r.bodyScale, style: r.style || 'waste', status: 'built' };
+    f.parcelIds.forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) p.buildingId = b.id; });
+    v.buildings.push(b); v.footprints.push(f);
+    return b;
+  };
+
+  V.quoteBuild = function (city, bid, w, h) {
+    var def = G.DATA && G.DATA.BUILDINGS && G.DATA.BUILDINGS[bid];
+    if (!def || !def.buildCost) return { ok: false, msg: '该建筑不可建造' };
+    var mult = Math.max(1, Math.min(8, (w || 1) * (h || 1) * .5));
+    var cost = {};
+    Object.keys(def.buildCost).forEach(function (k) { if (typeof def.buildCost[k] === 'number') cost[k] = Math.ceil(def.buildCost[k] * mult); });
+    try { if (G.buildCostDiscountOf) cost = G.buildCostDiscountOf(cost); } catch (eD) { }
+    var t = 60;
+    try { var lc = def.levelCost && def.levelCost(0); if (lc && lc.time) t = lc.time; } catch (eL) { }
+    try { t = Math.max(t * G.cityBuildMult(city), G.buildMinTime ? G.buildMinTime() : 1); } catch (eT) { t = Math.max(t, 1); }
+    var afford = G.canAffordIn ? G.canAffordIn(city, cost) : true;
+    return { ok: afford, cost: cost, time: t, msg: afford ? '可建造' : (G.costLackMsg ? G.costLackMsg(city, cost) : '资源不足') };
+  };
+  V.startBuild = function (city, f, bid, bodyScale, style) {
+    if (!f) return { ok: false, msg: '没有占地' };
+    var q = V.quoteBuild(city, bid, f.w, f.h);
+    if (!q.ok) return q;
+    var ff = V.reserveFootprint(city, f.gx, f.gz, f.w, f.h);
+    if (!ff) return { ok: false, msg: '占地不可用' };
+    try { if (G.payCostIn) G.payCostIn(city, q.cost); } catch (eP) { return { ok: false, msg: '扣费失败' }; }
+    var job = { pid: G.pidOf ? G.pidOf(city) : null, cityId: city.id, type: 'v2build',
+      v2: { gx: ff.gx, gz: ff.gz, w: ff.w, h: ff.h, bid: bid, lvl: 1, bodyScale: bodyScale == null ? 1 : bodyScale, style: style || 'waste' },
+      paidCost: G.resOnlyOf ? G.resOnlyOf(q.cost) : q.cost, elapsed: 0, totalTime: q.time };
+    try { if (G.city && G.city.queueAdd) G.city.queueAdd('build', job); else G.state.queues.build.push(job); }
+    catch (eQ) { G.state.queues.build.push(job); }
+    return { ok: true, job: job, msg: '开始建造' };
+  };
+  V.completeJob = function (q) {
+    var city = G.cityById ? G.cityById(q.cityId) : null; if (!city || !q.v2) return null;
+    var v = V.ensure(city), r = q.v2;
+    var f = { id: 'f:' + city.id + ':' + r.gx + ':' + r.gz + ':' + r.w + 'x' + r.h, gx: r.gx, gz: r.gz, w: r.w, h: r.h, parcelIds: [] };
+    for (var dz = 0; dz < r.h; dz++) for (var dx = 0; dx < r.w; dx++) {
+      var p = v.region.byKey[_key(r.gx + dx, r.gz + dz)]; if (!p) return null;
+      f.parcelIds.push(p.id);
+    }
+    return V.build(city, f, r.bid, r.lvl, r.bodyScale, r.style);
+  };
+  V.demolish = function (city, buildingId) {
+    var v = V.ensure(city); if (!v) return false;
+    var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
+    var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
+    (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+    v.buildings = v.buildings.filter(function (x) { return x !== b; });
+    v.footprints = v.footprints.filter(function (x) { return x !== fp; });
+    v.delta = v.delta || { builds: [], added: [], removed: [] };
+    var old = v.delta.builds.findIndex(function (r) { return r.gx === b.anchor.gx && r.gz === b.anchor.gz; });
+    if (old >= 0) v.delta.builds.splice(old, 1); else v.delta.removed.push({ gx: b.anchor.gx, gz: b.anchor.gz });
+    V.save(city);
+    return true;
+  };
+
+  V.move = function (city, buildingId, gx, gz) {
+    var v = V.ensure(city); if (!v) return false;
+    var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
+    var w = b.footprint.w || 1, h = b.footprint.h || 1;
+    var f = V.canReserve(city, gx, gz, w, h); if (!f) return false;
+    var rec = { bid: b.bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
+    V.demolish(city, buildingId);
+    f.id = 'f:' + city.id + ':' + gx + ':' + gz + ':' + w + 'x' + h;
+    V.build(city, f, rec.bid, rec.lvl, rec.bodyScale, rec.style);
+    V.save(city);
+    return true;
   };
 
   V.stats = function (city) {
@@ -26648,11 +26783,27 @@ window.GAME = window.GAME || {};
   };
   /* v89.174：按**队列对象**取进度（唯一出口）—— 按格子查（buildProgress）与
      政务厅面板「在建队列」列表（按队列逐条列）共用，别处不许各算一份。 */
+  /* 建造五阶段：只由进度派生，不写存档字段；旧档/中途存档天然兼容。
+     阶段名是玩家能理解的施工顺序，不是另起一套进度。 */
+  GAME.BUILD_STAGES = [
+    { at: 0.00, name: '放线' }, { at: 0.16, name: '打基' },
+    { at: 0.46, name: '立架' }, { at: 0.78, name: '封顶' },
+    { at: 0.94, name: '收尾' }
+  ];
+  GAME.buildStageOf = function (q) {
+    if (!q || !(+q.totalTime > 0)) return null;
+    var f = Math.max(0, Math.min(1, (+q.elapsed || 0) / +q.totalTime));
+    var st = GAME.BUILD_STAGES, out = st[0];
+    for (var i = 0; i < st.length; i++) if (f >= st[i].at) out = st[i];
+    return { name: out.name, index: st.indexOf(out), frac: f };
+  };
   GAME.buildProgressOf = function (q) {
     if (!q) return null;
     var pct = Math.min(100, Math.floor(q.elapsed / q.totalTime * 100));
     var left = Math.max(0, (q.totalTime - q.elapsed) / GAME.timeScale());
-    return { pct: pct, left: left, label: pct + '% · ' + U.durExact(left) };
+    var _st = GAME.buildStageOf(q);
+    return { pct: pct, left: left, label: pct + '% · ' + U.durExact(left),
+      stage: _st ? _st.index : 0, stageName: _st ? _st.name : '' };
   };
   /* 兼容旧接口：返回展示文本 "X% · MM:SS" */
   GAME.buildPct = function (kind, idx, cityId) {
@@ -42704,7 +42855,7 @@ if (GAME.reg) {
   var M = G.map3d, V = G.cityV2;
   var active = false, city = null, base = null, root = null, scene = null;
   var tiles = [], previewTiles = [], ray = null, size = 1, sel = null, bid = 'minfang';
-  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [];
+  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [], moveId = null;
 
   var BIDS = [
     ['minfang', '居所'], ['shichang', '交易站'], ['cangku', '战储仓'],
@@ -42712,7 +42863,14 @@ if (GAME.reg) {
     ['kezhan', '征召'], ['fenghuotai', '瞭望塔']
   ];
 
-  function _canvas() { try { return G.ui && G.ui.canvasEl ? G.ui.canvasEl() : null; } catch (e) { return null; } }
+  function _canvas() {
+    try { var c0 = G.ui && G.ui.canvasEl ? G.ui.canvasEl() : null; if (c0) return c0; } catch (e) { }
+    try {
+      var best = null, ba = 0, cs = document.querySelectorAll('canvas');
+      for (var i = 0; i < cs.length; i++) { var r = cs[i].getBoundingClientRect(), a = r.width * r.height; if (a > ba) { ba = a; best = cs[i]; } }
+      return best;
+    } catch (e2) { return null; }
+  }
   function _hideLegacy() {
     if (!scene) return;
     scene.traverse(function (o) {
@@ -42791,29 +42949,39 @@ if (GAME.reg) {
     if (panel) {
       var s = panel.querySelector('.v2-sel');
       if (s) s.textContent = ok ? ('锚点 ' + sel.gx + ',' + sel.gz + ' · ' + size + '×' + size + ' 可用') : ('锚点 ' + sel.gx + ',' + sel.gz + ' · 放不下/已占');
-      var okBtn = panel.querySelector('.v2-ok'); if (okBtn) okBtn.disabled = !ok;
+      var q = (V.quoteBuild ? V.quoteBuild(city, bid, size, size) : null);
+      var m = panel.querySelector('.v2-msg');
+      if (m) m.textContent = q ? (G.costString ? G.costString(q.cost) : JSON.stringify(q.cost)) + ' · ' + Math.round(q.time) + 's' : '';
+      var okBtn = panel.querySelector('.v2-ok'); if (okBtn) okBtn.disabled = !ok || !!(q && !q.ok);
     }
   }
 
   function _selectAt(clientX, clientY) {
-    var cv = _canvas(); if (!cv || !ray || !M || !M._cam) return;
+    B.lastClick = { x: clientX, y: clientY, at: 'enter' };
+    var cv = _canvas(); if (!cv || !ray || !M || !M._cam) { B.lastClick.why = 'no cv/ray/cam'; return; }
     var r = cv.getBoundingClientRect();
     var ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, M._cam);
     var hits = ray.intersectObjects(tiles.map(function (t) { return t.mesh; }), false);
+    B.lastClick.hits = hits.length; B.lastClick.ndc = [ndc.x, ndc.y];
     if (!hits.length) return;
     sel = hits[0].object.userData.parcel;
+    if (moveId) {
+      var mid = moveId; moveId = null;
+      V.move(city, mid, sel.gx, sel.gz);
+      _refreshTiles();
+      return;
+    }
     _refreshPreview();
   }
 
   function _place() {
     if (!sel) return;
-    var f = V.reserveFootprint(city, sel.gx, sel.gz, size, size);
-    if (!f) return;
     var body = 0.55 + Math.random() * .75;       /* 占地与体量解耦：同占地可小屋可高塔 */
-    V.build(city, f, bid, 1, body, 'waste');
-    sel = null;
-    _refreshTiles();
+    var r = V.startBuild(city, { gx: sel.gx, gz: sel.gz, w: size, h: size }, bid, body, 'waste');
+    var m = panel && panel.querySelector('.v2-msg');
+    if (m) m.textContent = r && r.msg ? r.msg : '建造失败';
+    if (r && r.ok) { sel = null; _refreshTiles(); }
   }
 
   function _expand() {
@@ -42828,18 +42996,29 @@ if (GAME.reg) {
     panel.style.cssText = 'position:fixed;right:16px;top:96px;width:228px;padding:12px 14px;background:rgba(14,16,15,.93);border:1px solid rgba(255,255,255,.12);border-radius:12px;z-index:60;color:#e8e1d2;font:12px/1.6 "Microsoft YaHei",sans-serif';
     panel.innerHTML = '<div style="font-size:14px;color:#ead6aa;margin-bottom:2px">3D 圈地建造</div>'
       + '<div style="font-size:10px;color:#969082;margin-bottom:8px">占地 X×X · 建筑体量独立</div>'
-      + '<div class="v2-sel" style="font-size:11px;color:#bdb4a2;margin-bottom:8px">点选 3D 地块</div>'
+      + '<div class="v2-sel" style="font-size:11px;color:#bdb4a2;margin-bottom:4px">点选 3D 地块</div>'
+      + '<div class="v2-msg" style="font-size:10px;color:#d6b97c;margin-bottom:8px;min-height:14px"></div>'
       + '<div style="display:flex;gap:4px;margin-bottom:8px">'
       + [1, 2, 3].map(function (n) { return '<button data-size="' + n + '" style="flex:1;padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + n + '×' + n + '</button>'; }).join('')
       + '</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px">'
       + BIDS.map(function (b) { return '<button data-bid="' + b[0] + '" style="padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + b[1] + '</button>'; }).join('')
       + '</div><button class="v2-ok" style="width:100%;padding:7px;border:1px solid #8f7a4d;background:#4a3f2a;color:#f0d9a8;border-radius:7px">建造</button>'
-      + '<div style="display:flex;gap:4px;margin-top:6px"><button class="v2-expand" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">扩地一环</button>'
+      + '<div style="display:flex;gap:4px;margin-top:6px"><button class="v2-move" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">移动</button>'
+      + '<button class="v2-demolish" style="flex:1;padding:6px;border:1px solid #7a4d45;background:#2a2222;color:#d9a89a;border-radius:6px">拆除</button>'
+      + '<button class="v2-expand" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">扩地一环</button>'
       + '<button class="v2-exit" style="flex:1;padding:6px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">退出</button></div>';
     document.body.appendChild(panel);
     panel.querySelectorAll('[data-size]').forEach(function (b) { b.onclick = function () { size = +b.dataset.size; _refreshPreview(); }; });
     panel.querySelectorAll('[data-bid]').forEach(function (b) { b.onclick = function () { bid = b.dataset.bid; }; });
     panel.querySelector('.v2-ok').onclick = _place;
+    panel.querySelector('.v2-move').onclick = function () {
+      if (!sel || !sel.buildingId) return; moveId = sel.buildingId;
+      var m = panel.querySelector('.v2-msg'); if (m) m.textContent = '移动中：点新锚点（' + size + '×' + size + '）';
+    };
+    panel.querySelector('.v2-demolish').onclick = function () {
+      if (!sel || !sel.buildingId) return;
+      V.demolish(city, sel.buildingId); sel = null; _refreshTiles();
+    };
     panel.querySelector('.v2-expand').onclick = _expand;
     panel.querySelector('.v2-exit').onclick = B.exit;
   }
@@ -42863,17 +43042,34 @@ if (GAME.reg) {
     }
     V.ensure(city);
     oldVisible = base.visible; base.visible = false;
-    root = new THREE.Group(); root.position.copy(base.position); root.quaternion.copy(base.quaternion); scene.add(root);
+    root = new THREE.Group();
+    try {
+      var SP = G.mapSphere || G.sphere, cc = SP && SP.cells && SP.cells[city.ci];
+      if (cc && cc.dir && M.avatarBasis && M.surfTopAt) {
+        var fr0 = M.avatarBasis(cc.dir), rr0 = M.surfTopAt(cc.dir) + 0.03;
+        var up0 = new THREE.Vector3(fr0.up[0], fr0.up[1], fr0.up[2]);
+        var e0 = new THREE.Vector3(fr0.east[0], fr0.east[1], fr0.east[2]);
+        var s0 = new THREE.Vector3(fr0.south[0], fr0.south[1], fr0.south[2]);
+        root.position.set(cc.dir[0] * rr0, cc.dir[1] * rr0, cc.dir[2] * rr0);
+        root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(e0, up0, s0));
+      } else { root.position.copy(base.position); root.quaternion.copy(base.quaternion); }
+    } catch (eRoot) { root.position.copy(base.position); root.quaternion.copy(base.quaternion); }
+    scene.add(root);
+    try {
+      var upW = new THREE.Vector3(0,1,0).applyQuaternion(root.quaternion);
+      var southW = new THREE.Vector3(0,0,1).applyQuaternion(root.quaternion);
+      var cp = root.position.clone().addScaledVector(upW, 22).addScaledVector(southW, 18);
+      var lk = root.position.clone().addScaledVector(upW, 1);
+      M._v2BuildCam = { pos: cp.toArray(), look: lk.toArray(), up: upW.toArray() };
+    } catch (eV2C) { }
     ray = new THREE.Raycaster();
     active = true;
     _hideLegacy();
     hideTimer = setInterval(_hideLegacy, 120);
-    /* 相机拉到城内 */
+    /* 相机拉到城内：先把位姿落到城内空地，再进地表机位 */
+    try { M.teleportTo && M.teleportTo(city.ci); } catch (eT) { }
     try { M.enterHomeView && M.enterHomeView(); } catch (eC) { }
-    var cv = _canvas();
-    if (cv) {
-      cv.addEventListener('click', _clickCapture, true);
-    }
+    try { document.addEventListener('click', _clickCapture, true); } catch (eLst) { }
     _refreshTiles(); _ui();
     if (button) button.textContent = '退出圈地';
     return true;
@@ -42881,19 +43077,22 @@ if (GAME.reg) {
 
   function _clickCapture(e) {
     if (!active) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('#v2build-panel, #v2build-btn')) return;
     e.preventDefault(); e.stopPropagation();
     _selectAt(e.clientX, e.clientY);
   }
 
   B.exit = function () {
     if (!active) return;
-    var cv = _canvas(); if (cv) cv.removeEventListener('click', _clickCapture, true);
+    try { document.removeEventListener('click', _clickCapture, true); } catch (eLst2) { }
     if (root) { scene.remove(root); _dispose(root); root = null; }
+    if (M) M._v2BuildCam = null;
     if (base) base.visible = oldVisible;
     if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
     hiddenBases.forEach(function (g) { try { g.visible = true; } catch (eH) { } });
     hiddenBases = [];
-    tiles = []; previewTiles = []; sel = null; active = false;
+    tiles = []; previewTiles = []; sel = null; moveId = null; active = false;
     if (panel) { panel.remove(); panel = null; }
     if (button) button.textContent = '3D 圈地';
     city = null; base = null;
@@ -42904,7 +43103,15 @@ if (GAME.reg) {
     return B.enter();
   };
   B.active = function () { return active; };
+  B.refresh = function () { if (active) _refreshTiles(); };
   B.deps = function () { return { three: !!THREE, V: !!V, M: !!M, scene: !!scene, base: !!base, last: B.lastReason || null }; };
+  B.debug = function () {
+    var out = { active: active, base: base && base.name, baseVisible: base && base.visible, hidden: hiddenBases.length, tiles: tiles.length, rootChildren: root ? root.children.length : 0 };
+    if (root) { out.rootPos = root.position.toArray(); out.rootQ = root.quaternion.toArray(); }
+    if (tiles.length) { var t = tiles[0].mesh; out.tileLocal = t.position.toArray(); out.tileWorld = t.getWorldPosition(new THREE.Vector3()).toArray(); out.tileColor = t.material.color.getHex(); }
+    if (M && M._cam) out.cam = M._cam.position.toArray();
+    return out;
+  };
   /* 探针/调试入口（真实玩家走 3D 点击） */
   B.selectParcel = function (gx, gz) {
     if (!active || !city || !V) return false;
@@ -42913,6 +43120,15 @@ if (GAME.reg) {
   };
   B.setSize = function (n) { size = Math.max(1, Math.min(3, n | 0)); _refreshPreview(); return size; };
   B.setBid = function (b) { if (b) bid = b; return bid; };
+  B.screenOf = function (gx, gz) {
+    if (!active || !M || !M._cam) return null;
+    var t = tiles.find(function (x) { return x.parcel.gx === gx && x.parcel.gz === gz; });
+    if (!t) return null;
+    var w = t.mesh.getWorldPosition(new THREE.Vector3()), v = w.clone().project(M._cam);
+    var cv = _canvas(), r = cv ? cv.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+  };
+  B.selected = function () { return sel ? { gx: sel.gx, gz: sel.gz } : null; };
   B.place = function () { if (!active) return null; _place(); return true; };
 
   function _makeButton() {
@@ -44589,11 +44805,17 @@ if (GAME.reg) {
       b.push({ k: 'cyl', r: 0.22, h: 0.36, y: 1.58, c: 0x8a5c3b });
       b.push({ k: 'box', w: 0.30, h: 0.18, d: 0.06, y: 0.28, z: 0.44, c: 0xff7a2a });
       if (lv >= 3) b = b.concat(_KIT.pipe);
+      /* 输入/输出堆场：石块+木料在左，铁锭在右（静态形，状态灯另做）。 */
+      b.push({ k: 'box', w: 0.24, h: 0.20, d: 0.24, x: -0.48, y: 0.10, z: 0.34, c: 0x777063 });
+      b.push({ k: 'box', w: 0.18, h: 0.30, d: 0.18, x: -0.50, y: 0.15, z: 0.05, c: 0x7a6448 });
+      b.push({ k: 'box', w: 0.22, h: 0.14, d: 0.22, x: 0.46, y: 0.07, z: 0.34, c: 0x9aa4ad });
+      b.push({ k: 'box', w: 0.18, h: 0.12, d: 0.18, x: 0.48, y: 0.18, z: 0.08, c: 0xb0b8bf });
       return b;
     }
     if (kind === 'workshop') {
       var c = _KIT.foundation.concat(_KIT.wall(0x7d6a52)).concat(_KIT.flatRoof(roofC));
       c = c.concat(_KIT.crates).concat(_KIT.sign);
+      c.push({ k: 'box', w: 0.22, h: 0.16, d: 0.22, x: 0.46, y: 0.08, z: 0.32, c: 0xc9a44c });
       if (lv >= 3) c.push({ k: 'box', w: 0.24, h: 0.55, d: 0.24, x: -0.42, y: 0.28, c: 0x6e6a63 });
       return c;
     }
@@ -44751,6 +44973,37 @@ if (GAME.reg) {
     for (var ki in (e.input || {})) if (e.input[ki] > 0) a.push('耗' + (rn[ki] || ki) + ' ' + e.input[ki] + '/日');
     for (var k2 in (e.upkeep || {})) if (e.upkeep[k2] > 0) a.push('-' + (rn[k2] || k2) + ' ' + e.upkeep[k2] + '/日');
     return a.join(' · ');
+  };
+  /* 生产状态：给 3D 建筑灯/面板一个唯一口径（不让 UI 自己拼 econShort/econFull）。 */
+  PL.statusOf = function (itemId) {
+    var e = PL.econOf(itemId); if (!e) return null;
+    var b = bucket(false), rec = null;
+    if (b) for (var k in b) { if (b[k] && b[k].i === itemId) { rec = b[k]; break; } }
+    if (!rec) return { state: 'idle', color: 0x9fb8c8, label: '未运行', why: '' };
+    if (rec.econShort) return { state: 'short', color: 0xff5a5a, label: '停工', why: '缺维护/原料' };
+    if (rec.econFull) return { state: 'full', color: 0xffc46b, label: '仓满', why: '产物未取走' };
+    if (rec.roadLinked === 0) return { state: 'noroad', color: 0x9fb8c8, label: '未连路', why: '产出无 +25%' };
+    return { state: 'run', color: 0x8dffb0, label: '运转', why: '' };
+  };
+  /* 生产流程（输入→加工→输出）——面板只读这一份，不自己拼 econ 字段。 */
+  PL.flowOf = function (itemId) {
+    var it = PL.item(itemId), e = it && it.econ; if (!e) return null;
+    function rows(o) {
+      var out = [];
+      for (var k in (o || {})) if (+o[k] > 0) out.push({ key: k, name: (GAME.resName ? GAME.resName(k) : k), rate: +o[k] });
+      return out;
+    }
+    return { name: it.name, inputs: rows(e.input), outputs: rows(e.prod), upkeep: rows(e.upkeep), status: PL.statusOf(itemId) };
+  };
+  PL.flowText = function (itemId) {
+    var f = PL.flowOf(itemId); if (!f) return '';
+    function s(a) { return a.map(function (x) { return x.name + ' ' + x.rate; }).join(' · ') || '—'; }
+    return '输入 ' + s(f.inputs) + ' → ' + f.name + ' → 输出 ' + s(f.outputs)
+      + (f.upkeep.length ? '（维护 ' + s(f.upkeep) + '）' : '')
+      + (f.status ? '　· ' + f.status.label : '');
+  };
+  PL.statusText = function (itemId) {
+    var s = PL.statusOf(itemId); return s ? (s.label + (s.why ? ' · ' + s.why : '')) : '';
   };
   PL.econStats = function (cityId) {
     var b = bucket(false), prod = {}, up = {}, inp = {}, n = 0;

@@ -8740,11 +8740,27 @@ import './state.js';
   };
   /* v89.174：按**队列对象**取进度（唯一出口）—— 按格子查（buildProgress）与
      政务厅面板「在建队列」列表（按队列逐条列）共用，别处不许各算一份。 */
+  /* 建造五阶段：只由进度派生，不写存档字段；旧档/中途存档天然兼容。
+     阶段名是玩家能理解的施工顺序，不是另起一套进度。 */
+  GAME.BUILD_STAGES = [
+    { at: 0.00, name: '放线' }, { at: 0.16, name: '打基' },
+    { at: 0.46, name: '立架' }, { at: 0.78, name: '封顶' },
+    { at: 0.94, name: '收尾' }
+  ];
+  GAME.buildStageOf = function (q) {
+    if (!q || !(+q.totalTime > 0)) return null;
+    var f = Math.max(0, Math.min(1, (+q.elapsed || 0) / +q.totalTime));
+    var st = GAME.BUILD_STAGES, out = st[0];
+    for (var i = 0; i < st.length; i++) if (f >= st[i].at) out = st[i];
+    return { name: out.name, index: st.indexOf(out), frac: f };
+  };
   GAME.buildProgressOf = function (q) {
     if (!q) return null;
     var pct = Math.min(100, Math.floor(q.elapsed / q.totalTime * 100));
     var left = Math.max(0, (q.totalTime - q.elapsed) / GAME.timeScale());
-    return { pct: pct, left: left, label: pct + '% · ' + U.durExact(left) };
+    var _st = GAME.buildStageOf(q);
+    return { pct: pct, left: left, label: pct + '% · ' + U.durExact(left),
+      stage: _st ? _st.index : 0, stageName: _st ? _st.name : '' };
   };
   /* 兼容旧接口：返回展示文本 "X% · MM:SS" */
   GAME.buildPct = function (kind, idx, cityId) {

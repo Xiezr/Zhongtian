@@ -5893,6 +5893,14 @@ import './data.js';
   /* 建造完成 */
   GAME.applyBuildDone = function (q) {
     var s = GAME.state;
+    if (q && q.type === 'v2build') {
+      try { if (GAME.cityV2 && GAME.cityV2.completeJob) GAME.cityV2.completeJob(q); } catch (eV2D) { }
+      try { if (GAME.cityV2Build && GAME.cityV2Build.refresh) GAME.cityV2Build.refresh(); } catch (eV2R) { }
+      if (GAME.sfx) GAME.sfx('build');
+      if (GAME.log) GAME.log((q.v2 && q.v2.bid ? (GAME.DATA.BUILDINGS[q.v2.bid] ? GAME.DATA.BUILDINGS[q.v2.bid].name : q.v2.bid) : '建筑') + '建造完成', 'sys', 'build');
+      if (GAME.statBump) GAME.statBump('buildDone', 1);
+      return;
+    }
     if (GAME.sfx) GAME.sfx('build');      /* v89.93（E4）：落成有声音（反馈层） */
     /* v158.13（S4）：采集场施工完成 —— 落到**星球地块**上（RS 唯一写出口）。
        ⚠️ 与上面 ext_build 分支是两条账：extGrid 迁移后已清零，

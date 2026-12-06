@@ -3,7 +3,7 @@
  "_why": "唯一权威清单。以前\"模块清单\"在仓库里有 8 份，加一个模块要改 8 处，漏一处就假红/假绿。",
  "_bundlesAre": "packaging-only（只决定文件拼进哪个包，不约束谁可以调谁）",
  "_layoutFrom": "js/modules.json",
- "sourceHash": "40e9c567f7eafbe0",
+ "sourceHash": "95268eaa2281f45d",
  "layout": {
   "order": [
    "core",
@@ -527,15 +527,17 @@
   {
    "name": "cityv2",
    "file": "js/cityv2.js",
-   "lines": 186,
+   "lines": 313,
    "bundle": "core",
    "duty": "js/cityv2.js —— 城市 v2 数据层（3D 空间为准，3m 只是施工量子）",
-   "deps": []
+   "deps": [
+    "data"
+   ]
   },
   {
    "name": "cityv2build",
    "file": "js/cityv2build.js",
-   "lines": 245,
+   "lines": 310,
    "bundle": "core",
    "duty": "js/cityv2build.js —— 3D 圈地建造入口（CityV2 地块编辑器）",
    "deps": []
@@ -659,7 +661,7 @@
   {
    "name": "domain",
    "file": "js/domain.js",
-   "lines": 9910,
+   "lines": 9926,
    "bundle": "core",
    "duty": "domain.js  核心业务逻辑（真实数值版）",
    "deps": [
@@ -1030,7 +1032,7 @@
   {
    "name": "map3d",
    "file": "js/map3d.js",
-   "lines": 21542,
+   "lines": 21561,
    "bundle": "ui",
    "duty": "map3d.js — Three.js **星球 3D 地图**（cube-sphere 地形 + 等面积地块）",
    "deps": [
@@ -1045,8 +1047,8 @@
     "mobs",
     "ui-space",
     "data",
-    "weapons",
     "placement",
+    "weapons",
     "fog",
     "atmo",
     "village",
@@ -1157,7 +1159,7 @@
   {
    "name": "placement",
    "file": "js/placement.js",
-   "lines": 969,
+   "lines": 1006,
    "bundle": "core",
    "duty": "placement.js — 地块放置物引擎（P1：纯放置，组件接口预留）",
    "deps": [
@@ -1364,7 +1366,7 @@
   {
    "name": "state",
    "file": "js/state.js",
-   "lines": 6683,
+   "lines": 6691,
    "bundle": "core",
    "duty": "state.js  运行时状态 / 存档 / 工具函数 / 时间轮（真实数值版 v3）",
    "deps": [
@@ -1957,7 +1959,7 @@
   {
    "name": "ui-space",
    "file": "js/ui-space.js",
-   "lines": 1676,
+   "lines": 1688,
    "bundle": "ui",
    "duty": "ui-space.js　星空 · 星系 / 空间站 / 殖民 / 深空远征 / 3D 预览",
    "deps": [
@@ -1968,8 +1970,8 @@
     "ship",
     "data",
     "map",
-    "state",
     "placement",
+    "state",
     "ui-view",
     "ui-planet",
     "fleet",

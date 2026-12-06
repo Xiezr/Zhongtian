@@ -2318,11 +2318,11 @@ import './gltf.js';
         var cds = [cSW.d, cSE.d, cNE.d, cNW.d];
         var esNat = [cSW.e, cSE.e, cNE.e, cNW.e];
         /* 高度：整平格**四角同高**（水平台面）；否则跟随自然地形 */
-        /* 2026-12-06（老板「地形自然成型，六边形只是切割，不塑造形态」）：
-           顶面**一律取自然四角高度**。整平层号（th）只保留给玩法/墙体判定，
-           不再把每格抬成水平台面 —— 这是"异常抬起的正方形"的直接来源。 */
-        var isT = false;
-        var es = esNat;
+        /* 2026-12-06：**只有被编辑（整平/挖填）的格**用层号做水平台面；
+           自然格一律取自然四角高度。这样既保留存档里的地形编辑（城台/铲平），
+           又不会让自然地形被整平层号塑造成方格。 */
+        var isT = (th != null);
+        var es = isT ? [Math.max(0, th), Math.max(0, th), Math.max(0, th), Math.max(0, th)] : esNat;
         /* ============================================================
          * 2026-12-05（老板「裸露层并未从生成层面解决」）
          * 小高差台阶不再生成垂直侧壁：顶面直接斜到邻格。
@@ -2336,8 +2336,9 @@ import './gltf.js';
         var BEVEL_M = 1.0;
         for (var kb = 0; kb < 4; kb++) {
           var kb2 = (kb + 1) % 4;
-          var e0B = esNat[kb];
-          var e1B = esNat[kb2];
+          var nthB = _terrHOfIJ(_NB0[kb][0], _NB0[kb][1]);
+          var e0B = (nthB != null) ? Math.max(0, nthB) : esNat[kb];
+          var e1B = (nthB != null) ? Math.max(0, nthB) : esNat[kb2];
           var dhB = Math.max(es[kb] - e0B, es[kb2] - e1B);
           if (dhB > 0.02 && dhB * HSC <= BEVEL_M) {
             esTop[kb] = Math.min(esTop[kb], e0B);
@@ -2419,9 +2420,10 @@ import './gltf.js';
         var _wcBot = [0.30, 0.30, 0.29];      /* 母岩：冷灰 */
         for (k = 0; k < 4; k++) {
           var k2 = (k + 1) % 4;
-          /* 侧壁也只比自然高度：整平台面不再参与地形几何 */
-          var e0 = esNat[k];
-          var e1 = esNat[k2];
+          /* 邻格在这条边上的两端高度：整平 → 它的台面；否则就是同一对格点的自然高度 */
+          var nth = _terrHOfIJ(NB[k][0], NB[k][1]);
+          var e0 = (nth != null) ? Math.max(0, nth) : esNat[k];
+          var e1 = (nth != null) ? Math.max(0, nth) : esNat[k2];
           if (es[k] - e0 < 0.02 && es[k2] - e1 < 0.02) continue;   /* 邻格不低 → 让邻格画 */
           /* 小高差已在顶面斜接掉 → 不再生成垂直壁（老板「裸露层」的真修法） */
           if (Math.max(es[k] - e0, es[k2] - e1) * HSC <= BEVEL_M) continue;
@@ -10554,7 +10556,7 @@ import './gltf.js';
       M.FOLLOW = false;
       if (M._surf) { try { M.surfaceMode(false); } catch (eFlyExit) { } }
     }
-    if (M._surf || M.FOLLOW || fly.phase === 'dock') {
+    if ((M._surf || M.FOLLOW || fly.phase === 'dock') && fly.phase !== 'boarded') {
       /* ============================================================
        * v159.0（老板「仍然没有看到飞行器，不是相机的问题」）
        * ------------------------------------------------------------
@@ -12223,9 +12225,10 @@ import './gltf.js';
     f.holdR = Math.hypot(f.pos[0], f.pos[1], f.pos[2]);
     f.active = true;                                 /* ← 操纵对象切换成飞行器 */
     M._surfInspect = false;                          /* v158.63：登机即退出"看机"机位 */
-    /* 退出地表态：`_onShip` 一旦为真，placeCamera 就不会再派生地表；
-       surfaceMode(false) 把相机推离地面，随后飞行机位接管（同一帧内完成）。 */
-    try { M._surf = false; M.surfaceMode(false); } catch (eB1) { }
+    /* 2026-12-06（老板「一上飞机周围全黑了」）：登机时还停在地面，
+       不能拆地表层（拆了只剩远景球面，夜里全黑）。保持 `_surf` 原状：
+       从地表登机就留在地表相机（锚点=机上人物），起飞程序里再让位。 */
+    try { M._surfInspect = false; } catch (eB1) { }
     /* 人物位姿收到飞行器所在点（再下机时人从这里出来） */
     try {
       var _bd = _flyVec(f.pos).normalize();
@@ -12900,6 +12903,14 @@ import './gltf.js';
     try { _navRouteUpdate(); } catch (eNav0) { }
     try { _syncBeacons(); } catch (eBcn0) { }
     try { buildCity3D(); } catch (eCity1) { }
+    if (M._v2BuildCam) {
+      try {
+        cam.position.fromArray(M._v2BuildCam.pos);
+        if (M._v2BuildCam.up) cam.up.fromArray(M._v2BuildCam.up); else cam.up.set(0, 1, 0);
+        cam.lookAt(M._v2BuildCam.look[0], M._v2BuildCam.look[1], M._v2BuildCam.look[2]);
+        return;
+      } catch (eV2Cam) { }
+    }
     /* P-1：ACES 分支每帧更新太阳阴影相机；新重建的网格按需补换 PBR 材质 */
     try { if (M._artShadowTick) M._artShadowTick(); } catch (eAST) { }
     try {
@@ -13973,6 +13984,7 @@ import './gltf.js';
         }
       }
     } catch (ePW) { }
+    try { _econLampTick(); } catch (eELT) { }
     /* ============================================================
      * v158.83：跃迁状态机 —— **必须在每帧真入口里**（见 preloadSteps 处的复盘）。
      * 放在最前面：hold 段 `M.rebuild()` 置 built=false 后，本帧下面就会重建，
@@ -18411,6 +18423,20 @@ import './gltf.js';
    * 唯一区别：朝向用**玩家可控的 yaw**（记录里带 y 字段），不是按 ci 随机。
    * ============================================================ */
   var plRoot = null, plGhost = null, _plVer = -1;
+  function _econLampTick() {
+    if (!plRoot || !GAME.place || !GAME.place.statusOf) return;
+    var now = Date.now();
+    if (now - (M._econLampAt || 0) < 650) return;
+    M._econLampAt = now;
+    for (var i = 0; i < plRoot.children.length; i++) {
+      var g = plRoot.children[i], lamp = g && g.userData && g.userData.econLamp;
+      if (!lamp) continue;
+      try {
+        var st = GAME.place.statusOf(g.userData.econItemId);
+        if (st && lamp.material) lamp.material.color.setHex(st.color);
+      } catch (eEL) { }
+    }
+  }
 
   /* 一格的世界宽度（40962 格时 ≈3.26）。目录里的 w=1 取 0.8 格宽 ——
      太大会糊住相邻格，太小则像地上撒了把芝麻。 */
@@ -18430,6 +18456,7 @@ import './gltf.js';
   function makeProp(item, ghost, rec) {
     var grp = new THREE.Group();
     var parts = null;
+    var _maxY = 0.4;
     if (item && item.kit && GAME.place && GAME.place.kitParts) {
       try { parts = GAME.place.kitParts(item.kit, item, rec); } catch (eKit) { parts = null; }
     }
@@ -18458,7 +18485,22 @@ import './gltf.js';
       m.position.set(p.x || 0, p.y || 0, p.z || 0);
       if (p.rx) m.rotation.x = p.rx * Math.PI / 180;
       grp.add(m);
+      _maxY = Math.max(_maxY, (p.y || 0) + (p.h || 0.4));
     }
+    /* 生产状态灯：绿=运转 / 红=停工缺料 / 黄=仓满 / 灰=未连路。
+       灯只读 PL.statusOf 的唯一口径，地图/面板不会各写一套判断。 */
+    try {
+      var _st = (item && item.id && GAME.place && GAME.place.statusOf) ? GAME.place.statusOf(item.id) : null;
+      if (_st && !ghost) {
+        var lamp = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.11),
+          new THREE.MeshBasicMaterial({ color: _st.color }));
+        lamp.position.set(0, _maxY + 0.16, 0);
+        lamp.name = 'econLamp'; lamp.renderOrder = 4;
+        grp.add(lamp);
+        grp.userData.econLamp = lamp;
+        grp.userData.econItemId = item.id;
+      }
+    } catch (eLamp) { }
     return grp;
   }
   /* 把一件物品坐到某格上：+Y 对法线、贴地表、再绕竖轴转 yaw（度）。
@@ -18926,42 +18968,19 @@ import './gltf.js';
 
       /* ---------- 城基：逐格台基 + 主街/巷 + 中心广场 ---------- */
       var Pg = [];
-      var _pad = function (lx2, lz2, ly, topC) {
-        Pg.push({ geo: new THREE.BoxGeometry(_pitch * 0.99, 4.0, _pitch * 0.99), m: _cityM(lx2, ly - 2.0, lz2), c: C.dirtDD });
-        Pg.push({ geo: new THREE.BoxGeometry(_pitch * 0.995, 0.12, _pitch * 0.995), m: _cityM(lx2, ly - 0.06, lz2), c: topC });
-      };
+      /* 旧实现（逐格 4m 台基）已删除，不再保留死代码。 */
       var cellTop = [];
       cg.userData.cellTop = cellTop;
-      /* ============================================================
-       * 2026-12-06（老板「地形受正方形影响，一格一格；正方形只切割」）
-       * ------------------------------------------------------------
-       * 旧城基 = 每格一块 4m 方台 + 顶板；坡上就是一片高低不同的方柱，
-       * 远看像地形被方格塑造。现在改为**一块整台**：高度取城域自然地形最高点，
-       * 建筑/街道/广场全部落在这一平面；城市只在“城域”这一级是一个台，
-       * 不再逐格起伏。
-       * ============================================================ */
+      /* 2026-12-06：单块城台（旧逐格 4m 台基已删除）。高度取城域自然地形最高点；
+         纯依赖地形会让湖边城沉到水下，故先保留这一块贴地城台；后续再做“地形缓坡抬升”版。 */
       var _flatTop = -1e9;
       for (var _kf = 0; _kf < cells.length; _kf++) {
         var _vt = _padTopAt(_xOf(_kf % colN), _zOf((_kf / colN) | 0));
         if (_vt > _flatTop) _flatTop = _vt;
       }
       _flatTop += 0.02;
-      /* 2026-12-06（老板「那么多柱子，究竟是何 / 是地面凸起」）：城在湖/海里时，
-         城台顶可能低于水面 —— 水覆盖整座城，只露出几段城墙，看起来就是几根
-         “蓝色石柱”。城台顶低于附近水位时，把整台抬到水面之上。 */
-      try {
-        var _ciC = SP.nearestCell([cdir.x, cdir.y, cdir.z]);
-        var _wC = SP.waterAt ? SP.waterAt(_ciC) : null;
-        var _cC = SP.cells[_ciC];
-        var _wlC = _wC ? (+_wC.lvl || 0)
-          : ((_cC && _cC.type === 'lake' && (+_cC.e || 0) <= 0.002) ? (M.WATERLEVEL || 0.038) : 0);
-        var _wlLocal = (R + _wlC * HSC + 0.05) - _baseR;
-        if (_flatTop < _wlLocal + 0.45) _flatTop = _wlLocal + 0.45;
-      } catch (eWlC) { }
       _lyAt = function () { return _flatTop; };
       _padTopAt = function () { return _flatTop; };
-      /* v2026-12-06：城台顶 = 城域最高地形整平后的真实可站立面。
-         旧 surfTopAt 只按城心自然地形算，人会沉在城台里、镜头也埋在台内。 */
       _cityPlates = _cityPlates.filter(function (p0) { return p0.cityId !== city.id; });
       _cityPlates.push({ cityId: city.id, ci: city.ci,
         dir: [cdir.x, cdir.y, cdir.z], east: [t1.x, t1.y, t1.z], south: [t2.x, t2.y, t2.z],
