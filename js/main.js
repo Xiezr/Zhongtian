@@ -101,39 +101,11 @@ import './agenda.js';   /* v157.70：行动台（5 个轻量决策玩法 · 自�
       case 'page': ui.setPage(el.dataset.key, Number(el.dataset.n)); break;
       /* v20：弹窗内翻页 —— 重绘**弹窗**而非中央视图 */
       case 'mpage': ui.setModalPage(el.dataset.key, Number(el.dataset.n)); break;
-      case 'city-3d': {
-        /* 2026-12-05（老板）：入口已退役 —— 城内独立 scene3d 3D 不再从 UI 触发，
-           全面采用地图实体 3D。case 保留兼容探针/回退调用，删 UI 不删出口。 */
-        /* v140：城内 3D 俯瞰（读同一份 city 数据，不改任何字段） */
-        var _r3d = (GAME.scene3d && GAME.scene3d.openCity) ? GAME.scene3d.openCity() : null;
-        if (!_r3d || !_r3d.ok) toast((_r3d && _r3d.msg) || '打不开 3D 视图');
-        break;
-      }
-      case 'city-enter-3d': {
-        /* 2026-12-05（老板）：旧 scene3d 城内 3D 入口已退役（UI 不再给按钮）；
-           地图实体 3D 走 `district-enter`。case 保留兼容旧探针/回退。 */
-        /* v142：地图 → 城市面板 → **直接落到 3D 街区**。
-           为什么不复用 city-enter 再让玩家点右下角：那是两步，而且第二步在
-           2D 棋盘右下角，第一次玩根本看不见。这里仍是"进入城市"那条路
-           （setCity → setView('city') → refreshAll），只是最后多开一层 3D。 */
-        var c3id = el.dataset.city, c3 = GAME.cityById(c3id);
-        if (!c3) { ui.toast('城市不存在'); break; }
-        ui._swPlanetId = null;
-        ui.closeAllModals();
-        ui.setCity(c3id);
-        /* 视图重绘出问题（比如某个面板拿不到数据）不该让"进城"整个失败 ——
-           v142 实测过一次：2D 城市页抛错，玩家看到的就是"点了没反应"。 */
-        try { ui.setView('city'); } catch (e) { /* 3D 仍然要开 */ }
-        try { GAME.refreshAll(); } catch (e) { /* 同上 */ }
-        var r3d = (GAME.scene3d && GAME.scene3d.openCity) ? GAME.scene3d.openCity() : null;
-        if (!r3d || !r3d.ok) toast((r3d && r3d.msg) || '打不开 3D 视图');
-        break;
-      }
       case 'district-enter': {
         /* 2026-12-05（老板）：**城市 3D 的唯一入口** —— 地图实体 3D（同一坐标系街区）。
            旧 scene3d 的 city-3d / city-enter-3d 均已从 UI 撤下。 */
         /* v158.2（P2 大世界）：同一坐标系走进街区 —— 不切场景、不读盘。
-           与上面的 city-enter-3d 并存：那条是旧 scene3d 独立 renderer，本条不动它。 */
+           2026-12-07（T6.4）：旧 scene3d 的 city-3d / city-enter-3d 已删除，本条是唯一入口。 */
         var deId = el.dataset.city, deC = GAME.cityById(deId);
         if (!deC) { ui.toast('城市不存在'); break; }
         var deM = GAME.map3d, deCi = (deC.ci != null) ? (deC.ci | 0) : (GAME.state && GAME.state._standCi);

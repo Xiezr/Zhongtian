@@ -17,7 +17,7 @@
   var M = G.map3d, V = G.cityV2;
   var active = false, city = null, base = null, root = null, scene = null;
   var tiles = [], previewTiles = [], ray = null, size = 1, sel = null, bid = 'minfang';
-  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [], moveId = null;
+  var oldVisible = true, panel = null, button = null, down = null, pending = false, hideTimer = null, hiddenBases = [], moveId = null, queueTimer = null;
 
   var BIDS = [
     ['minfang', '居所'], ['shichang', '交易站'], ['cangku', '战储仓'],
@@ -113,7 +113,10 @@
       if (s) s.textContent = ok ? ('锚点 ' + sel.gx + ',' + sel.gz + ' · ' + size + '×' + size + ' 可用') : ('锚点 ' + sel.gx + ',' + sel.gz + ' · 放不下/已占');
       var q = (V.quoteBuild ? V.quoteBuild(city, bid, size, size) : null);
       var m = panel.querySelector('.v2-msg');
-      if (m) m.textContent = q ? (G.costString ? G.costString(q.cost) : JSON.stringify(q.cost)) + ' · ' + Math.round(q.time) + 's' : '';
+      if (m) m.textContent = q
+        ? ((G.costString ? G.costString(q.cost) : JSON.stringify(q.cost)) + ' · ' + Math.round(q.time) + 's'
+           + (q.ok ? '' : (' · ' + (q.msg || '不可建造'))))
+        : '';
       var okBtn = panel.querySelector('.v2-ok'); if (okBtn) okBtn.disabled = !ok || !!(q && !q.ok);
     }
   }
@@ -130,8 +133,12 @@
     sel = hits[0].object.userData.parcel;
     if (moveId) {
       var mid = moveId; moveId = null;
-      V.move(city, mid, sel.gx, sel.gz);
+      var mr = V.move(city, mid, sel.gx, sel.gz);
       _refreshTiles();
+      if (panel) {
+        var mm = panel.querySelector('.v2-msg');
+        if (mm) mm.textContent = (mr && mr.msg) ? mr.msg : ((mr && mr.ok) ? '开始迁移' : '迁移失败');
+      }
       return;
     }
     _refreshPreview();
@@ -149,6 +156,48 @@
   function _expand() {
     V.expand(city, 1);
     _refreshTiles();
+    if (V.lastExpand && !V.lastExpand.ok && panel) {
+      var m = panel.querySelector('.v2-msg');
+      if (m) m.textContent = V.lastExpand.msg;
+    }
+  }
+
+  function _queueJobs() {
+    var s = G.state, out = [];
+    if (!s || !city || !s.queues || !s.queues.build) return out;
+    s.queues.build.forEach(function (q) {
+      if (q && q.type === 'v2build' && q.v2 && (q.cityId === city.id || q.cityId == null)) out.push(q);
+    });
+    return out;
+  }
+  function _queueName(q) {
+    try {
+      var d = G.DATA && G.DATA.BUILDINGS && G.DATA.BUILDINGS[q.v2 && q.v2.bid];
+      return (d && d.name) || (q.v2 && q.v2.bid) || '建筑';
+    } catch (e) { return '建筑'; }
+  }
+  function _refreshQueue() {
+    if (!panel || !city) return;
+    var box = panel.querySelector('.v2-queue'); if (!box) return;
+    var jobs = _queueJobs();
+    if (!jobs.length) { box.innerHTML = '<div style="font-size:10px;color:#7f7a70;padding:2px 0">暂无施工</div>'; return; }
+    box.innerHTML = jobs.map(function (q, i) {
+      var pct = Math.max(0, Math.min(100, Math.round(100 * (q.elapsed || 0) / (q.totalTime || 1))));
+      return '<div style="padding:5px 0;border-top:1px solid rgba(255,255,255,.07)">'
+        + '<div style="display:flex;justify-content:space-between;gap:4px"><span style="color:#d9cbaa;font-size:10px">'
+        + _queueName(q) + ' · ' + (q.v2.gx) + ',' + (q.v2.gz) + '</span>'
+        + '<button data-v2cancel="' + i + '" style="padding:1px 5px;border:1px solid #7a4d45;background:#2a2222;color:#d9a89a;border-radius:4px;font-size:9px">取消</button></div>'
+        + '<div style="height:4px;background:#24231f;border-radius:3px;margin-top:3px;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:#9b7c43"></div></div>'
+        + '<div style="font-size:9px;color:#969082;text-align:right">' + pct + '%</div></div>';
+    }).join('');
+    box.querySelectorAll('[data-v2cancel]').forEach(function (b) {
+      b.onclick = function () {
+        var q = jobs[+b.dataset.v2cancel]; if (!q) return;
+        var r = (G.cancelV2Build) ? G.cancelV2Build(city.id, q.v2.gx, q.v2.gz) : { ok: false, msg: '取消出口缺失' };
+        var m = panel.querySelector('.v2-msg'); if (m) m.textContent = (r && r.msg) || '已取消';
+        _refreshTiles(); _refreshQueue();
+      };
+    });
   }
 
   function _ui() {
@@ -160,6 +209,7 @@
       + '<div style="font-size:10px;color:#969082;margin-bottom:8px">占地 X×X · 建筑体量独立</div>'
       + '<div class="v2-sel" style="font-size:11px;color:#bdb4a2;margin-bottom:4px">点选 3D 地块</div>'
       + '<div class="v2-msg" style="font-size:10px;color:#d6b97c;margin-bottom:8px;min-height:14px"></div>'
+      + '<div style="font-size:10px;color:#969082;margin-bottom:3px">施工队列</div><div class="v2-queue" style="margin-bottom:8px"></div>'
       + '<div style="display:flex;gap:4px;margin-bottom:8px">'
       + [1, 2, 3].map(function (n) { return '<button data-size="' + n + '" style="flex:1;padding:4px;border:1px solid #5a5348;background:#2a2822;color:#d9cbaa;border-radius:6px">' + n + '×' + n + '</button>'; }).join('')
       + '</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px">'
@@ -180,6 +230,9 @@
     panel.querySelector('.v2-demolish').onclick = function () {
       if (!sel || !sel.buildingId) return;
       V.demolish(city, sel.buildingId); sel = null; _refreshTiles();
+      var dm = panel.querySelector('.v2-msg');
+      if (dm) dm.textContent = (V.lastDemolishBack && G.costString)
+        ? ('拆除返还 ' + G.costString(V.lastDemolishBack)) : '已拆除';
     };
     panel.querySelector('.v2-expand').onclick = _expand;
     panel.querySelector('.v2-exit').onclick = B.exit;
@@ -232,7 +285,8 @@
     try { M.teleportTo && M.teleportTo(city.ci); } catch (eT) { }
     try { M.enterHomeView && M.enterHomeView(); } catch (eC) { }
     try { document.addEventListener('click', _clickCapture, true); } catch (eLst) { }
-    _refreshTiles(); _ui();
+    _refreshTiles(); _ui(); _refreshQueue();
+    if(queueTimer) clearInterval(queueTimer); queueTimer=setInterval(_refreshQueue,500);
     if (button) button.textContent = '退出圈地';
     return true;
   };
@@ -252,6 +306,7 @@
     if (M) M._v2BuildCam = null;
     if (base) base.visible = oldVisible;
     if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
+    if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
     hiddenBases.forEach(function (g) { try { g.visible = true; } catch (eH) { } });
     hiddenBases = [];
     tiles = []; previewTiles = []; sel = null; moveId = null; active = false;
@@ -268,7 +323,7 @@
   B.refresh = function () { if (active) _refreshTiles(); };
   B.deps = function () { return { three: !!THREE, V: !!V, M: !!M, scene: !!scene, base: !!base, last: B.lastReason || null }; };
   B.debug = function () {
-    var out = { active: active, base: base && base.name, baseVisible: base && base.visible, hidden: hiddenBases.length, tiles: tiles.length, rootChildren: root ? root.children.length : 0 };
+    var out = { active: active, base: base && base.name, baseVisible: base && base.visible, hidden: hiddenBases.length, queue: _queueJobs().length, tiles: tiles.length, rootChildren: root ? root.children.length : 0 };
     if (root) { out.rootPos = root.position.toArray(); out.rootQ = root.quaternion.toArray(); }
     if (tiles.length) { var t = tiles[0].mesh; out.tileLocal = t.position.toArray(); out.tileWorld = t.getWorldPosition(new THREE.Vector3()).toArray(); out.tileColor = t.material.color.getHex(); }
     if (M && M._cam) out.cam = M._cam.position.toArray();

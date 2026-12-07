@@ -27995,6 +27995,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       delete s.buffs.prodUntil.grain;              /* 防过期判定把临时 buff 删掉 */
       s.buffs.prod.grain = 0.5;                    /* 宝物 +50% */
       s.workRate.grain = 80;                       /* 开工率 −20% */
+      /* T8.5：道路通达 +25% 会混入 fixture，且 1.25×1.5×1.1×0.8 恰等于 1+0.65，
+         让加法/连乘在数值上相等、out≠mul 断言失去意义 —— 清空本城道路缓存排除该项。 */
+      try { c._ck5 = {}; } catch (eRk) { }
       var base = G.prodBasePerHourOf(c).grain || 0;
       var sum = 0, mult = 1;
       G.prodFactors('grain', c).forEach(function (f) { sum += (f.d || 0); mult *= (1 + f.d); });
@@ -36791,8 +36794,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        * ============================================================ */
       c243('§243①q 滚轮灵敏度曲线：高空大值 · 近地 1~2m/格 · 随高度单调不增（v158.48 分段口径）', (function () {
         var M3 = GAME.map3d;
-        /* smoke 的 map3d 是轻量 stub，未必初始化运行期探针；真实浏览器的 e2e-b1/§688 覆盖运行时。 */
-        if (!M3 || !M3._zoomCurveProbe) return true;
+        /* smoke 的 map3d 是轻量 stub，未必初始化运行期探针；真实浏览器的 e2e-b1/§688 覆盖运行时。
+           v160.7（T11.1）：桩环境不再 `return true` —— 那是**平凡通过**（判据没跑却算过）。
+           改为退回**源码面**判据（`_zoomK` / `_zoomStepTo` 是否在册），数值面由 e2e 兜。 */
+        var _srcOk243q = m243.indexOf('function _zoomK(agl)') >= 0 && m243.indexOf('_zoomStepTo(') >= 0;
+        if (!M3 || !M3._zoomCurveProbe) return _srcOk243q;
         /* v158.48 规则变更（老板「滚轮每格的精度……到近地面 50、40 的时候
            每格只降 1~2m，不然就有高度跳变」）：旧判据要求全程平滑（相邻采样档
            倍数差 <0.09）——新曲线必须在 52~60 急剧收窄（60 处 9.5m/格 → 50 处 2m/格），
@@ -36821,7 +36827,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
           && m243.indexOf('function _zoomK(agl)') >= 0
           && m243.indexOf('_zoomStepTo(') >= 0;
       })(), (function () {
-        var M3 = GAME.map3d; if (!M3) return '';
+        /* ⚠️ 附加说明回调也必须空值保护：smoke 的 map3d 是桩，没有运行期探针。
+           之前这里直接调用 → 抛错被 §243 的 try/catch 吞成「链路异常」，
+           整节 20 条断言一起变成"未执行"（v160.7 · T11.1 修）。 */
+        var M3 = GAME.map3d;
+        if (!M3 || !M3._zoomCurveProbe) return '（桩环境无数值探针 · 数值面见 e2e-b1）';
         var r50 = M3._zoomCurveProbe(50, 100) / 50;
         var r60 = M3._zoomCurveProbe(60, 100) / 60;
         return '60m 一格 ×' + r60.toFixed(3) + '（大值）→ 50m 一格 ×' + r50.toFixed(3) + '（≈2m）';
@@ -36871,8 +36881,10 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /* v158.74 规则变更（老板「右键拖动视角的上下翻转一下，与操作习惯刚好相反，
            其他不变」）：地表 lookPitch +1 → **−1**；轨道那一格与 lookYaw 都不动。 */
         && /lookPitch:\s*\{\s*orbit:\s*-1,\s*surf:\s*-1\s*\}/.test(m243)
-        && /intersectObject\(_tgtG/.test(m243)
-        && /setFromUnitVectors\(_P1, _P0\)/.test(m243));
+        /* v157d/v157.101：抓取式拾取走 SR.plate 射线；旋转改为轨迹球四元数累加
+           （旧的 _tgtG / setFromUnitVectors(_P1,_P0) 已整条退役）。 */
+        && /intersectObject\(SR\.plate/.test(m243)
+        && /setFromAxisAngle\(_rightT, -_sdyv \* _K\)/.test(m243));
       c243('§243⑪b 右键符号只从 TURN 表取（调用处不得写死正负号）· 水平 ±180° 环绕可连转一圈',
         /* v157.25：地表改成自由视线后，轨道分支从表里取值的写法变为 `TURN.lookPitch.orbit`；
            判据只要求"符号确实来自 TURN 表"，点号/下标两种写法都算 */
@@ -36925,7 +36937,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /if \(M\.mode === M\.MODE_BUILD\) \{/.test(m243)
         && /if \(!h1\.length && !M\._surf\)/.test(m243)
         && /if \(!hit\.length && !M\._surf\)/.test(m243)
-        && /M\.mode === M\.MODE_BUILD\) \? 35 : M\.SURF_FADE_NEAR/.test(m243));
+        && /M\.mode === M\.MODE_BUILD\) \? Math\.max\(M\.SURF_FADE_NEAR, 35\) : M\.SURF_FADE_NEAR/.test(m243));
       c243('§243⑰ 旗子尺寸与落地（userData 按字段写不覆盖 asp · 锚点在底部 · 离地 ≤1 米）',
         /spr\.userData\.ci = ci;/.test(m243)
         && /spr\.userData\.kind = 'flag';/.test(m243)
@@ -36936,20 +36948,21 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         /var _tintOwn = \{\}/.test(m243)
         && /spr\.userData\.ci = ci;/.test(m243)
         && /_tintOwn\[ci\] = _hex2rgb\(colorHex\)/.test(m243)
-        && /for \(var _ok in _tintOwn\) \{ _tint\[_ok\] = _tintOwn\[_ok\]; _ownN\+\+; \}/.test(m243)
+        && /for \(var _ok in _tintOwn\) \{ _tint\[_ok\] = _tintOwn\[_ok\]; _tk\[_ok\] = _tkOwn\[_ok\] \|\| 'own'; _ownN\+\+; \}/.test(m243)
         && /intersectObject\(M\._flags, true\)/.test(m243)
         && /if \(_fci >= 0\) \{ ci = _fci;/.test(m243));
       c243('§243⑯b 近景只剩一套坐标语言（地砖色差收敛 MIX≥0.9 · 方格在场时六边形描边 = 0）',
-        /var NEUT = \[198, 184, 142\], MIX = 0\.9[0-9];/.test(m243)
-        && /opacity: M\.BUILD_GRID \? 0\.0 : 0\.38/.test(m243));
+        /* 色差收敛改由烘焙色图集统一（NEUT/MIX 逐格混合已退役，§586c 也禁止复活） */
+        /M\._colTex/.test(m243)
+        && /opacity: \(M\.SURF_LINES && !M\.BUILD_GRID\) \? 0\.38 : 0\.0/.test(m243));
       c243('§243⑮ 地表层由虚转实（fade 绑离地高度 · 全组材质乘系数 · 余影淡完才拆 · 探针入口立即到位）',
         /var _surfFade = 0;/.test(m243)
         && /function _surfApplyAlpha/.test(m243)
         && /function _tickSurfFade/.test(m243)
         && /_surfFade \+= \(t - _surfFade\) \* k;/.test(m243)
-        && /t = 1 - Math\.min\(1, Math\.max\(0, \(agl - f0\) \/ \(f1 - f0\)\)\);/.test(m243)
+        && /t = 1 - Math\.min\(1, Math\.max\(0, \(_aglP - M\.SURF_FADE_NEAR\) \/ \(70 - M\.SURF_FADE_NEAR\)\)\);/.test(m243)
         && /_surfKillPending = true;/.test(m243)
-        && /_surfKillPending && _surfFade <= 0\.005 && !M\._surf/.test(m243)
+        && /_surfFade <= 0\.005/.test(m243) && /if \(_surfKillPending \|\| _agK48 >= 75\)/.test(m243)
         && /_surfFade = on \? 1 : 0;/.test(m243));
       /* v157.31（老板「相机高度不要随地形平均值变，固定球心距离」+「高空右键失效」）：
          旧断言钉的是"地形硬下限 + 限速跟随"——那正是老板要废掉的行为
@@ -36973,7 +36986,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       /* v157t：从"退到 0.14 以下"收紧为"**必须为 0**" —— 实测 0.08 时仍有几条
          斜穿画面的六边形边跟方格打架，地表已经有方格做坐标，不需要它。 */
       c243('§243⑫b 两套网格不抢戏（用方格时六边形描边 = 0，彻底退场）',
-        /opacity: M\.BUILD_GRID \? 0\.0 : 0\.38/.test(m243));
+        /opacity: \(M\.SURF_LINES && !M\.BUILD_GRID\) \? 0\.38 : 0\.0/.test(m243));
       /* v92.245（老板：「星空中物体应有体积，并可点击」）
          —— 石块从 0.5~3.4 提到 2.2~13（按 R/300 等比）、关掉 InstancedMesh 的视锥剔除、
             pickAt 认陨石带、点中出信息卡。 */
@@ -36990,7 +37003,8 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       c243('§243⑩ 星球流水线：非核心级可单级重跑 · 规格数值有兜底',
         /if \(from > 0 && PG\.CORE_IDS\.indexOf\(d\) >= 0\) return true;/.test(pg246)
         && /if \(!isFinite\(\+s\.starColor\)\) s\.starColor = 0xffe6b8;/.test(pg246)
-        && /s\.spinSec = Math\.max\(5, Math\.min\(1200/.test(pg246));
+        /* v158.63：spinSec 生成参数退役 → 自转周期是世界常量 SPIN_SEC=43200s */
+        && /SPIN_SEC = 43200/.test(m243));
       /* v92.247（老板）：「给星球定一个南北极，适配上下左右按键。现在是乱走的」
          —— 南北极显式 = +Y；方向键按切平面方位角取邻格；旧的"按方位**名**匹配 + 回落 nbs[0]"已删。 */
       var sp247 = fs243.readFileSync(p243.join(__dirname, 'js', 'sphere.js'), 'utf8');
@@ -43056,7 +43070,7 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
 
 
   /* ⛔ v157.85：§333 整组删除（前传第一屏"HUD 零按钮 / 走路动手都在地图上"）。
-     前传退役后不存在这一屏；地图与场景由 §350 / §353 继续守。
+     前传退役后不存在这一屏；现行场景断言见 §352 / §354。
 
   */
 
@@ -43219,14 +43233,9 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })();
 
 
-  /* ⛔ v157.85：§350④（前传 HUD 手势）与 §351（打斗回合制的 `P.duelAct` 入口）
-     整段删除 —— 前传整段退役，`P.screenHTML / P.duelAct / P.combatKind` 均已不存在。
-     ⚠️ 保留面：`GAME.jianghuRoll({force})` 那条唯一账本仍在（§353 场景组与 §331 村落组都走它），
-        退役的只是"前传的回合外壳"。
-
-  /* ⛔ v157.85：§352 v151「新手飞行路线（手势覆盖率）」整组删除 ——
-     它走的是前传的"点格走路 / 点脚下动手 / 立城"三件事。
-     正式阶段的场景入口由 §353 继续守。
+    /* ⛔ v157.85：前传 HUD 手势 / 打斗回合外壳 / 新手飞行路线三组整段删除 —— 前传退役。
+     相关旧 renderer 断言已由 T2.1 清理；保留 `GAME.jianghuRoll({force})` 唯一账本（§331 村落组走它）。
+     现行场景断言见 §352 / §354。 */
 
   /* ============================================================
    * §354 · v143.2：城内行人（氛围层 · 三不：不交互 / 不挡路 / 不造假）
@@ -48740,12 +48749,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
        换成 **1024² 地面纹理（3.2m 一格 + 世界尺度 uv）** —— 旧图近看是糊块，
        这是"走在空中"的直接成因。判据整条重写（不删不放宽）：
        锁新图 + 新格尺，并**反向禁止**旧的 512 grainC 地表调用复活。 */
-    /* v161.6 规则变更（老板「地面贴图重复性太高」）：格尺 7.0m → **19.0m**。
+    /* v161.6 规则变更（老板「地面贴图重复性太高」）：格尺 7.0m → **19.0m**；
+       T10.1 进一步 19 → **38.0m**（标准视野内最多 1 次重复）。
        v158.95 曾从 3.2m 提到 7.0m（3.2m 时贴地视野重复 3~6 次，读成编织网格）；
        19m 进一步降重复，1024² 仍 ≈54px/m。 */
-    check('§589i（v161.6 口径）地表层用 1024² 地面纹理 + 19.0m 世界尺度；旧 512 颗粒图退役',
+    check('§589i（T10.1 口径）地表层用 1024² 地面纹理 + 38.0m 世界尺度；旧 512 颗粒图退役',
       /function makeGroundTex\(\)/.test(mp)
-      && /M\.GROUND_TEX_CELL = 19\.0;/.test(mp)
+      && /M\.GROUND_TEX_CELL = 38\.0;/.test(mp)
       && /var N = 1024;/.test(mp)
       && /var dt = makeGroundTex\(\);/.test(mp)
       && /pmat\.map = makeGroundTex\(\);/.test(mp)
@@ -48948,11 +48958,12 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /GAME\.migrateAvatar158\(st\);/.test(stC158),
         '读 / 写 / 采样 / 迁移');
 
-      check('§589w 脚底贴地：逐帧取真实地形高 + gap 回读 + 胶囊半径（非贴地吸附的半成品）',
-        /p\.h = M\._groundAtUnit\(p\.dir\)/.test(mpC158)
-        && /out\.gap = \+Math\.abs\(chk\.h - M\._groundAtUnit\(chk\.dir\)\)/.test(mpC158)
+      check('§589w 脚底贴地：逐帧取真实可站立面（地形/城台/砖顶）+ gap 回读 + 胶囊半径',
+        /p\.h = _standHOf\(/.test(mpC158)
+        && /function _standHOf\(d\)/.test(mpC158)
+        && /out\.gap = \+Math\.abs\(chk\.h - _standHOf\(chk\.dir\)\)/.test(mpC158)
         && /M\.CAPSULE_R = 0\.3/.test(mpC158),
-        'h←ground · gap 回读 · R=0.3');
+        'h←surfTop · gap 回读 · R=0.3');
 
       check('§589x 坡度：>40° 挡上行且反向滑落（老板原话 · 5° 滞回防抖）',
         /M\.SLOPE_LIMIT = 40/.test(mpC158)
@@ -49085,11 +49096,13 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
         && /_avCode === 'KeyQ' && _mkAv\.DISTRICT/.test(mnC158),
         '按钮 + HUD + case + 键盘出口');
 
-      check('§589aj 反向证据：旧 3D case 保留、UI 入口退役（district-enter 唯一）· 街区键不写 GAME._keys',
+      check('§589aj 旧 3D 入口整条删除（T6.4：city-3d/city-enter-3d/openCity 零残留）· district-enter 唯一',
         /* v158.22：位姿推进条件扩到「FOLLOW 或 地表」，其余 P0/P1 语义逐字不动 */
         /if \(\(M\.FOLLOW \|\| M\._surf\) && M\.PLAYER_AVATAR\)/.test(mpC158)
         && /_avCode === 'KeyE' && \(_mkAv\.FOLLOW \|\| _mkAv\._surf\)/.test(mnC158)
-        && /case 'city-enter-3d'/.test(mnC158)
+        && !/case 'city-enter-3d'/.test(mnC158)
+        && !/case 'city-3d'/.test(mnC158)
+        && !/GAME\.scene3d\.openCity/.test(mnC158)
         && /case 'city-enter'/.test(mnC158)
         && !/data-action="city-enter-3d"/.test(umC1581)
         && !/data-action="city-3d"/.test(__uiAll())
@@ -51585,11 +51598,11 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
      * 顺带修真 bug：`_tickFlight` 的"走路态"早退没包含 `phase==='dock'`，
      *   下机后下一帧把 active 打回 true → 派生判定恒 false → **地表层永远建不起来**。
      * ============================================================ */
-    /* v161.6：格尺 7.0 → 19.0（理由见 §589i）——判据跟着实现走，不放宽其它项。 */
+    /* v161.6：7.0 → 19.0；T10.1：19 → 38.0（理由见 §589i）——判据跟着实现走，不放宽其它项。 */
     check('§623⑪ 地面精细纹理 + 平台世界尺度 UV + 接触阴影（现行口径）', (function () {
       var src = _m3d608;
       return /function makeGroundTex\(\)/.test(src)
-        && /M\.GROUND_TEX_CELL = 19\.0;/.test(src)
+        && /M\.GROUND_TEX_CELL = 38\.0;/.test(src)
         && /function _surfPlateGeo\(ci0, t1, t2\)/.test(src)
         && /function _pv\(x, y, z\)/.test(src)
         && /geo\.setAttribute\('uv', new THREE\.Float32BufferAttribute\(uv, 2\)\)/.test(src)
@@ -51886,11 +51899,19 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
     var src = _m3d608;
     var i = src.indexOf('function _tickSurfFade');
     var blk = i >= 0 ? src.slice(i, i + 8000) : '';
-    return /_wantSmall48 = aglE <= 48/.test(blk)
+    /* 并行资产会话把 48 提为可配阈值（M.SCAT_LOD.smallHideAgl，默认 48）；判据守默认值与意图。 */
+    return /_wantSmall48 = aglE <= \(\(M\.SCAT_LOD && M\.SCAT_LOD\.smallHideAgl\) \|\| 48\)/.test(blk)
       && /_k48 === 'trunk' \|\| _k48 === 'crown'/.test(blk)
       && /_im48\.visible = _wantSmall48/.test(blk)
       && /_surfKillPending \|\| _agK48 >= 75/.test(blk)
       && /_agK48/.test(blk);
+  })());
+
+  check('§T6.6 建筑模型 x/z 与 cityGeo.bw 同源（house 2.0→1.4 · 高度保留）', (function () {
+    var m = _m3d608;
+    return /var _ms = \(\(GAME\.cityGeo && GAME\.cityGeo\.bw\) \|\| 1\.4\) \/ 2\.0;/.test(m)
+      && /_geo\.scale\(_ms, 1, _ms\)/.test(m)
+      && /bx\(2\.0, 1\.9, 1\.8/.test(m);
   })());
 
   check('§627③ 数值面：预览窗口 65 处 alpha≈0.04、55 处 0.45 封顶、48 处 0.45（缩略感上限）', (function () {
@@ -53622,16 +53643,104 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
   })(), '石头 0.45× · 草 0.42×（glbGrass/glbGrass2）· alpha 剪影');
 
   /* ============================================================
-   * §675 v161.6 地表重复/深空：19m 贴图格 · 深空压暗 · 云壳隐藏
+   * §675 v161.6/T10.1 地表重复/深空：38m 贴图格 · 深空压暗 · 云壳隐藏
    * ============================================================ */
-  check('§675 地表 19m 贴图格 · 深空压暗 · 深空隐藏云壳', (function () {
+  check('§675 地表 38m 贴图格 · 深空压暗 · 深空隐藏云壳', (function () {
     var m = _m3d608;
-    return /M\.GROUND_TEX_CELL = 19\.0;/.test(m)
+    return /M\.GROUND_TEX_CELL = 38\.0;/.test(m)
       && /M\._skyTexR = _rNow;/.test(m)
       && /day \*= \(1 - _ss\(1\.5 \* R, 4\.0 \* R, _camR\)\)/.test(m)
       && /var _deepS = \(camO\.dist \|\| 0\) > R \* 1\.4;/.test(m);
-  })(), '19m 重复降低 · 高空/深空背景压暗 · 云壳不铺满');
+  })(), '38m 重复降低 · 高空/深空背景压暗 · 云壳不铺满');
 
+  check('§T10.1 地面贴图尺度统一：38m/格 · 地砖/地形同一 UV 尺 · repeat=1', (function () {
+    var m = _m3d608;
+    return /M\.GROUND_TEX_CELL = 38\.0;/.test(m)
+      && /_uvc = Math\.max\(0\.5, \+M\.GROUND_TEX_CELL \|\| 2\.6\);/.test(m)
+      && /_UVCELL = Math\.max\(0\.5, \+M\.GROUND_TEX_CELL \|\| 2\.6\);/.test(m)
+      && /tex\.repeat\.set\(1, 1\)/.test(m)
+      && /uv\.push\(\(dx \* t1\[0\] \+ dy \* t1\[1\] \+ dz \* t1\[2\]\) \* R \/ _UVCELL/.test(m);
+  })(), '38m 一格 · 世界尺度 uv · 单次重复');
+
+  check('§T10.2 21类资产在册（GLB+透明预览）· 地图别名/新类键在册', (function () {
+    var fs = require('fs'), path = require('path');
+    var ids = ['dead_tree','spore_tree','scrap_tree','blood_thorn','glow_fern','spore_meadow','corpse_fungus','bone_veil','beast_remains','carrion_flower','spore_pod','skull_fungus','scrap_bramble','leaf_shrub','bone_shrub','spore_shrub','glow_flower','carrion_grass','spore_plant','mutant_tree','grass_clump'];
+    var glb = 0, prev = 0;
+    ids.forEach(function (id) {
+      if (fs.existsSync(path.join(__dirname, 'assets/nature/flora', id + '.glb'))) glb++;
+      if (fs.existsSync(path.join(__dirname, '.workbuddy/shots/blender', id + '.png'))) prev++;
+    });
+    var m = _m3d608;
+    return glb === 21 && prev === 21
+      && /glbTree: 'CommonTree_1'/.test(m) && /glbShrub: 'Shrub_1'/.test(m)
+      && /glbFlower: 'Flower_1'/.test(m) && /Reed_Grass_1: _natureParts/.test(m);
+  })(), '21/21 GLB+预览 · 别名/新类键在册');
+
+  check('§T10.3 ACES/PBR/阴影管线在岗（默认 aces · SRGB · 2048 PCFSoft · _artToPBR）', (function () {
+    var m = _m3d608;
+    return /try \{ M\.setArtPipeline\('aces'\); \}/.test(m)
+      && /outputColorSpace = THREE\.SRGBColorSpace/.test(m)
+      && /R3\.toneMapping = THREE\.ACESFilmicToneMapping/.test(m)
+      && /shadowMap\.type = THREE\.PCFSoftShadowMap/.test(m)
+      && /mapSize\.set\(2048, 2048\)/.test(m)
+      && /function _artToPBR\(\)/.test(m) && /M\._artToPBR = _artToPBR;/.test(m);
+  })(), 'aces · sRGB · PCFSoft 2048 · MeshLambert PBR');
+
+  check('§T10.5 地表城体避障：命中拉近不低于 SURF_CAM_MIN_DIST', (function () {
+    var m = _m3d608;
+    return /var _pullD = _hitsCv\[_hiC\]\.distance - 0\.35;/.test(m)
+      && /if \(_pullD < _minCD\) _pullD = _minCD;/.test(m)
+      && /var _minCD = \(M\.SURF_CAM_MIN_DIST == null \? 0\.64 : M\.SURF_CAM_MIN_DIST\);/.test(m)
+      && /M\._surfCamCityHit = 1;/.test(m);
+  })(), '城体避障最小距离夹取');
+
+  check('§T10.7 水体深度色标尺（3.5m · rim 0.34）+ 沿岸沙色带（0.45m 等高线）', (function () {
+    var m = _m3d608;
+    return /var t = Math\.max\(0, Math\.min\(1, depthM \/ 3\.5\)\)/.test(m)
+      && /if \(rim\) t \*= 0\.34;/.test(m)
+      && /_wcShallow = \[132, 200, 216\]/.test(m) && /_wcDeep = \[22, 62, 104\]/.test(m)
+      && /var _band = 0\.45 \/ \(HSC \|\| 26\);/.test(m)
+      && /q\.c\[0\] \* \(1 - _mix\) \+ 214 \* _mix/.test(m);
+  })(), '3.5m 色标 · rim 0.34 · 沿岸 0.45m 沙带');
+
+  check('§T6.1.2 3D 建造表现：脚手架 + 悬浮进度条 + 五阶段标签链路', (function () {
+    var m = _m3d608, d = _r608('js/domain.js');
+    return /cityScaffold/.test(m) && /_cityDynInfo = function/.test(m)
+      && /d\.fill\.scale\.x = Math\.max\(0\.001, pct\)/.test(m)
+      && /GAME\.buildProgressOf = function/.test(d) && /stageName/.test(d)
+      && /GAME\.BUILD_STAGES = \[/.test(d);
+  })(), '脚手架 + 进度条 + 五阶段派生');
+
+  check('§T6.2 3D 圈地前置接线：quoteBuild 带 buildPrereqOf · 面板显示原因', (function () {
+    var v = _r608('js/cityv2.js'), b = _r608('js/cityv2build.js');
+    return /G\.buildPrereqOf/.test(v) && /prereq: pre/.test(v)
+      && /var ok = afford && preOk/.test(v)
+      && /q\.ok \? '' : \(' · ' \+ \(q\.msg/.test(b);
+  })(), 'quote/start 同尺 · 面板带前置原因');
+
+  check('§T6.2 拆除返还：V.demolish 走 investedIn×DEMOLISH_RATE 还本城 + 面板显示', (function () {
+    var v = _r608('js/cityv2.js'), b = _r608('js/cityv2build.js');
+    return /G\.investedIn\(_def, Math\.max\(1, b\.lvl \| 0\)\)/.test(v)
+      && /G\.refundCert\(_inv2, G\.DATA\.DEMOLISH_RATE, city\)/.test(v)
+      && /V\.lastDemolishBack = _back/.test(v)
+      && /拆除返还/.test(b);
+  })(), 'investedIn×rate → 本城 · 面板显示');
+  check('§T6.3 按等级扩城：V.expand 受 cityLvOf 环数上限约束', (function () {
+    var v = _r608('js/cityv2.js'), b = _r608('js/cityv2build.js');
+    return /V\.maxRingsOf = function/.test(v) && /G\.cityLvOf/.test(v)
+      && /V\.ringOf = function/.test(v)
+      && /扩地已满：城等级 Lv/.test(v)
+      && /V\.lastExpand\.msg/.test(b)
+      && /V\.MAX_RINGS = 33/.test(v) && /V\.citySpanM = function/.test(v)
+      && /Math\.min\(V\.MAX_RINGS, lv \* 3\)/.test(v);
+  })(), 'Lv→环数上限 · 面板提示');
+  check('§T6.2 迁移成本（即时）：内部释放不返还 + 迁移费 + 立即落新址', (function () {
+    var v = _r608('js/cityv2.js'), b = _r608('js/cityv2build.js');
+    return /V\._removeAt = function/.test(v) && /V\.moveQuote = function/.test(v)
+      && /MOVE_RATE == null \? 0\.30/.test(v)
+      && /即时迁移/.test(v) && /已迁移（费/.test(v)
+      && /V\.move\(city, mid, sel\.gx, sel\.gz\)/.test(b);
+  })(), '不返还 · 迁移费 · 建筑总数不变');
   /* ============================================================
    * §676 v161.7 Phase 1 城外放置归属：最近城 ≤30 格 / 超出前哨
    * ============================================================ */
@@ -54359,6 +54468,315 @@ console.log('\n===== 83. v89.50 新套装 · 新物品 =====');
       && /PL\.add\(ii, jj, 'road'\)/.test(pl)
       && /plan-city-roads/.test(us) && /plan-city-roads/.test(mn);
   })(), '城际道路规划器 + UI 入口');
+
+  /* ============================================================
+   * §700. T6.1 · CityV2 持久化与建造闭环（旧城同步 / 成本 / 队列 / 落账 / 读档 / 拆除 / 迁移）
+   * ------------------------------------------------------------
+   * 背景：CityV2 此前**一条 smoke 断言都没有**，只有浏览器探针。
+   * 本轮实测出的真缺口：旧城 1×1 建筑在 fromLegacy 里 `footprintId = null`，
+   * demolish 只按 footprint 释放 → 建筑数 −1 但格子仍 built（空地不增、迁移旧址仍占用）。
+   * 修法：释放统一走 `V._freeParcels`（没有 footprint 时回落锚点格）。
+   * 这一节把这八件事钉住，防回潮。
+   * ============================================================ */
+  (function () {
+    var NL = String.fromCharCode(10);
+    console.log(NL + '===== 700. T6.1 CityV2 持久化与建造闭环 =====');
+    var bk = G.state, bkCity = G.ui._cityId;
+    try {
+      G.newGame({ name: 't61', cityName: '灰岗', mapSeed: 20261207 });
+      if (G.state.cities[0]) G.state.cities[0].pid = 1;
+      G.ui._cityId = G.state.cities[0].id;
+      var c = G.currentCity();
+      var V = G.cityV2;
+      check('§700① 模块在册（GAME.cityV2 七件出口齐）', !!(V && V.ensure && V.quoteBuild && V.startBuild
+        && V.completeJob && V.demolish && V.move && V.save));
+
+      var v0 = V.ensure(c), s0 = V.stats(c);
+      check('§700② 旧城同步：48 格 → v2 街区，政务厅 2×2 合并',
+        s0.parcels >= 48 && v0.buildings.length >= 2,
+        'parcels=' + s0.parcels + ' buildings=' + v0.buildings.length);
+
+      var q11 = V.quoteBuild(c, 'minfang', 1, 1), q22 = V.quoteBuild(c, 'minfang', 2, 2);
+      var g1 = (q11.cost && q11.cost.wood) || 0, g2 = (q22.cost && q22.cost.wood) || 0;
+      check('§700③ 成本随占地放大（2×2 > 1×1）且工期 > 0',
+        q11.ok && q22.ok && g2 > g1 && q22.time > 0,
+        'wood ' + g1 + '→' + g2 + ' · time=' + q22.time);
+
+      /* 队列 + 落账 */
+      var free = null;
+      v0.region.parcels.some(function (q) {
+        if (q.status === 'empty' && V.canReserve(c, q.gx, q.gz, 2, 2)) { free = q; return true; }
+        return false;
+      });
+      var job = null, buildingsAfter = -1;
+      if (free) {
+        var f = V.canReserve(c, free.gx, free.gz, 2, 2);
+        var qr = V.startBuild(c, f, 'minfang', 1, 'waste');
+        var jobs = (G.state.queues.build || []).filter(function (x) { return x.type === 'v2build'; });
+        job = jobs[jobs.length - 1];
+        check('§700④ 队列：startBuild 落进 queues.build（type=v2build · 带 paidCost）',
+          qr.ok && !!job && !!job.paidCost && job.totalTime > 0,
+          'jobs=' + jobs.length + ' t=' + (job && job.totalTime));
+        if (job) {
+          var before = V.stats(c).buildings;
+          G.applyBuildDone(job);
+          buildingsAfter = V.stats(c).buildings;
+          check('§700⑤ 落账：完成队列 → 建筑 +1 且 delta.builds 记账',
+            buildingsAfter === before + 1 && (c.v2.delta.builds || []).length >= 1,
+            'buildings ' + before + '→' + buildingsAfter + ' delta=' + c.v2.delta.builds.length);
+        } else {
+          check('§700⑤ 落账：队列项存在', false, '没拿到 job');
+        }
+      } else {
+        check('§700④ 队列：找到可建空地', false, '48 格内没有 2×2 空地');
+        check('§700⑤ 落账：完成队列 → 建筑 +1', false, '前置缺失');
+      }
+
+      /* 读档（v2 不可枚举、v2save 可枚举 → JSON 往返等价于存读盘） */
+      V.save(c);
+      var clone = JSON.parse(JSON.stringify(c));
+      delete clone.v2;
+      var sc0 = V.stats(c);
+      V.ensure(clone);
+      var sc1 = V.stats(clone);
+      check('§700⑥ 读档：JSON 往返后街区/建筑数一致（不丢档）',
+        sc1.buildings === sc0.buildings && sc1.built === sc0.built && sc1.parcels === sc0.parcels,
+        'buildings ' + sc0.buildings + '→' + sc1.buildings + ' · built ' + sc0.built + '→' + sc1.built);
+
+      /* 拆除（重点是**旧城 1×1**：没有 footprint） */
+      var lb = v0.buildings.filter(function (x) {
+        return x.bid !== 'guanfu' && (x.footprint ? x.footprint.w : 1) === 1;
+      })[0];
+      if (lb) {
+        var bS = V.stats(c);
+        var okd = V.demolish(c, lb.id);
+        var aS = V.stats(c);
+        var at = V.parcelAt(c, lb.anchor.gx, lb.anchor.gz);
+        check('§700⑦ 拆除：旧城建筑拆掉后原格释放（空地 +1 · 建筑 −1）',
+          okd && aS.buildings === bS.buildings - 1 && aS.empty === bS.empty + 1
+          && at && at.status === 'empty',
+          'buildings ' + bS.buildings + '→' + aS.buildings
+          + ' · empty ' + bS.empty + '→' + aS.empty + ' · 原格=' + (at && at.status));
+      } else {
+        check('§700⑦ 拆除：找到旧城 1×1 建筑', false);
+      }
+
+      /* 迁移 */
+      var lb2 = v0.buildings.filter(function (x) {
+        return x.bid !== 'guanfu' && (x.footprint ? x.footprint.w : 1) === 1;
+      })[0];
+      var target = null;
+      v0.region.parcels.some(function (q) {
+        if (q.status === 'empty' && V.canReserve(c, q.gx, q.gz, 1, 1)) { target = q; return true; }
+        return false;
+      });
+      if (lb2 && target) {
+        var oldA = { gx: lb2.anchor.gx, gz: lb2.anchor.gz };
+        var b2 = V.stats(c);
+        var okm = V.move(c, lb2.id, target.gx, target.gz);
+        var a2 = V.stats(c);
+        var op = V.parcelAt(c, oldA.gx, oldA.gz);
+        var np = V.parcelAt(c, target.gx, target.gz);
+        check('§700⑧ 迁移：旧格释放 · 新格占用 · 建筑总数不变',
+          okm && a2.buildings === b2.buildings
+          && op && op.status === 'empty' && np && np.status === 'built',
+          'buildings ' + b2.buildings + '→' + a2.buildings
+          + ' · 旧=' + (op && op.status) + ' 新=' + (np && np.status));
+      } else {
+        check('§700⑧ 迁移：找到建筑与目标空地', false);
+      }
+
+      /* 旧城 cells 与 v2 双写（界面回退不瞎） */
+      var anyB = v0.buildings.filter(function (x) { return x.bid !== 'guanfu'; })[0];
+      var lc = null;
+      try { lc = c.cells[anyB.anchor.gz * (c.col || 8) + anyB.anchor.gx]; } catch (e) { }
+      check('§700⑨ 旧城数据同步：v2 建筑在旧 cells 里也有登记',
+        !!lc && !!lc.build, 'cell.build=' + (lc && lc.build && lc.build.id));
+
+      /* 孤儿预留回收：施工项消失（取消/读档丢失）后，reserved 格必须放回 empty */
+      var t2 = null;
+      v0.region.parcels.some(function (q) {
+        if (q.status === 'empty' && V.canReserve(c, q.gx, q.gz, 2, 2)) { t2 = q; return true; }
+        return false;
+      });
+      if (t2) {
+        var f2 = V.canReserve(c, t2.gx, t2.gz, 2, 2);
+        var r2 = V.startBuild(c, f2, 'minfang', 1, 'waste');
+        var job2 = (G.state.queues.build || []).filter(function (x) { return x.type === 'v2build'; }).pop();
+        var reservedNow = V.parcelAt(c, t2.gx, t2.gz).status;
+        G.state.queues.build = (G.state.queues.build || []).filter(function (x) { return x !== job2; });
+        V.ensure(c);                        /* ensure 内对账回收 */
+        var freedNow = V.parcelAt(c, t2.gx, t2.gz).status;
+        check('§700⑩ 队列完整：施工项消失后 reserved 格被回收（不留死格）',
+          r2.ok && reservedNow === 'reserved' && freedNow === 'empty',
+          'reserved=' + reservedNow + ' → ' + freedNow);
+      } else {
+        check('§700⑩ 队列完整：找到第二块 2×2 空地', false);
+      }
+
+      /* 旧城 → v2 补同步：legacy 升级 / 整座拆除 */
+      var lb3 = v0.buildings.filter(function (x) {
+        return x.bid !== 'guanfu' && (x.footprint ? x.footprint.w : 1) === 1;
+      })[0];
+      if (lb3) {
+        var idx3 = lb3.anchor.gz * (c.col || 8) + lb3.anchor.gx;
+        var lvB = lb3.lvl;
+        G.applyBuildDone({ type: 'upgrade', cityId: c.id, gridIndex: idx3, buildId: lb3.bid, targetLevel: lvB + 1 });
+        var v2lv = (v0.buildings.filter(function (x) { return x.id === lb3.id; })[0] || {}).lvl;
+        check('§700⑪ 旧城→v2：legacy 升级后 v2 等级跟随', v2lv === lvB + 1, 'lvl ' + lvB + '→' + v2lv);
+        G.demolishAt(c.id, idx3);
+        G.demolishAt(c.id, idx3);
+        var gone = !v0.buildings.some(function (x) { return x.id === lb3.id; });
+        check('§700⑫ 旧城→v2：legacy 整座拆除后 v2 建筑移除', gone, gone ? '已移除' : '仍在');
+      } else {
+        check('§700⑪ 旧城→v2：找到可测的 legacy 建筑', false);
+        check('§700⑫ 旧城→v2：整座拆除后 v2 移除', false);
+      }
+
+      /* 扩展区不被"旧城对账"误删（越界锚点不参与） */
+      try {
+        var cols7 = c.col || 8, rows7 = c.row || 6;
+        V.expand(c, 1);
+        var far = null;
+        v0.region.parcels.some(function (q) {
+          if (q.status === 'empty' && (q.gx >= cols7 || q.gz >= rows7)) { far = q; return true; }
+          return false;
+        });
+        var builtF = false, keptF = false;
+        if (far) {
+          var fr = V.canReserve(c, far.gx, far.gz, 1, 1);
+          if (fr) { V.build(c, fr, 'minfang', 1, 1, 'waste'); builtF = true; }
+          var lb4 = v0.buildings.filter(function (x) {
+            return x.bid !== 'guanfu' && (x.footprint ? x.footprint.w : 1) === 1
+              && x.anchor.gx < cols7 && x.anchor.gz < rows7;
+          })[0];
+          if (lb4) {
+            var ix4 = lb4.anchor.gz * cols7 + lb4.anchor.gx;
+            G.applyBuildDone({ type: 'upgrade', cityId: c.id, gridIndex: ix4, buildId: lb4.bid, targetLevel: (lb4.lvl || 1) });
+          }
+          keptF = v0.buildings.some(function (x) { return x.anchor && x.anchor.gx === far.gx && x.anchor.gz === far.gz; });
+        }
+        check('§700⑬ 扩展区建筑不被旧城对账误删（越界锚点不参与）',
+          builtF && keptF, builtF ? (keptF ? '保留' : '被删') : '无可用扩展格');
+      } catch (e13) {
+        check('§700⑬ 扩展区建筑不被旧城对账误删', false, e13 && e13.message);
+      }
+
+      /* 扩地 / 拆除 的存读往返 */
+      try {
+        var bP = V.stats(c).parcels;
+        V.expand(c, 1);
+        var mP = V.stats(c).parcels;
+        V.save(c);
+        var cl1 = JSON.parse(JSON.stringify(c)); delete cl1.v2;
+        V.ensure(cl1);
+        var aP = V.stats(cl1).parcels;
+        check('§700⑭ 扩地持久化：expand → 存读 → 地块数一致', mP > bP && aP === mP,
+          'parcels ' + bP + '→' + mP + '→' + aP);
+      } catch (e14) {
+        check('§700⑭ 扩地持久化', false, e14 && e14.message);
+      }
+      try {
+        var lb5 = v0.buildings.filter(function (x) {
+          return x.bid !== 'guanfu' && (x.footprint ? x.footprint.w : 1) === 1;
+        })[0];
+        if (lb5) {
+          var bB = V.stats(c).buildings;
+          V.demolish(c, lb5.id);
+          V.save(c);
+          var cl2 = JSON.parse(JSON.stringify(c)); delete cl2.v2;
+          V.ensure(cl2);
+          var bA = V.stats(cl2).buildings;
+          check('§700⑮ 拆除持久化：demolish → 存读 → 建筑数不回弹', bA === bB - 1,
+            'buildings ' + bB + '→' + bA);
+        } else {
+          check('§700⑮ 拆除持久化：找到可拆建筑', false);
+        }
+      } catch (e15) {
+        check('§700⑮ 拆除持久化', false, e15 && e15.message);
+      }
+
+      /* v2 施工取消出口 */
+      try {
+        var t3 = null;
+        v0.region.parcels.some(function (q) {
+          if (q.status === 'empty' && V.canReserve(c, q.gx, q.gz, 2, 2)) { t3 = q; return true; }
+          return false;
+        });
+        if (t3) {
+          var f3 = V.canReserve(c, t3.gx, t3.gz, 2, 2);
+          var r3 = V.startBuild(c, f3, 'minfang', 1, 'waste');
+          var jN = (G.state.queues.build || []).filter(function (x) { return x.type === 'v2build'; }).length;
+          var rc = G.cancelV2Build(c.id, t3.gx, t3.gz);
+          var jN2 = (G.state.queues.build || []).filter(function (x) { return x.type === 'v2build'; }).length;
+          var freed3 = V.parcelAt(c, t3.gx, t3.gz).status;
+          var refunded3 = Object.keys(rc.refund || {}).some(function (k) { return (rc.refund[k] || 0) > 0; });
+          check('§700⑯ 队列完整：v2 施工可取消（退款 + 释放占地 + 队列项移除）',
+            r3.ok && rc.ok && jN2 === jN - 1 && freed3 === 'empty' && refunded3,
+            'jobs ' + jN + '→' + jN2 + ' · 格=' + freed3 + ' · 退款=' + (rc.total || 0));
+        } else {
+          check('§700⑯ 队列完整：找到可开工的 2×2 空地', false);
+        }
+      } catch (e16) {
+        check('§700⑯ 队列完整：v2 施工可取消', false, e16 && e16.message);
+      }
+    } catch (e700) {
+      check('§700 链路异常（不应发生）', false, 'err=' + ((e700 && e700.message) || e700));
+    } finally {
+      G.state = bk; G.ui._cityId = bkCity;
+    }
+    G.newGame({ name: '收尾', cityName: '灰岗' });
+  })();
+
+  /* §T6.1.1 v2 施工队列 UI：锚点/进度/取消入口，取消复用 GAME.cancelV2Build */
+  try {
+    var fsC2 = require('fs'), pC2 = require('path');
+    var c2src = fsC2.readFileSync(pC2.join(__dirname, 'js', 'cityv2build.js'), 'utf8');
+    check('§T6.1.1 v2 施工队列 UI 接线',
+      /v2-queue/.test(c2src) && /data-v2cancel/.test(c2src)
+      && /G(?:AME)?\.cancelV2Build/.test(c2src) && /_refreshQueue/.test(c2src)
+      && /queueTimer/.test(c2src),
+      '队列锚点/进度/取消/刷新入口缺失');
+  } catch (eC2) {
+    check('§T6.1.1 v2 施工队列 UI', false, eC2 && eC2.message);
+  }
+
+  /* ============================================================
+   * §T9.1 飞行状态存档序列化（T9.1）
+   * 纯编解码在无 THREE 环境也可测；再断言 savePayload/adoptState 接线。
+   * ============================================================ */
+  try {
+    var M9 = G.map3d;
+    var save9 = M9 && M9.flySaveOf, load9 = M9 && M9.flyLoadOf;
+    if (!save9 || !load9) {
+      check('§T9.1 飞行状态存档：纯编解码出口可用', false, 'flySaveOf/flyLoadOf 缺失');
+    } else {
+      var f9 = { pos: [12, 34, 56], head: [0, 0, 1], v: 21, active: true,
+        phase: 'cruise', holdR: 70, zone: 'space', pitch: 0, sink: 0 };
+      var sf9 = save9(f9, false);
+      check('§T9.1 新档：编码 _flight 位姿/相位',
+        !!sf9 && sf9.pos && sf9.pos[0] === 12 && sf9.pos[1] === 34
+        && sf9.head && sf9.head[2] === 1 && sf9.v === 21
+        && sf9.active === true && sf9.phase === 'cruise' && sf9.holdR === 70,
+        sf9 ? JSON.stringify(sf9).slice(0, 120) : 'missing');
+      var f9b = {};
+      var okLoad9 = load9(f9b, sf9);
+      check('§T9.1 读档：解码恢复位姿/速度/相位',
+        okLoad9 && f9b.pos && f9b.pos[2] === 56 && f9b.v === 21
+        && f9b.active === true && f9b.phase === 'cruise',
+        okLoad9 ? JSON.stringify(f9b).slice(0, 120) : 'load false');
+      var oldNo9 = load9(f9b, undefined);
+      check('§T9.1 旧档：无 _flight 不抛错、返回 false',
+        oldNo9 === false, 'return=' + oldNo9);
+    }
+    var fs9 = require('fs'), path9 = require('path');
+    var st9 = fs9.readFileSync(path9.join(__dirname, 'js', 'state.js'), 'utf8');
+    check('§T9.1 接线：savePayload 写 _flight，adoptState 读后恢复',
+      /GAME\.map3d\.flySaveState/.test(st9) && /GAME\.map3d\.flyLoadState\(st\._flight\)/.test(st9),
+      'savePayload/adoptState 接线缺失');
+  } catch (eT91) {
+    check('§T9.1 飞行状态存档/读档', false, eT91 && eT91.message);
+  }
 
 })();
 

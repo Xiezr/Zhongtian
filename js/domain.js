@@ -1120,6 +1120,46 @@ import './state.js';
     return { ok: true, msg: '已取消建造，返还 ' + U.fmt(total) + ' 资源' };
   };
 
+  /* ============================================================
+   * v160.7（T6.1）· **v2 圈地施工的取消出口**
+   * ------------------------------------------------------------
+   * 病根：`cancelBuild(kind, idx, cityId)` 按 legacy 的 gridIndex / extIdx 匹配，
+   * v2 施工队列项（type='v2build'）没有这两个字段 → 永远匹配不到，
+   * 玩家在 3D 圈地开了工就没有退路，占地还会一直 reserved。
+   * 这里按 **(cityId, 锚点 gx/gz)** 定位，退款口径与 legacy 完全一致：
+   * 实付 × 剩余时间比例 × 80%，还到**发起城**（不是当前城）。
+   * 不新增第二套退款算法 —— 只复用同一组公式（改口径时两处一起改）。
+   * ============================================================ */
+  GAME.cancelV2Build = function (cityId, gx, gz) {
+    var s = GAME.state;
+    var city = GAME.cityById(cityId) || GAME.currentCity();
+    if (!s || !city) return { ok: false, msg: '城市不存在' };
+    var list = (s.queues && s.queues.build) || [];
+    var qi = -1, q = null;
+    for (var i = 0; i < list.length; i++) {
+      var x = list[i];
+      if (x && x.type === 'v2build' && x.v2 && x.v2.gx === gx && x.v2.gz === gz
+        && (x.cityId === cityId || x.cityId == null)) { qi = i; q = x; break; }
+    }
+    if (!q) return { ok: false, msg: '没有这单施工' };
+    var remainRatio = Math.max(0, 1 - (q.elapsed || 0) / (q.totalTime || 1));
+    var cost = q.paidCost || {}, refund = {}, total = 0;
+    for (var k in cost) {
+      if (k === 'time') continue;
+      refund[k] = Math.floor((cost[k] || 0) * remainRatio * 0.8);
+      total += refund[k];
+    }
+    var R = GAME.res(city);
+    for (var k2 in refund) {
+      if (k2 === 'gold') { GAME.goldAdd(refund[k2]); continue; }
+      R[k2] = (R[k2] || 0) + refund[k2];
+    }
+    try { if (GAME.cityV2 && GAME.cityV2.cancelJob) GAME.cityV2.cancelJob(city, q); } catch (eV2C) { }
+    GAME.city.queueRemove('build', qi);
+    if (GAME.log) GAME.log('取消建造，返还部分资源（' + Math.round(remainRatio * 80) + '%）');
+    return { ok: true, msg: '已取消施工，返还 ' + U.fmt(total) + ' 资源', refund: refund, total: total };
+  };
+
   /* --------- 城外资源建筑（地块制 · v14 改为**按城市独立**） ---------
    * 此前 state.extGrid 是全局单份，导致多占城市不增加资源地块，攻城只剩税收。
    * 现在每城各有一份外城网格，上限 = 12 + (本城政务厅等级-1)×3。
@@ -1665,12 +1705,16 @@ import './state.js';
          拆后仍可升回；科技闸只挡"突破历史"，不挡"恢复"。 */
       cell.build.hiLv = Math.max(cell.build.hiLv || 0, lv);
       cell.build.lvl = lv - 1;
+      /* v160.7（T6.1）：拆级同样要同步给 CityV2（否则 3D 里还是旧等级） */
+      try { if (GAME.cityV2 && GAME.cityV2.syncFromLegacy) GAME.cityV2.syncFromLegacy(city); } catch (eV2D1) { }
       GAME.statBump('demolished', 1);
       GAME.log('拆 ' + b.name + ' Lv' + lv + ' → Lv' + (lv - 1) + '，返还 ' + GAME.costString(back));
       return { ok: true, msg: '已拆 1 级：' + b.name + ' Lv' + lv + ' → Lv' + (lv - 1) + '，返还 ' + GAME.costString(back), back: back };
     }
     cell.build = null;
     cell.pending = null;
+    /* v160.7（T6.1）：整座拆掉 → CityV2 也得移除并释放占地 */
+    try { if (GAME.cityV2 && GAME.cityV2.syncFromLegacy) GAME.cityV2.syncFromLegacy(city); } catch (eV2D2) { }
     /* 清掉该格的建造/升级队列项，避免队列完成后写入已拆毁的格子 */
     /* v91.68：拆毁后清掉指向该格的队列项（避免完成后写入已拆格子） */
     (function () {
@@ -1755,6 +1799,13 @@ import './state.js';
   /* 城外资源地块拆毁（返还累计投入的 50%） */
   GAME.demolishExtRefund = function (extIdx, cityId) {
     var city = cityId ? GAME.cityById(cityId) : GAME.currentCity();
+    var RS = GAME.resource;
+    /* 迁移态：extGridOf 是只读投影，退款必须读真实 plant 的已投入，不能按投影重算。 */
+    if (RS && RS.ON_MAP && RS.MIGRATE_EXT) {
+      var ep = GAME.extGridOf(city)[extIdx];
+      if (!ep || !ep.type || ep.ci == null) return null;
+      return GAME.plantDismantleRefund(ep.ci, city ? city.id : null);
+    }
     var e = GAME.extGridOf(city)[extIdx];
     if (!e || !e.type) return null;
     var eb = DATA.EXT_BUILDINGS[e.type];
@@ -1767,9 +1818,36 @@ import './state.js';
     }
     return GAME.scaledCost(out, DATA.DEMOLISH_RATE);
   };
+  /* 同槽位二次拆保护：拆完后投影数组会前移，若直接按 extIdx 再拆会命中下一座厂并再退款。
+     面板重新打开时清掉该槽位的保护（玩家确实要拆下一座时是合法操作）。 */
+  var _extDemolishGuard = {};
+  GAME.extDemolishForgive = function (cityId, extIdx) {
+    var pre = String(cityId || '') + '|';
+    for (var k in _extDemolishGuard) {
+      if (k.indexOf(pre) === 0 && (extIdx == null || k === pre + extIdx)) delete _extDemolishGuard[k];
+    }
+  };
   GAME.demolishExt = function (extIdx, cityId) {
     var s = GAME.state;
     var city = cityId ? GAME.cityById(cityId) : GAME.currentCity();
+    var RS = GAME.resource;
+    /* 迁移态：extGridOf 是每次现算的只读投影，改投影不会删真实 plant；
+       必须路由到唯一拆除出口 dismantlePlant（写 RS + 返还半数），否则就是无限退款。 */
+    if (RS && RS.ON_MAP && RS.MIGRATE_EXT) {
+      var _gk = String(city ? city.id : '') + '|' + extIdx;
+      var _gci = _extDemolishGuard[_gk];
+      if (_gci != null) {
+        var _gp = RS.plantAt ? RS.plantAt(_gci, GAME.pidOf(city)) : null;
+        if (!_gp || !_gp.plant) return { ok: false, msg: '该地块已拆除，请刷新面板' };
+      }
+      var ep = GAME.extGridOf(city)[extIdx];
+      if (!ep) return { ok: false, msg: '地块不存在' };
+      if (!ep.type) return { ok: false, msg: '该地块为荒地' };
+      if (ep.ci == null) return { ok: false, msg: '这块地缺少地块编号，无法拆除' };
+      var _er = GAME.dismantlePlant(ep.ci, city ? city.id : null);
+      if (_er && _er.ok) _extDemolishGuard[_gk] = ep.ci;
+      return _er;
+    }
     var e = GAME.extGridOf(city)[extIdx];
     if (!e) return { ok: false, msg: '地块不存在' };
     if (e.pending) return { ok: false, msg: '该地块正在施工，请先取消建造' };
@@ -8762,6 +8840,59 @@ import './state.js';
     return { pct: pct, left: left, label: pct + '% · ' + U.durExact(left),
       stage: _st ? _st.index : 0, stageName: _st ? _st.name : '' };
   };
+  /* ============================================================
+   * T8.1 第 3 步：经济底层重构 · 新模型兼容层（GAME.econ2，默认关闭）
+   * ------------------------------------------------------------
+   * 生产 = 基础产能 × 劳动 × 工具 × 地块 × 物流 × 边际递减 − 维护 − 损耗。
+   * 本轮只落**纯函数结构 + 系数入口**，不接管 tick、不改旧 productionPerSec；
+   * 旧口径保持只读对照，逐城切换与数值校准在后续步骤。
+   * ============================================================ */
+  GAME.econ2 = (function () {
+    var E = {};
+    E.ON = false;                    /* feature flag：接管 tick 前保持 false */
+    E.K = {
+      laborNeed: 0.75,               /* 每 1 单位产能需要 0.75×人口上限的劳动力 */
+      toolMax: 1.35,
+      terrainMin: 0.60,
+      logisticsMin: 0.50,
+      diminish: 0.88,                /* 同类建筑第 N 个的边际系数 */
+      upkeepRate: 0.0006,            /* 维护：每秒按基础产出比例扣 */
+      lossRate: 0.02                 /* 损耗：每秒按基础产出比例扣 */
+    };
+    E.laborOf = function (city) {
+      var r = (GAME.res ? GAME.res(city) : null) || {};
+      var cap = (GAME.maxPopOf ? GAME.maxPopOf(city) : 0) || 1;
+      var need = Math.max(1, cap * E.K.laborNeed);
+      return Math.max(0, Math.min(1, (r.pop || 0) / need));
+    };
+    /* 纯函数：不写状态，仅供对照/校准；返回 {grain,...,_factors} */
+    E.productionOf = function (city, opt) {
+      var cur = (GAME.cityProdPerSec ? GAME.cityProdPerSec(city, opt) : null);
+      if (!cur) return null;
+      var labor = E.laborOf(city);
+      var terrain = (opt && opt.terrain != null) ? opt.terrain : 1;
+      var logistics = (opt && opt.logistics != null) ? opt.logistics : 1;
+      var factor = labor * Math.max(E.K.terrainMin, Math.min(1, terrain))
+        * Math.max(E.K.logisticsMin, Math.min(E.K.toolMax, logistics));
+      var out = {};
+      for (var k in cur) {
+        if (typeof cur[k] !== 'number') continue;
+        var raw = cur[k] * factor;
+        out[k] = Math.max(0, raw - raw * E.K.upkeepRate - raw * E.K.lossRate);
+      }
+      out._factors = { labor: +labor.toFixed(3), terrain: terrain, logistics: logistics, factor: +factor.toFixed(3) };
+      return out;
+    };
+    E.armyCapOf = function (city) {
+      var r = (GAME.res ? GAME.res(city) : null) || {};
+      /* 军队上限 = min(人口比例, 装备, 粮道, 指挥容量)；本轮先落人口比例与指挥容量 */
+      var byPop = Math.floor((r.pop || 0) * 0.12);
+      return byPop;
+    };
+    E.attach = function () { /* 逐城切换入口：后续步骤接，当前 no-op */ };
+    return E;
+  })();
+
   /* 兼容旧接口：返回展示文本 "X% · MM:SS" */
   GAME.buildPct = function (kind, idx, cityId) {
     var p = GAME.buildProgress(kind, idx, cityId);

@@ -117,6 +117,31 @@ import './ui.js';
         '<div class="attr"><span class="k">' + perk.name + '优势</span><span class="v">' +
           U.escape(perk.desc) + '</span></div>' +
         (isOwn ? rows +
+          /* T8.4：产量流程图 + 瓶颈 —— 每资源每秒产出，并列该资源最低因子作瓶颈提示。
+             数据全部复用 cityProdPerSec / prodFactors，不另算一套。 */
+          (function () {
+            var _p = (GAME.cityProdPerSec ? GAME.cityProdPerSec(city) : null) || {};
+            var _ks = [['grain', '🌾 粮'], ['wood', '🪵 木'], ['stone', '🪨 石'], ['iron', '⛏ 铁'], ['gold', '💰 金']];
+            var _capK = (GAME.extStoreCapOf ? GAME.extStoreCapOf(city) : 0) || (GAME.DATA && GAME.DATA.BASE_STORE) || 0;
+            var _Rk = (GAME.res ? GAME.res(city) : null) || {};
+            var _flow = _ks.map(function (k) {
+              var _v = +(+_p[k[0]] || 0);
+              var _full = (_capK > 0 && (+(_Rk[k[0]] || 0)) >= _capK * 0.95);
+              return '<div class="attr"><span class="k">' + k[1] + '</span><span class="v">+'
+                + _v.toFixed(2) + ' /s' + (_full ? '　<span style="color:var(--red-light);">仓满</span>' : '') + '</span></div>';
+            }).join('');
+            var _bott = [];
+            _ks.forEach(function (k) {
+              var _fs = (GAME.prodFactors ? GAME.prodFactors(k[0], city) : null) || [];
+              var _w = null;
+              _fs.forEach(function (f) { if (!_w || (f.d || 0) < (_w.d || 0)) _w = f; });
+              if (_w && (_w.d || 0) < -0.001) _bott.push(k[1] + ' · ' + _w.name + ' ' + Math.round((_w.d || 0) * 100) + '%');
+            });
+            return '<div style="margin:8px 0 2px;font-size:var(--fs-cap);color:var(--text-dim);">📈 产量 / 瓶颈</div>'
+              + _flow
+              + (_bott.length ? ('<div class="attr"><span class="k">⚠ 瓶颈</span><span class="v" style="color:var(--red-light);">'
+                + U.escape(_bott.join('　')) + '</span></div>') : '');
+          })() +
           '<div class="attr"><span class="k">👥 幸存者</span><span class="v">' +
             U.numText(R.pop || 0, 0) + ' / ' + U.numText(GAME.effPopCapOf ? GAME.effPopCapOf(city) : GAME.maxPopOf(city), 0) + '</span></div>' +
           /* v93.5：**城会自己长** —— 住不下的人在城墙外搭棚子。
@@ -249,12 +274,14 @@ import './ui.js';
        * ============================================================ */
       foot: '<div class="m-foot">' +
         (isOwn
-          ? '<button class="btn gold" data-action="city-enter" data-city="' + city.id + '">进入城市</button>' +
-            /* 2026-12-05（老板）：旧 scene3d 城内 3D（city-enter-3d）退役，
-               全面采用地图实体 3D —— 同一坐标系的街区是城市 3D 的唯一入口。 */
-            '<button class="btn" data-action="district-enter" data-city="' + city.id + '"' +
+          ? '<button class="btn gold" data-action="district-enter" data-city="' + city.id + '"' +
               ' title="' + U.escape('走进这座城的街道（3D · 无读盘；按 Q 或右下角按钮回星球）')
               + '">🏙 走进城区（3D）</button>' +
+            /* 2026-12-07（QA.DEF.10）：主按钮 = 3D 街区；旧 city-enter 降为「城内管理」，
+               不再让玩家先点进旧城内页才看到 3D。 */
+            '<button class="btn" data-action="city-enter" data-city="' + city.id + '"' +
+              ' title="' + U.escape('打开城内管理（旧城内界面）')
+              + '">城内管理</button>' +
             '<button class="btn" data-action="city-dispatch-exp" data-city="' + city.id + '"' +
               ' title="' + U.escape('派遣：把兵力 / 英雄调往本城 —— 在出征界面选主将 + 兵种，抵达即入城（不带货也可发）')
               + '">🛡️ 派遣</button>' +
@@ -526,6 +553,16 @@ import './ui.js';
     function resFull(k) { return RES_FULL[k] || RES_NAME[k] || k; }
     var tile = (GAME.sphere && GAME.sphere.cells) ? GAME.sphere.cells[ci] : null;
     if (!tile) return;
+    /* 2026-12-07（QA.DEF.16）：已建采集场的地块必须走采集场面板 ——
+       `plant-goto` / 地图点格都汇聚到这里；旧路径只开野地页，没有任何拆除入口。 */
+    try {
+      var _plRS = GAME.resource;
+      if (_plRS && _plRS.ON_MAP && _plRS.plantAt && ui.openPlantModal) {
+        var _plCity = GAME.currentCity() || (GAME.state.cities && GAME.state.cities[0]);
+        var _plPid = GAME.pidOf ? GAME.pidOf(_plCity) : null;
+        if (_plRS.plantAt(ci, _plPid)) { ui.openPlantModal(ci); return; }
+      }
+    } catch (ePl) { }
     /* ⛔ v157.85：前传的「点脚下格 → 行动列表」分派已删（前传整段退役）。 */
     /* ============================================================
      * v89.193（老板 2）：**我方前哨格专属面板** ——
@@ -1239,7 +1276,7 @@ import './ui.js';
       el = document.createElement('div');
       el.id = 'follow-hud';
       el.style.cssText = 'position:absolute;left:22px;bottom:88px;z-index:1901;'
-        + 'display:none;pointer-events:none;font-size:14px;line-height:1.9;'
+        + 'display:none;pointer-events:none;font-size:var(--fs-lead);line-height:1.9;'
         + 'opacity:1;transition:opacity .8s;';
       /* ⛔ v158.46b（老板「『操作说明见设置页』就是我见过最垃圾最废物的文案和指示」）：
          HUD 直接印键位，不再写任何"去设置页看"的废话指示 ——
@@ -1453,15 +1490,15 @@ import './ui.js';
     var pct = Math.max(0, Math.min(1, hud.ammo / Math.max(1, hud.ammoMax)));
     el.innerHTML =
       '<div style="display:flex;align-items:center;gap:8px;">'
-      + '<span style="font-size:13px;font-weight:800;color:' + col + ';letter-spacing:.5px;">'
+      + '<span style="font-size:var(--fs-body);font-weight:800;color:' + col + ';letter-spacing:.5px;">'
       + U.escape(hud.name) + '</span>'
-      + '<span style="margin-left:auto;font-size:16px;font-weight:800;color:#e8f6ff;'
+      + '<span style="margin-left:auto;font-size:var(--fs-h2);font-weight:800;color:#e8f6ff;'
       + 'font-variant-numeric:tabular-nums;">' + hud.ammo
-      + '<span style="font-size:10px;opacity:.6;">/' + hud.ammoMax + '</span></span></div>'
+      + '<span style="font-size:var(--fs-micro);opacity:.6;">/' + hud.ammoMax + '</span></span></div>'
       + '<div style="margin-top:4px;height:3px;border-radius:2px;background:rgba(80,120,160,.35);overflow:hidden;">'
       + '<i style="display:block;height:100%;width:' + (pct * 100).toFixed(1) + '%;background:'
       + (reloading ? '#ffd479' : col) + ';"></i></div>'
-      + '<div style="margin-top:3px;font-size:10px;color:rgba(170,215,250,.72);">'
+      + '<div style="margin-top:3px;font-size:var(--fs-micro);color:rgba(170,215,250,.72);">'
       + (reloading
         ? ('换弹中 ' + hud.reloading.toFixed(1) + 's')
         : (hud.mount === 'ship' ? '舰载 · J 开火' : '随身 · J 开火'))
@@ -1496,7 +1533,7 @@ import './ui.js';
         + 'z-index:1905;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(10,16,24,.78);color:#cfe6f5;'
         + 'border:1px solid rgba(140,200,255,.3);border-radius:14px;'
-        + 'padding:4px 14px;font-size:13px;';
+        + 'padding:4px 14px;font-size:var(--fs-body);';
       var root = (ui.layerRoot && ui.layerRoot()) || document.body;
       try { root.appendChild(el); } catch (e0) { return null; }
     }
@@ -1542,7 +1579,7 @@ import './ui.js';
         d = document.createElement('div');
         d.style.cssText = 'position:fixed;transform:translate(-50%,-100%);'
           + 'background:rgba(8,14,22,.74);border:1px solid rgba(140,200,255,.38);'
-          + 'border-radius:6px;padding:3px 9px;color:#dff0ff;font-size:12px;'
+          + 'border-radius:6px;padding:3px 9px;color:#dff0ff;font-size:var(--fs-sub);'
           + 'line-height:1.5;white-space:nowrap;pointer-events:none;'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.8);';
         host.appendChild(d); pool.push(d);
@@ -1692,7 +1729,7 @@ import './ui.js';
         var _tx = (i === 0) ? 'transform:none;'
           : ((i === 10) ? 'transform:translateX(-100%);' : 'transform:translateX(-50%);');
         ticks += '<b style="position:absolute;left:' + x + '%;top:12px;' + _tx
-          + 'font-size:10px;font-weight:700;color:rgba(200,232,255,.92);'
+          + 'font-size:var(--fs-micro);font-weight:700;color:rgba(200,232,255,.92);'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.8);">'
           + ui._fmtLen(ui._altTickVal(i)) + '</b>';
       }
@@ -1702,7 +1739,7 @@ import './ui.js';
       + 'width:2px;background:#7fe3ff;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
       + '<b style="position:absolute;left:' + (pct * 100).toFixed(2) + '%;top:13px;'
       + 'transform:translateX(-50%);padding:0 4px;border-radius:3px;'
-      + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:9px;font-weight:700;'
+      + 'background:rgba(10,20,30,.85);color:#bfe9ff;font-size:var(--fs-nano);font-weight:700;'
       + 'white-space:nowrap;">' + _rd.num + _rd.unit + '</b>';
     /* 一条实底线 + 挂在它上面的刻度 —— 这样才像"尺"，而不是一排飘着的小短线 */
     el.innerHTML = '<div style="position:absolute;inset:0;">'
@@ -1769,12 +1806,12 @@ import './ui.js';
       + 'bottom:' + (pct * 100).toFixed(1) + '%;box-shadow:0 0 6px rgba(90,210,255,.9);"></i>'
       + '</div>'
       + '<div style="text-align:right;text-shadow:0 1px 3px rgba(0,0,0,.9);">'
-      + '<div style="font-size:10px;color:rgba(170,215,250,.85);line-height:1.1;">'
+      + '<div style="font-size:var(--fs-micro);color:rgba(170,215,250,.85);line-height:1.1;">'
       + (_rd2.inAtm ? '离地高度' : '距球心') + '</div>'
-      + '<div style="font-size:20px;font-weight:800;color:#cfeeff;line-height:1.05;'
+      + '<div style="font-size:var(--fs-h1);font-weight:800;color:#cfeeff;line-height:1.05;'
       + 'font-variant-numeric:tabular-nums;">' + _rd2.num
-      + '<span style="font-size:11px;"> ' + _rd2.unit + '</span></div>'
-      + '<div style="font-size:9px;color:rgba(150,195,230,.7);">量程 ' + (_rd2.inAtm ? ui._fmtLen(ui._altSeg(0).top) : ui._fmtLen(ui._altSeg(1e9).grav)) + '</div>'
+      + '<span style="font-size:var(--fs-cap);"> ' + _rd2.unit + '</span></div>'
+      + '<div style="font-size:var(--fs-nano);color:rgba(150,195,230,.7);">量程 ' + (_rd2.inAtm ? ui._fmtLen(ui._altSeg(0).top) : ui._fmtLen(ui._altSeg(1e9).grav)) + '</div>'
       + '</div>';
     return el;
   };
@@ -1857,7 +1894,7 @@ import './ui.js';
     }
     /* 中央"正前方"标记 */
     tick += '<div style="position:absolute;left:50%;top:2px;transform:translateX(-50%);'
-      + 'color:rgba(143,216,255,.62);font-size:10px;line-height:11px;font-weight:700;">视野</div>';
+      + 'color:rgba(143,216,255,.62);font-size:var(--fs-micro);line-height:11px;font-weight:700;">视野</div>';
     var markColor = st.onShip ? '#8dffb0' : '#ffd479';
     var mark = '<div style="position:absolute;left:' + pct.toFixed(2) + '%;top:13px;'
       + 'transform:translateX(-50%);width:0;height:0;'
@@ -1869,7 +1906,7 @@ import './ui.js';
       : Math.round(st.dist) + 'm');
     if (st.degenerate) label += ' · 正' + (st.elev > 0 ? '上方' : '下方');
     else if (outOfView) label += rel > 0 ? ' · 右侧' : ' · 左侧';
-    var tag = '<div style="position:absolute;right:8px;top:4px;font-size:11px;'
+    var tag = '<div style="position:absolute;right:8px;top:4px;font-size:var(--fs-cap);'
       + 'font-weight:700;color:' + markColor + ';opacity:.92;">'
       + U.escape(label) + '</div>';
     el.innerHTML = tick + mark + tag;
@@ -1899,7 +1936,7 @@ import './ui.js';
         + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(12,18,26,.86);color:#ffd479;'
         + 'border:1px solid rgba(255,196,80,.6);border-radius:8px;'
-        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'padding:6px 12px;font-size:var(--fs-lead);font-weight:700;'
         + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
       root.appendChild(el);
     }
@@ -1930,7 +1967,7 @@ import './ui.js';
         + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(30,16,12,.9);color:#ffb08a;'
         + 'border:1px solid rgba(255,140,90,.6);border-radius:8px;'
-        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'padding:6px 12px;font-size:var(--fs-lead);font-weight:700;'
         + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
       root.appendChild(el);
     }
@@ -2232,7 +2269,7 @@ import './ui.js';
         + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(12,18,26,.88);color:#8dffb0;'
         + 'border:1px solid rgba(90,220,160,.55);border-radius:8px;'
-        + 'padding:6px 12px;font-size:14px;font-weight:700;'
+        + 'padding:6px 12px;font-size:var(--fs-lead);font-weight:700;'
         + 'box-shadow:0 6px 18px rgba(0,0,0,.45);';
       root.appendChild(el);
     }
@@ -2261,7 +2298,7 @@ import './ui.js';
       el = document.createElement('div');
       el.id = 'planet-mark';
       el.style.cssText = 'position:absolute;z-index:1901;pointer-events:none;display:none;'
-        + 'transform:translate(-50%,-50%);font-size:12px;font-weight:800;color:#9fe8ff;'
+        + 'transform:translate(-50%,-50%);font-size:var(--fs-sub);font-weight:800;color:#9fe8ff;'
         + 'text-shadow:0 0 8px rgba(30,120,180,.95);white-space:nowrap;'
         + 'background:rgba(10,18,28,.62);border:1px solid rgba(90,170,230,.5);'
         + 'border-radius:12px;padding:3px 9px;';
@@ -2319,7 +2356,7 @@ import './ui.js';
         + 'z-index:1902;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(12,18,26,.86);color:#8fd8ff;'
         + 'border:1px solid rgba(90,160,220,.45);border-radius:8px;'
-        + 'padding:6px 12px;font-size:14px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.45);';
+        + 'padding:6px 12px;font-size:var(--fs-lead);font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.45);';
       root.appendChild(el);
     }
     if (v == null || (ui.modalVisible && ui.modalVisible())) {
@@ -2483,7 +2520,7 @@ import './ui.js';
         + 'z-index:1900;pointer-events:none;display:none;white-space:nowrap;'
         + 'background:rgba(12,18,26,.86);color:var(--gold-light,#f5e6b8);'
         + 'border:1px solid var(--gold-dark,#8a6d2f);border-radius:8px;'
-        + 'padding:6px 12px;font-size:15px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.45);';
+        + 'padding:6px 12px;font-size:var(--fs-lead);font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.45);';
       root.appendChild(el);
     }
     if (!hit || (ui.modalVisible && ui.modalVisible())) {
@@ -2493,7 +2530,7 @@ import './ui.js';
       return el;
     }
     el.innerHTML = '<span style="display:inline-block;background:var(--gold,#c9a44c);color:#1a1206;'
-      + 'border-radius:4px;padding:1px 7px;margin-right:8px;font-size:13px;">'
+      + 'border-radius:4px;padding:1px 7px;margin-right:8px;font-size:var(--fs-body);">'
       + U.escape(String(hit.key || 'E')) + '</span>'
       + U.escape(String(hit.verb || '查看') + String(hit.name || '目标'));
     el.setAttribute('data-ci', String(hit.ci));
@@ -2517,7 +2554,7 @@ import './ui.js';
       el = document.createElement('div');
       el.id = 'district-hud';
       el.style.cssText = 'position:absolute;right:22px;bottom:88px;z-index:1901;'
-        + 'display:none;pointer-events:auto;font-size:14px;';
+        + 'display:none;pointer-events:auto;font-size:var(--fs-lead);';
       el.innerHTML = '<span id="district-hud-tip" style="display:inline-block;background:rgba(12,18,26,.88);'
         + 'color:var(--gold-light,#f5e6b8);border:1px solid var(--gold-dark,#8a6d2f);'
         + 'border-radius:8px;padding:8px 12px;margin-right:8px;">WASD / 方向键 走动 · A/D 转向 · 走出南边即回星球</span>'
@@ -2590,7 +2627,7 @@ import './ui.js';
       el = document.createElement('div');
       el.id = 'quest-hint';
       el.style.cssText = 'position:absolute;left:22px;top:64px;z-index:1901;'
-        + 'display:none;pointer-events:auto;font-size:14px;line-height:1.7;';
+        + 'display:none;pointer-events:auto;font-size:var(--fs-lead);line-height:1.7;';
       root.appendChild(el);
     }
     /* ⛔ v158.20（老板「去掉人物模式 · 只提示人物位置」）：v158.18 加的那枚
@@ -2623,7 +2660,7 @@ import './ui.js';
       el = document.createElement('div');
       el.id = 'vehicle-hud';
       el.style.cssText = 'position:absolute;left:50%;bottom:132px;transform:translateX(-50%);'
-        + 'z-index:1902;display:none;pointer-events:none;white-space:nowrap;font-size:14px;';
+        + 'z-index:1902;display:none;pointer-events:none;white-space:nowrap;font-size:var(--fs-lead);';
       el.innerHTML = '<span style="display:inline-block;background:rgba(12,18,26,.9);'
         + 'color:var(--gold-light,#f5e6b8);border:1px solid var(--gold-dark,#8a6d2f);'
         + 'border-radius:8px;padding:7px 13px;font-weight:700;">'
@@ -2649,7 +2686,7 @@ import './ui.js';
       el = document.createElement('div');
       el.id = 'npc-hint';
       el.style.cssText = 'position:absolute;left:50%;bottom:132px;transform:translateX(-50%);'
-        + 'z-index:1903;display:none;pointer-events:none;white-space:nowrap;font-size:14px;';
+        + 'z-index:1903;display:none;pointer-events:none;white-space:nowrap;font-size:var(--fs-lead);';
       root.appendChild(el);
     }
     if (!hit || (ui.modalVisible && ui.modalVisible())) {
@@ -2660,11 +2697,53 @@ import './ui.js';
       return el;
     }
     el.innerHTML = '<span style="display:inline-block;background:var(--gold,#c9a44c);color:#1a1206;'
-      + 'border-radius:4px;padding:1px 7px;margin-right:8px;font-size:13px;">E</span>'
+      + 'border-radius:4px;padding:1px 7px;margin-right:8px;font-size:var(--fs-body);">E</span>'
       + U.escape(String(hit.verb || '交谈') + String(hit.name || '行人'));
     el.setAttribute('data-npc', String(hit.id));
     el.setAttribute('data-hostile', hit.hostile ? '1' : '0');
     el.style.display = 'block';
     return el;
   };
+
+  /* T44.3：轻量备注弹窗（非模态 / pointer-events:none / 不挡主操作；移动端 tap 触发） */
+  (function () {
+    var tip = null, cv = null, bound = false, lastT = 0;
+    function _tip() {
+      if (tip) return tip;
+      tip = document.createElement('div');
+      tip.id = 'hover-tip';
+      tip.style.cssText = 'position:fixed;z-index:9998;pointer-events:none;max-width:220px;padding:6px 9px;background:rgba(14,16,15,.93);border:1px solid rgba(255,255,255,.14);border-radius:8px;color:#e8e1d2;font:11px/1.5 "Microsoft YaHei",sans-serif;display:none;white-space:normal;box-shadow:0 4px 14px rgba(0,0,0,.35)';
+      document.body.appendChild(tip);
+      return tip;
+    }
+    function _show(ev) {
+      try {
+        var M = GAME.map3d; if (!M || !M.hoverInfo) return;
+        var cx = ev.clientX || (ev.touches && ev.touches[0] && ev.touches[0].clientX) || 0;
+        var cy = ev.clientY || (ev.touches && ev.touches[0] && ev.touches[0].clientY) || 0;
+        var info = M.hoverInfo(cx, cy);
+        var t = _tip();
+        if (!info) { t.style.display = 'none'; return; }
+        t.innerHTML = '<b>' + U.escape(info.name) + '</b>'
+          + '<div style="color:#bdb4a2;margin-top:2px;">' + U.escape(info.type || '') + '</div>'
+          + (info.risk ? '<div style="color:#e0a99a;margin-top:2px;">⚠ ' + U.escape(info.risk) + '</div>' : '');
+        t.style.display = 'block';
+        t.style.left = Math.min(window.innerWidth - 230, cx + 14) + 'px';
+        t.style.top = Math.min(window.innerHeight - 90, cy + 14) + 'px';
+      } catch (e) { }
+    }
+    function _hide() { if (tip) tip.style.display = 'none'; }
+    function _bind() {
+      try { cv = (GAME.map3d && GAME.map3d._canvas) ? GAME.map3d._canvas() : document.querySelector('canvas'); } catch (e) { cv = null; }
+      if (!cv || bound) return;
+      bound = true;
+      var _thr = function (fn) { return function (ev) { var n = Date.now(); if (n - lastT < 80) return; lastT = n; fn(ev); }; };
+      cv.addEventListener('mousemove', _thr(_show));
+      cv.addEventListener('mouseleave', _hide);
+      cv.addEventListener('touchstart', _thr(_show), { passive: true });
+      cv.addEventListener('touchend', function () { setTimeout(_hide, 1800); }, { passive: true });
+    }
+    setInterval(_bind, 1500);
+  })();
+
 })();

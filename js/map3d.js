@@ -361,6 +361,48 @@ import './gltf.js';
   /* v158.93：超采样默认值 —— 早退分支（无 THREE）与浏览器分支**共用这一份**，
      避免"门禁里用一套常数、游戏里用另一套"。 */
   var SS_DEF = 2, SS_MAX_DEF = 2.5, SS_PIX_DEF = 9.5e6;
+  /* T9.1：不依赖 THREE 的飞行位姿编解码；有/无 WebGL 共用，smoke 可直接调。 */
+  function _flyArr3(a) {
+    if (!a || a.length < 3) return null;
+    var x = +a[0], y = +a[1], z = +a[2];
+    if (!isFinite(x) || !isFinite(y) || !isFinite(z)) return null;
+    return [x, y, z];
+  }
+  function _flyNum(v, d) { return (typeof v === 'number' && isFinite(v)) ? v : d; }
+  function _flySaveOf(f, surf) {
+    if (!f) return null;
+    var pos = _flyArr3(f.pos), head = _flyArr3(f.head);
+    if (!pos || !head) return null;
+    return {
+      v: _flyNum(f.v, 0), pos: pos, head: head,
+      vel: _flyArr3(f.vel), up: _flyArr3(f.up),
+      active: !!f.active, phase: f.phase || 'dock', phaseT: _flyNum(f.phaseT, 0),
+      pitch: _flyNum(f.pitch, 0), sink: _flyNum(f.sink, 0),
+      holdR: (f.holdR == null ? null : _flyNum(f.holdR, null)),
+      zone: f.zone || 'ground', camOrbit: _flyNum(f.camOrbit, 0),
+      camPitchOff: _flyNum(f.camPitchOff, 0), parkWant: _flyArr3(f.parkWant),
+      altLock: (f.altLock == null ? null : _flyNum(f.altLock, null)),
+      surf: !!surf
+    };
+  }
+  function _flyLoadOf(f, s) {
+    if (!f || !s) return false;
+    var pos = _flyArr3(s.pos), head = _flyArr3(s.head);
+    if (!pos || !head) return false;
+    f.pos = pos; f.head = head;
+    var vel = _flyArr3(s.vel); if (vel) f.vel = vel;
+    var up = _flyArr3(s.up); if (up) f.up = up;
+    f.v = _flyNum(s.v, 0); f.active = !!s.active;
+    var ph = s.phase || 'dock';
+    f.phase = ('dock|boarded|takeoff|cruise|landing|landed'.split('|').indexOf(ph) >= 0) ? ph : (f.active ? 'cruise' : 'dock');
+    f.phaseT = _flyNum(s.phaseT, 0); f.pitch = _flyNum(s.pitch, 0); f.sink = _flyNum(s.sink, 0);
+    f.holdR = (s.holdR == null ? null : _flyNum(s.holdR, null));
+    f.zone = s.zone || 'ground'; f.camOrbit = _flyNum(s.camOrbit, 0);
+    f.camPitchOff = _flyNum(s.camPitchOff, 0); f.parkWant = _flyArr3(s.parkWant);
+    f.altLock = (s.altLock == null ? null : _flyNum(s.altLock, null)); f._vtSeen = null;
+    return true;
+  }
+
   if (typeof THREE === 'undefined') {
     /* 无 THREE（jsdom）：只留这几个纯数据出口 —— smoke 靠它们验"这一格是什么" */
     GAME.map3d = { enabled: false, why: 'no-three',
@@ -374,6 +416,7 @@ import './gltf.js';
       avatarBasis: avatarBasis,
       /* v157.54：拖拽平移的两个纯数学出口（无 three 也要能真调，见上方注释） */
       panBasisOf: panBasisOf, panStepOf: panStepOf,
+      flySaveOf: _flySaveOf, flyLoadOf: _flyLoadOf,
       /* v158.93：超采样倍率 / 近地雾参数 —— 与浏览器端**同一份实现**（函数声明提升） */
       ssaaOf: ssaaOfPure, hazeTick: hazeTickPure,
       SS: SS_DEF, SS_MAX: SS_MAX_DEF, SS_PIX: SS_PIX_DEF };
@@ -381,6 +424,7 @@ import './gltf.js';
   }
   var M = GAME.map3d = { enabled: true,
     openCellPanel: _openCellPanel, cellBrief: _cellBrief,
+    flySaveOf: _flySaveOf, flyLoadOf: _flyLoadOf,
     townScaleOf: _townScaleOf,
     surfaceQuad: surfaceQuad, surfaceFrame: surfaceFrame,
     _scene: function () { return scene; },
@@ -446,6 +490,16 @@ import './gltf.js';
       _cityFootCache.push({ dir: SP.cells[c.ci].dir, ang: (half + 3) / RR });
     }
     return _cityFootCache;
+  }
+  /* T6.5：带外扩余量的城界判定（GLB 大树树冠会跨出城界）。 */
+  function _inCityFootprintPad(d, padM) {
+    var fps = _cityFootprints(); var RR = R || 300;
+    for (var i = 0; i < fps.length; i++) {
+      var dot = d[0] * fps[i].dir[0] + d[1] * fps[i].dir[1] + d[2] * fps[i].dir[2];
+      if (dot <= 0) continue;
+      if (Math.acos(Math.min(1, dot)) < fps[i].ang + (padM || 0) / RR) return true;
+    }
+    return false;
   }
   function _inCityFootprint(d) {
     var fps = _cityFootprints();
@@ -1483,7 +1537,7 @@ import './gltf.js';
        随着高度降低逐渐精细化。sig 去重，状态不变不写 visible。 */
     try {
       if (SR && M._surfScat && M._surfScat.meshes) {
-        var _wantSmall48 = aglE <= 48;
+        var _wantSmall48 = aglE <= ((M.SCAT_LOD && M.SCAT_LOD.smallHideAgl) || 48);
         if (_wantSmall48 !== M._scatSmall) {
           M._scatSmall = _wantSmall48;
           for (var _si48 = 0; _si48 < M._surfScat.meshes.length; _si48++) {
@@ -2137,8 +2191,9 @@ import './gltf.js';
        浅水青绿、深水蓝黑；格缘（岸线）再提亮一档，读成浅滩/浪花。 */
     var _wcShallow = [132, 200, 216], _wcDeep = [22, 62, 104];
     function _pushWCol(depthM, rim) {
-      var t = Math.max(0, Math.min(1, depthM / 7));
-      if (rim) t *= 0.42;
+      /* T10.7：7 → 3.5，浅水湖也能读出层次；rim 浅滩带保持更亮（0.42→0.34）。 */
+      var t = Math.max(0, Math.min(1, depthM / 3.5));
+      if (rim) t *= 0.34;
       var c0 = _wcShallow, c1 = _wcDeep;
       col.push((c0[0] + (c1[0] - c0[0]) * t) / 255,
                (c0[1] + (c1[1] - c0[1]) * t) / 255,
@@ -2238,6 +2293,9 @@ import './gltf.js';
     var dir0 = (c0 && c0.dir) ? c0.dir : [0, 1, 0];
     var A = _gridAnchorFor(dir0);                 /* 后面所有格坐标都靠这个锚 */
     var list = SP.hopsWithin ? SP.hopsWithin(ci0, M.SURF_RINGS) : [];   /* 景物撒布仍按六边形环 */
+    /* T10.7：沿岸沙色带用到的水体表（只读；ensureWater 幂等）。 */
+    var _wBase = null;
+    try { _wBase = SP.ensureWater ? SP.ensureWater() : null; } catch (eSB0) { _wBase = null; }
     var CELL = M.BUILD_CELL;
     /* v158.34：22 → 20 格（44 → 40 米窗口）。16 米机位下 40 米外早已出画，
        省下的 267 格正好是平台段的一半开销。 */
@@ -2306,6 +2364,31 @@ import './gltf.js';
          供平台逐顶点取 sphBiome 原色，消除「每格一色」的方格色斑。 */
       /* v158.77：地砖也用同一套 soft 配色（与球面、与地形补丁三者一致） */
       try { q.c = sphBiome(q.e, dd[1], dd, true) || [180, 172, 132]; } catch (x) { q.c = [180, 172, 132]; }
+      /* T10.7（A 的替代实现）：地形顶点沿岸沙色带 —— 只改顶点色，不改水位/岛/渡口/几何。
+         可见岸线是地形等高线（水面在地形下），故在等高线附近 0.45m 内混向沙色。 */
+      try {
+        if (_wBase) {
+          var _bestW = null, _bd = 0.90;
+          for (var _wi = 0; _wi < list.length; _wi++) {
+            var _wci = list[_wi] | 0, _w = _wBase[_wci];
+            if (!_w || (_w.kind !== 'lake' && _w.kind !== 'river')) continue;
+            var _wc = SP.cells[_wci]; if (!_wc || !_wc.dir) continue;
+            var _wd = dd[0] * _wc.dir[0] + dd[1] * _wc.dir[1] + dd[2] * _wc.dir[2];
+            if (_wd > _bd) { _bd = _wd; _bestW = _w; }
+          }
+          if (_bestW) {
+            var _wl = +_bestW.lvl || 0;
+            var _band = 0.45 / (HSC || 26);
+            var _dh = q.e - _wl;
+            if (_dh >= -0.002 && _dh <= _band) {
+              var _mix = 0.45 * (1 - Math.max(0, _dh) / _band);
+              q.c = [q.c[0] * (1 - _mix) + 214 * _mix,
+                     q.c[1] * (1 - _mix) + 196 * _mix,
+                     q.c[2] * (1 - _mix) + 150 * _mix];
+            }
+          }
+        }
+      } catch (eSB) { }
       /* 2026-12-06：湖中/海中岛的格仍登记为 lake（不改基础数据），台面原色会被
          sphBiome 染成水色 → 岛上看着像水下。按岛的方向覆盖成沙/草地色。 */
       try {
@@ -2380,6 +2463,8 @@ import './gltf.js';
         var vz = cds[0][2] + cds[1][2] + cds[2][2] + cds[3][2];
         var vL = Math.hypot(vx, vy, vz) || 1;
         var ctrD = [vx / vL, vy / vL, vz / vL];
+        /* T6.5：城内不再铺地砖/描边（纯地形；地形层 surfTerrain 继续显示）。 */
+        if (_inCityFootprint(ctrD)) continue;
         var eC = isT ? Math.max(0, th) : (esNat[0] + esNat[1] + esNat[2] + esNat[3]) * 0.25;
 
         /* ---- 颜色：地形原色（与地形层 surfTerrain 同一套 sphBiome，逐顶点取色 → 无缝、无方格色斑） ----
@@ -2572,18 +2657,74 @@ import './gltf.js';
   var _scatterByCi = {};        /* v158.76：格号 → [{m:mesh, i:idx}]（武器摧毁/拾取都要 O(1)） */
   /* v158.76：植物夜面荧光的强度 uniform（模块作用域 —— lightProbe 要读它） */
   M.PLANT_GLOW = 0.85;
+  M.SCAT_LOD = { smallHideAgl: 48 };
+  M.SCAT_BUDGET = { drawCalls: 1000, triangles: 6500000, maxInstances: 96 };
+  M.SCAT_INSTANCE_CAP = { _default: 96, glbTree: 48, glbTree2: 32, glbTree3: 32, glbTree4: 24, glbGrass: 72, glbGrass2: 64, glbShrub: 64, glbFlower: 64, glbFlower2: 64, Reed_Grass_1: 72, Feather_Grass_1: 64, Spore_Grass_1: 64, Hanging_Vine_1: 40, Creep_Vine_1: 48, Scrap_Stalk_1: 32, Scrap_Fern_1: 32, Lichen_Crust_1: 96, Glow_Lichen_1: 96 };
   var _plantGlowU = { value: 0.85 };
   M._plantGlow = _plantGlowU;
   var _scatterSkipped = 0;      /* v158.74：因"人造地面"没撒景物的格数（探针用） */
   /* v161.5：CC0 植被试点 —— 首次用到时才解析 base64 GLB，失败就回退程序化树。 */
   var _natureCache = {};
+  /* T3.8：把 GLB 多 primitive 合并成一个带顶点色的 mesh，降低 draw call。
+     只保留颜色通道，不新增材质/贴图；用于地表散布，模型资产本体不变。 */
+  function _mergeNatureParts(parts, id) {
+    if (!parts || !parts.length) return parts;
+    /* CC0 旧资产有贴图/独立材质，不做顶点色合并，避免白模。 */
+    if (/^(CommonTree_2|Grass_Common_Tall_2|Rock_Medium_1)$/.test(id || '')) return parts;
+    var pos = [], nor = [], uv = [], col = [], idx = [], off = 0;
+    var hasN = false, hasUV = false;
+    parts.forEach(function (part) {
+      var g = part.geo, p = g.attributes.position;
+      if (!p) return;
+      var n = g.attributes.normal, u = g.attributes.uv, c = part.mat && part.mat.color ? part.mat.color : null;
+      var cr = c ? c.r : 1, cg = c ? c.g : 1, cb = c ? c.b : 1;
+      if (n) hasN = true; if (u) hasUV = true;
+      for (var i = 0; i < p.count; i++) {
+        pos.push(p.getX(i), p.getY(i), p.getZ(i));
+        if (n) nor.push(n.getX(i), n.getY(i), n.getZ(i)); else nor.push(0, 0, 0);
+        if (u) uv.push(u.getX(i), u.getY(i)); else uv.push(0, 0);
+        col.push(cr, cg, cb);
+      }
+      if (g.index) { var ia = g.index.array; for (var j = 0; j < ia.length; j++) idx.push(ia[j] + off); }
+      else { for (var k = 0; k < p.count; k++) idx.push(k + off); }
+      off += p.count;
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (hasN) geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    if (hasUV) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (idx.length) geo.setIndex(idx);
+    if (!hasN) geo.computeVertexNormals();
+    geo.computeBoundingSphere(); geo._shared = true;
+    var mat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+    mat._shared = true;
+    return [{ geo: geo, mat: mat }];
+  }
+
+  M.ASSET_ALIAS = {"CommonTree_1":"mutant_tree","CommonTree_1_v1":"mutant_tree_v1","CommonTree_1_v2":"mutant_tree_v2","CommonTree_2":"legacy_tree_cc0","CommonTree_3":"spore_tree","CommonTree_3_v1":"spore_tree_v1","CommonTree_3_v2":"spore_tree_v2","CommonTree_4":"dead_tree","CommonTree_4_v1":"dead_tree_v1","CommonTree_4_v2":"dead_tree_v2","Creep_Vine_1":"creep_vine","Creep_Vine_1_v1":"creep_vine_v1","Creep_Vine_1_v2":"creep_vine_v2","Feather_Grass_1":"feather_grass","Feather_Grass_1_v1":"feather_grass_v1","Feather_Grass_1_v2":"feather_grass_v2","Flower_1":"glow_flower","Flower_1_v1":"glow_flower_v1","Flower_1_v2":"glow_flower_v2","Flower_2":"carrion_grass","Flower_2_v1":"carrion_grass_v1","Flower_2_v2":"carrion_grass_v2","Glow_Lichen_1":"glow_lichen","Glow_Lichen_1_v1":"glow_lichen_v1","Glow_Lichen_1_v2":"glow_lichen_v2","Grass_Common_Tall":"grass_clump","Grass_Common_Tall_2":"legacy_grass_cc0","Grass_Common_Tall_v1":"grass_clump_v1","Grass_Common_Tall_v2":"grass_clump_v2","Hanging_Vine_1":"hanging_vine","Hanging_Vine_1_v1":"hanging_vine_v1","Hanging_Vine_1_v2":"hanging_vine_v2","Lichen_Crust_1":"lichen_crust","Lichen_Crust_1_v1":"lichen_crust_v1","Lichen_Crust_1_v2":"lichen_crust_v2","Reed_Grass_1":"reed_grass","Reed_Grass_1_v1":"reed_grass_v1","Reed_Grass_1_v2":"reed_grass_v2","Rock_Medium_1":"rock_medium","Scrap_Fern_1":"scrap_fern","Scrap_Fern_1_v1":"scrap_fern_v1","Scrap_Fern_1_v2":"scrap_fern_v2","Scrap_Stalk_1":"scrap_stalk","Scrap_Stalk_1_v1":"scrap_stalk_v1","Scrap_Stalk_1_v2":"scrap_stalk_v2","Shrub_1":"leaf_shrub","Shrub_1_v1":"leaf_shrub_v1","Shrub_1_v2":"leaf_shrub_v2","Spore_Grass_1":"spore_grass_tall","Spore_Grass_1_v1":"spore_grass_tall_v1","Spore_Grass_1_v2":"spore_grass_tall_v2"};
+  M.ASSET_ALIAS_REV = {};
+  Object.keys(M.ASSET_ALIAS).forEach(function(k){ M.ASSET_ALIAS_REV[M.ASSET_ALIAS[k]] = k; });
+  M.assetAliasOn = true;
+  M.assetAliasResolve = function(id){ return (M.assetAliasOn !== false) ? (M.ASSET_ALIAS[id] || id) : id; };
+  M.assetPartsCount = function(id){ try { var p = _natureParts(id, {}); return p ? p.length : 0; } catch (e) { return -1; } };
+  M.setAssetAlias = function(on){ M.assetAliasOn = (on !== false); return M.assetAliasOn; };
   function _natureParts(id, opts) {
-    if (Object.prototype.hasOwnProperty.call(_natureCache, id)) return _natureCache[id];
+    var rawId = id;
+    var canonical = (M.assetAliasOn !== false) ? (M.ASSET_ALIAS[id] || id) : id;
+    if (Object.prototype.hasOwnProperty.call(_natureCache, canonical)) return _natureCache[canonical];
     /* e2e/smoke 的 jsdom 没有真 WebGL/Image 解码，解析 GLB 会卡；测试环境直接回退程序化树 */
-    if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) return (_natureCache[id] = null);
+    if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) return (_natureCache[canonical] = null);
     try {
-      var b64 = (window.__NATURE_GLB && window.__NATURE_GLB[id]) || (window.__FORMA_GLB && window.__FORMA_GLB[id]);
-      if (!b64 || !GAME.gltf || typeof THREE === 'undefined') return (_natureCache[id] = null);
+      var _keys = [rawId];
+      if (M.ASSET_ALIAS_REV[canonical]) _keys.push(M.ASSET_ALIAS_REV[canonical]);
+      _keys.push(canonical);
+      var b64 = null;
+      for (var _ki = 0; _ki < _keys.length; _ki++) {
+        b64 = (window.__NATURE_GLB && window.__NATURE_GLB[_keys[_ki]]) || (window.__FORMA_GLB && window.__FORMA_GLB[_keys[_ki]]);
+        if (b64) break;
+      }
+      if (!b64 || !GAME.gltf || typeof THREE === 'undefined') return (_natureCache[canonical] = null);
       var bin = atob(b64), u = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
       var parsed = GAME.gltf.parse(u.buffer);
@@ -2622,9 +2763,10 @@ import './gltf.js';
         if (mat && opts && opts.doubleSide) mat.side = THREE.DoubleSide;
         if (geo && mat) { geo._shared = true; mat._shared = true; parts.push({ geo: geo, mat: mat }); }
       });
-      _natureCache[id] = parts.length ? parts : null;
+      parts = _mergeNatureParts(parts, rawId);
+      _natureCache[canonical] = parts.length ? parts : null;
     } catch (eN) { _natureCache[id] = null; }
-    return _natureCache[id];
+    return _natureCache[canonical];
   }
 
   function _scatterDefs() {
@@ -2639,6 +2781,31 @@ import './gltf.js';
     var _ns = _natureParts('Shrub_1');
     var _nf = _natureParts('Flower_1');
     var _nf2 = _natureParts('Flower_2');
+    var _xg = {
+      Reed_Grass_1: _natureParts('Reed_Grass_1'),
+      Feather_Grass_1: _natureParts('Feather_Grass_1'),
+      Spore_Grass_1: _natureParts('Spore_Grass_1'),
+      Hanging_Vine_1: _natureParts('Hanging_Vine_1'),
+      Creep_Vine_1: _natureParts('Creep_Vine_1'),
+      Scrap_Stalk_1: _natureParts('Scrap_Stalk_1'),
+      Scrap_Fern_1: _natureParts('Scrap_Fern_1'),
+      Lichen_Crust_1: _natureParts('Lichen_Crust_1'),
+      Glow_Lichen_1: _natureParts('Glow_Lichen_1')
+    };
+    var _nv = {};
+    var _variantMap = {
+      glbTree: 'CommonTree_1', glbTree3: 'CommonTree_3', glbTree4: 'CommonTree_4',
+      glbGrass: 'Grass_Common_Tall', glbShrub: 'Shrub_1', glbFlower: 'Flower_1', glbFlower2: 'Flower_2',
+      Reed_Grass_1: 'Reed_Grass_1', Feather_Grass_1: 'Feather_Grass_1', Spore_Grass_1: 'Spore_Grass_1',
+      Hanging_Vine_1: 'Hanging_Vine_1', Creep_Vine_1: 'Creep_Vine_1',
+      Scrap_Stalk_1: 'Scrap_Stalk_1', Scrap_Fern_1: 'Scrap_Fern_1',
+      Lichen_Crust_1: 'Lichen_Crust_1', Glow_Lichen_1: 'Glow_Lichen_1'
+    };
+    Object.keys(_variantMap).forEach(function (k) {
+      var a = _variantMap[k];
+      _nv[k + '_v1'] = _natureParts(a + '_v1');
+      _nv[k + '_v2'] = _natureParts(a + '_v2');
+    });
     /* 顶点色：按高度从底到顶由暗到亮，制造"球体感"（unlit 材质唯一的明暗手段） */
     function paint(g, cBot, cTop) {
       var p = g.attributes.position, n = p.count;
@@ -2956,6 +3123,16 @@ import './gltf.js';
     if (_ns) { _P.forest.glbShrub = 0.38; _P.plain.glbShrub = 0.25; _P.hill.glbShrub = 0.30; _P.zhaoze.glbShrub = 0.20; _P.desert.glbShrub = 0.12; }
     if (_nf) { _P.forest.glbFlower = 0.40; _P.caoyuan.glbFlower = 0.55; _P.plain.glbFlower = 0.35; _P.hill.glbFlower = 0.25; _P.zhaoze.glbFlower = 0.30; }
     if (_nf2) { _P.forest.glbFlower2 = 0.20; _P.caoyuan.glbFlower2 = 0.28; _P.plain.glbFlower2 = 0.18; _P.desert.glbFlower2 = 0.12; }
+    /* T3.4：新增 9 类按群系权重；只有资产成功解析才写入计划 */
+    if (_xg.Reed_Grass_1) { _P.caoyuan.Reed_Grass_1 = 0.32; _P.plain.Reed_Grass_1 = 0.18; _P.zhaoze.Reed_Grass_1 = 0.55; _P.hill.Reed_Grass_1 = 0.10; }
+    if (_xg.Feather_Grass_1) { _P.caoyuan.Feather_Grass_1 = 0.30; _P.forest.Feather_Grass_1 = 0.16; _P.hill.Feather_Grass_1 = 0.20; _P.plain.Feather_Grass_1 = 0.12; }
+    if (_xg.Spore_Grass_1) { _P.zhaoze.Spore_Grass_1 = 0.36; _P.forest.Spore_Grass_1 = 0.18; _P.caoyuan.Spore_Grass_1 = 0.16; }
+    if (_xg.Hanging_Vine_1) { _P.forest.Hanging_Vine_1 = 0.20; _P.zhaoze.Hanging_Vine_1 = 0.34; }
+    if (_xg.Creep_Vine_1) { _P.forest.Creep_Vine_1 = 0.18; _P.zhaoze.Creep_Vine_1 = 0.26; _P.plain.Creep_Vine_1 = 0.10; }
+    if (_xg.Scrap_Stalk_1) { _P.hill.Scrap_Stalk_1 = 0.18; _P.desert.Scrap_Stalk_1 = 0.16; _P.plain.Scrap_Stalk_1 = 0.08; }
+    if (_xg.Scrap_Fern_1) { _P.hill.Scrap_Fern_1 = 0.18; _P.desert.Scrap_Fern_1 = 0.20; _P.plain.Scrap_Fern_1 = 0.08; }
+    if (_xg.Lichen_Crust_1) { _P.plain.Lichen_Crust_1 = 0.22; _P.hill.Lichen_Crust_1 = 0.20; _P.desert.Lichen_Crust_1 = 0.22; _P.forest.Lichen_Crust_1 = 0.12; }
+    if (_xg.Glow_Lichen_1) { _P.zhaoze.Glow_Lichen_1 = 0.24; _P.forest.Glow_Lichen_1 = 0.10; _P.plain.Glow_Lichen_1 = 0.10; }
     _swap(_P.forest, 'rock', 'glbRock', _nr, 0.2);
     _swap(_P.plain, 'rock', 'glbRock', _nr, 0.4);
     _swap(_P.desert, 'rock', 'glbRock', _nr, 1.0);
@@ -2975,8 +3152,30 @@ import './gltf.js';
       natureShrub: _ns,
       natureFlower: _nf,
       natureFlower2: _nf2,
+      natureParts: {
+        glbTree: _nt, glbRock: _nr, glbGrass: _ng, glbTree2: _nt2, glbTree3: _nt3, glbTree4: _nt4,
+        glbGrass2: _ng2, glbShrub: _ns, glbFlower: _nf, glbFlower2: _nf2,
+        Reed_Grass_1: _xg.Reed_Grass_1, Feather_Grass_1: _xg.Feather_Grass_1, Spore_Grass_1: _xg.Spore_Grass_1,
+        Hanging_Vine_1: _xg.Hanging_Vine_1, Creep_Vine_1: _xg.Creep_Vine_1,
+        Scrap_Stalk_1: _xg.Scrap_Stalk_1, Scrap_Fern_1: _xg.Scrap_Fern_1,
+        Lichen_Crust_1: _xg.Lichen_Crust_1, Glow_Lichen_1: _xg.Glow_Lichen_1,
+        glbTree_v1: _nv['CommonTree_1_v1'], glbTree_v2: _nv['CommonTree_1_v2'],
+        glbTree3_v1: _nv['CommonTree_3_v1'], glbTree3_v2: _nv['CommonTree_3_v2'],
+        glbTree4_v1: _nv['CommonTree_4_v1'], glbTree4_v2: _nv['CommonTree_4_v2'],
+        glbGrass_v1: _nv['Grass_Common_Tall_v1'], glbGrass_v2: _nv['Grass_Common_Tall_v2'],
+        glbShrub_v1: _nv['Shrub_1_v1'], glbShrub_v2: _nv['Shrub_1_v2'],
+        CommonTree_1_v1: _nv['CommonTree_1_v1'], CommonTree_1_v2: _nv['CommonTree_1_v2'],
+        CommonTree_3_v1: _nv['CommonTree_3_v1'], CommonTree_3_v2: _nv['CommonTree_3_v2'],
+        CommonTree_4_v1: _nv['CommonTree_4_v1'], CommonTree_4_v2: _nv['CommonTree_4_v2'],
+        Grass_Common_Tall_v1: _nv['Grass_Common_Tall_v1'], Grass_Common_Tall_v2: _nv['Grass_Common_Tall_v2'],
+        Shrub_1_v1: _nv['Shrub_1_v1'], Shrub_1_v2: _nv['Shrub_1_v2']
+      },
       trunkH: trunkH
     };
+    Object.keys(_variantMap).forEach(function (k) {
+      if (_nv[k + '_v1']) _SCATTER_DEF.natureParts[k + '_v1'] = _nv[k + '_v1'];
+      if (_nv[k + '_v2']) _SCATTER_DEF.natureParts[k + '_v2'] = _nv[k + '_v2'];
+    });
     return _SCATTER_DEF;
   }
 
@@ -3011,7 +3210,7 @@ import './gltf.js';
         return _nrmT;
       } catch (e) { return _nrmT.copy(upv); }
     }
-    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], glbTree2: [], glbTree3: [], glbTree4: [], glbGrass2: [], glbShrub: [], glbFlower: [], glbFlower2: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [], deadTree: [], sporeTree: [], scrapTree: [], thorn: [], fern: [], sporeGrass: [], fungus: [], vine: [], bonePile: [] };
+    var bags = { trunk: [], crown: [], grass: [], reed: [], rock: [], flower: [], tuft: [], pebble: [], soil: [], rut: [], glbTree: [], glbRock: [], glbGrass: [], glbTree2: [], glbTree3: [], glbTree4: [], glbGrass2: [], glbShrub: [], glbFlower: [], glbFlower2: [], Reed_Grass_1: [], Feather_Grass_1: [], Spore_Grass_1: [], Hanging_Vine_1: [], Creep_Vine_1: [], Scrap_Stalk_1: [], Scrap_Fern_1: [], Lichen_Crust_1: [], Glow_Lichen_1: [], rock2: [], tuft2: [], pebble2: [], grass2: [], kelp: [], waterRock: [], deadTree: [], sporeTree: [], scrapTree: [], thorn: [], fern: [], sporeGrass: [], fungus: [], vine: [], bonePile: [] };
     var total = 0;
 
     /* ============================================================
@@ -3061,6 +3260,9 @@ import './gltf.js';
     }
     for (var li = 0; li < list.length; li++) {
       var c = SP.cells[list[li]];
+      /* T6.5：城内不再撒地表树/草（城市有自己的绿化与建筑）；
+         GLB 大树树冠可跨出城界，额外留 6m 余量。 */
+      if (c && c.dir && (_inCityFootprint(c.dir) || _inCityFootprintPad(c.dir, 6))) { _scatterSkipped++; continue; }
       if (!c || !c.pos || !c.rim || !c.nt) continue;
       if (_clearedCell(list[li])) { _scatterSkipped++; continue; }   /* v158.74：人造地面不长景物 */
       /* v158.76：被武器打掉的景物不再长回来（除非整颗星球重建 → 见 propsDown 的存法） */
@@ -3177,53 +3379,72 @@ import './gltf.js';
       }
     }
 
+    /* T3.5：实例预算 —— 同类景物超过上限时按确定性步长抽样，禁止无限堆实例。
+       与高空 LOD（_scatSmall）互补：低空控实例，高空直接隐藏小件。 */
+    var _capMap = M.SCAT_INSTANCE_CAP || {
+      _default: 96, glbTree: 48, glbTree2: 32, glbTree3: 32, glbTree4: 24,
+      glbGrass: 72, glbGrass2: 64, glbShrub: 64, glbFlower: 64, glbFlower2: 64,
+      Reed_Grass_1: 72, Feather_Grass_1: 64, Spore_Grass_1: 64,
+      Hanging_Vine_1: 40, Creep_Vine_1: 48, Scrap_Stalk_1: 32, Scrap_Fern_1: 32,
+      Lichen_Crust_1: 96, Glow_Lichen_1: 96
+    };
+    M._scatCapTrim = M._scatCapTrim || {};
+    for (var _ck in bags) {
+      var _lim = _capMap[_ck] || _capMap._default;
+      if (_lim && bags[_ck].length > _lim) {
+        var _oldN = bags[_ck].length, _keep = [], _step = _oldN / _lim;
+        for (var _ki = 0; _ki < _lim; _ki++) _keep.push(bags[_ck][Math.floor(_ki * _step)]);
+        bags[_ck] = _keep;
+        M._scatCapTrim[_ck] = { from: _oldN, to: _lim };
+      }
+    }
     var meshes = [];
     for (var key in bags) {
       var arr = bags[key];
       if (!arr.length) continue;
-      if (key === 'glbTree' || key === 'glbRock' || key === 'glbGrass' || key === 'glbTree2' || key === 'glbTree3' || key === 'glbTree4' || key === 'glbGrass2' || key === 'glbShrub' || key === 'glbFlower' || key === 'glbFlower2') {
-        /* v161.5：CC0 资产可能有多个 part（树=干/冠），共用同一批实例矩阵。 */
-        var _ntp = (key === 'glbTree') ? D.natureTree
-                 : (key === 'glbTree2') ? D.natureTree2
-                 : (key === 'glbTree3') ? D.natureTree3
-                 : (key === 'glbTree4') ? D.natureTree4
-                 : (key === 'glbShrub') ? D.natureShrub
-                 : (key === 'glbFlower') ? D.natureFlower
-                 : (key === 'glbFlower2') ? D.natureFlower2
-                 : (key === 'glbRock') ? D.natureRock
-                 : (key === 'glbGrass2') ? D.natureGrass2 : D.natureGrass;
-        if (!_ntp || !_ntp.length) continue;
-        for (var _pi = 0; _pi < _ntp.length; _pi++) {
-          var _imN = new THREE.InstancedMesh(_ntp[_pi].geo, _ntp[_pi].mat, arr.length);
-          _imN.name = 'surfScatter_' + key + '_' + _pi;
-          _imN.userData.ciList = new Array(arr.length);
-          _imN.userData.scatKind = key;
-          _imN.userData.ciIndex = {};
-          for (var _ni = 0; _ni < arr.length; _ni++) {
-            _imN.setMatrixAt(_ni, arr[_ni].m);
-            /* P2：按实例哈希 + 生态给色调 —— 树/草干橄榄、岩石暖灰；同款模型不再“复制粘贴”。 */
-            var _hv = (arr[_ni].h != null) ? arr[_ni].h
-              : ((((arr[_ni].ci | 0) * 2654435761) >>> 0) % 100) / 100;
-            var _bio = arr[_ni].b || (SP.cells[arr[_ni].ci | 0] || {}).type || '';
-            if (key === 'glbTree' || key === 'glbTree2' || key === 'glbTree3' || key === 'glbTree4' || key === 'glbGrass' || key === 'glbGrass2' || key === 'glbShrub' || key === 'glbFlower' || key === 'glbFlower2' || key === 'grass' || key === 'grass2' || key === 'tuft' || key === 'tuft2' || key === 'reed' || key === 'kelp') {
-              var _gg = 0.64 + (_bio === 'zhaoze' ? 0.10 : 0) + (_hv - 0.5) * 0.14;
-              var _rr = 0.76 + (_bio === 'caoyuan' ? 0.05 : 0) + (_hv - 0.5) * 0.12;
-              try { _imN.setColorAt(_ni, _tmpC.setRGB(_rr, _gg, 0.48 + (_hv - 0.5) * 0.10)); } catch (eTC) { }
-            } else if (key === 'rock' || key === 'rock2' || key === 'pebble' || key === 'pebble2' || key === 'glbRock' || key === 'waterRock') {
-              var _warm = (_bio === 'desert' || _bio === 'hill') ? 0.05 : 0;
-              var _vv = 0.80 + (_hv - 0.5) * 0.26;
-              try { _imN.setColorAt(_ni, _tmpC.setRGB(_vv + _warm, _vv + _warm * 0.55, _vv - _warm * 0.35)); } catch (eTC) { }
+      if (D.natureParts && D.natureParts[key]) {
+        /* T3.8：同一类型按格号哈希分配到 base/v1/v2，三套几何共用材质通道。 */
+        var _sets = [D.natureParts[key]];
+        if (D.natureParts[key + '_v1']) _sets.push(D.natureParts[key + '_v1']);
+        if (D.natureParts[key + '_v2']) _sets.push(D.natureParts[key + '_v2']);
+        var _buckets = _sets.map(function () { return []; });
+        for (var _bi = 0; _bi < arr.length; _bi++) {
+          var _vh = ((((arr[_bi].ci | 0) * 2654435761) + key.length * 97) >>> 0) % _sets.length;
+          _buckets[_vh].push(arr[_bi]);
+        }
+        for (var _vi = 0; _vi < _sets.length; _vi++) {
+          var _arrB = _buckets[_vi], _ntp = _sets[_vi];
+          if (!_ntp || !_ntp.length || !_arrB.length) continue;
+          for (var _pi = 0; _pi < _ntp.length; _pi++) {
+            var _imN = new THREE.InstancedMesh(_ntp[_pi].geo, _ntp[_pi].mat, _arrB.length);
+            _imN.name = 'surfScatter_' + key + '_v' + _vi + '_' + _pi;
+            _imN.userData.ciList = new Array(_arrB.length);
+            _imN.userData.scatKind = key;
+            _imN.userData.ciIndex = {};
+            for (var _ni = 0; _ni < _arrB.length; _ni++) {
+              _imN.setMatrixAt(_ni, _arrB[_ni].m);
+              var _hv = (_arrB[_ni].h != null) ? _arrB[_ni].h
+                : ((((_arrB[_ni].ci | 0) * 2654435761) >>> 0) % 100) / 100;
+              var _bio = _arrB[_ni].b || (SP.cells[_arrB[_ni].ci | 0] || {}).type || '';
+              if (key !== 'glbRock') {
+                var _gg = 0.64 + (_bio === 'zhaoze' ? 0.10 : 0) + (_hv - 0.5) * 0.14;
+                var _rr = 0.76 + (_bio === 'caoyuan' ? 0.05 : 0) + (_hv - 0.5) * 0.12;
+                try { _imN.setColorAt(_ni, _tmpC.setRGB(_rr, _gg, 0.48 + (_hv - 0.5) * 0.10)); } catch (eTC) { }
+              } else {
+                var _vv = 0.80 + (_hv - 0.5) * 0.26;
+                try { _imN.setColorAt(_ni, _tmpC.setRGB(_vv, _vv * 0.98, _vv * 0.93)); } catch (eTC) { }
+              }
+              _imN.userData.ciList[_ni] = _arrB[_ni].ci;
+              var _nci = _arrB[_ni].ci | 0;
+              (_scatterByCi[_nci] || (_scatterByCi[_nci] = [])).push({ m: _imN, i: _ni });
             }
-            _imN.userData.ciList[_ni] = arr[_ni].ci;
-            var _nci = arr[_ni].ci | 0;
-            (_scatterByCi[_nci] || (_scatterByCi[_nci] = [])).push({ m: _imN, i: _ni });
+            _imN.instanceMatrix.needsUpdate = true;
+            if (_imN.instanceColor) _imN.instanceColor.needsUpdate = true;
+            _imN.frustumCulled = false;
+            _imN.renderOrder = 5;
+            root.add(_imN);
+            meshes.push(_imN);
           }
-          _imN.instanceMatrix.needsUpdate = true;
-          if (_imN.instanceColor) _imN.instanceColor.needsUpdate = true;
-          _imN.frustumCulled = false;
-          _imN.renderOrder = 5;
-          root.add(_imN);
-          meshes.push(_imN);
         }
         continue;
       }
@@ -4043,6 +4264,9 @@ import './gltf.js';
            /* v157.18：分段耗时 —— 卡顿到底是谁造成的，先量再改 */
            timing: { terr: +(_tt1 - _tt0).toFixed(1), plate: +(_tt2 - _tt1).toFixed(1),
                      scatter: +(_tt3 - _tt2).toFixed(1), gridAndAdd: +(t1ms - _tt3).toFixed(1) } };
+
+    /* T6.5：记录本次地表构建时的城市集合，供建城后判断是否需要重建（旧档地表早于城市）。 */
+    try { M._surfCityKey = ((GAME.state && GAME.state.cities) || []).map(function (c) { return c && c.ci; }).join('|'); } catch (eSK65) { }
     M._sr = SR;
     /* v157.47：格锚随相机中心格变 → 地标的 (i,j) 全部作废，必须强制重算。 */
     try { buildLandmarks(true); } catch (eL0) { }
@@ -5583,7 +5807,7 @@ import './gltf.js';
      * 只换材质引用，不改几何（缺法线的补一次 computeVertexNormals）。
      * ============================================================ */
     function _artWorldName(nm) {
-      return /^(globe|surfTerrain|surfPlate|surfWater|cityPlate|cityWalls|cityDebris|cityScaffold|cityBld_|surfScatter_|towns)/.test(nm || '');
+      return /^(globe|surfTerrain|surfPlate|surfWater|cityPlate|cityWalls|cityDebris|cityScaffold|cityGhost|cityBld_|surfScatter_|towns)/.test(nm || '');
     }
     function _artSrgbInjection(sh) {
       if (!sh || sh.fragmentShader.indexOf('uSrgbVCol') >= 0) return;
@@ -5598,6 +5822,8 @@ import './gltf.js';
       scene.traverse(function (o) {
         if (!(o.isMesh || o.isInstancedMesh)) return;
         if (!_artWorldName(o.name)) return;
+        /* T6.5：城台/城墙保持 unlit 烘焙色 —— 转 Lambert 后背光面会变成一整块黑墙。 */
+        if (/^(cityPlate|cityWalls)$/.test(o.name || '')) return;
         if (o.userData && o.userData._pbr) {
           /* GLB 材质可能晚一步挂 map —— 已转换的对象也要回填贴图/透明度 */
           var _cur = Array.isArray(o.material) ? o.material : [o.material];
@@ -5852,7 +6078,10 @@ import './gltf.js';
      人眼立刻读成"编织网格"（导出纹理本体是自然噪声，问题在重复不在内容）。
      7.0m 一格时一个视野里最多 1~2 次，且 1024² 覆盖 7m = 每米 146 像素，
      脚下的细节反而更细。 */
-  M.GROUND_TEX_CELL = 19.0;
+  /* 2026-12-07（T10.1）：19 → 28 米。19m 一格时 1024² 纹理的 4×4 低频方块
+     在视野里落成 ~4.75m 方格、且整图每 19m 重复一次；28m 后方块 ~7m、
+     同一视野最多 1 次重复（1024²/28m ≈ 37 px/m，近景颗粒仍够）。 */
+  M.GROUND_TEX_CELL = 38.0;
   function makeGroundTex() {
     if (_groundTex) return _groundTex;
     var N = 1024;
@@ -10189,8 +10418,8 @@ import './gltf.js';
       var eg = new THREE.SphereGeometry(0.5, 8, 6);
       M._shipEngine = new THREE.Mesh(eg, new THREE.MeshBasicMaterial({ color: 0xffb84d }));
       scene.add(M._shipMesh); scene.add(M._shipEngine);
-      /* v158.90：机体一建就异步换真模型（失败保持三棱锥，不阻塞渲染） */
-      try { _loadShipGlb(); } catch (eLG0) { }
+      /* T41：进图按需加载 LOD2（0.67MB/11.6k tris）；登机换 LOD1，LOD0 仅手动/回滚。 */
+      try { if (M.SHIP_LOD !== false) _loadShipGlb('lod2'); } catch (eLOD2) { }
       /* ⛔ v158.57 退役：尾迹 THREE.Line（见 M._fly 上方墓碑）。 */
     } catch (eS) { M._shipErr = String(eS && eS.message); }
     return M._shipMesh || null;
@@ -10260,16 +10489,20 @@ import './gltf.js';
    *   · 材质用 Lambert（顶点光照）而不是 Standard —— 150 万三角 + PBR 在集显上掉帧。
    * 失败（file:// 拦截 / 解析异常）保持原三棱锥，绝不白屏。
    * ============================================================ */
-  var _shipGlb = { tried: false, state: 'idle', verts: 0, tris: 0, err: null, len: 0 };
-  M.shipGlbState = function () { return { state: _shipGlb.state, verts: _shipGlb.verts, tris: _shipGlb.tris, len: _shipGlb.len, err: _shipGlb.err }; };
-  function _loadShipGlb() {
-    if (_shipGlb.tried) return;
-    _shipGlb.tried = true;
+  var _shipGlb = { tried: false, state: 'idle', lod: '', verts: 0, tris: 0, err: null, len: 0 };
+  var _shipReq = null, _shipSeq = 0;
+  M.SHIP_LOD = true;
+  M.shipGlbState = function () { return { state: _shipGlb.state, lod: _shipGlb.lod, verts: _shipGlb.verts, tris: _shipGlb.tris, len: _shipGlb.len, err: _shipGlb.err }; };
+  function _loadShipGlb(lod) {
+    lod = lod || 'lod0';
+    if (M.SHIP_LOD === false) lod = 'lod0';
+    if (_shipReq === lod || (_shipGlb.state === 'ready' && _shipGlb.lod === lod)) return;
+    _shipReq = lod; var _seq = ++_shipSeq;
     if (typeof fetch !== 'function') { _shipGlb.state = 'no-fetch'; return; }
     var GTF = GAME.gltf;
     if (!GTF || !GTF.parse || !GTF.buildMaterial) { _shipGlb.state = 'no-gltf'; return; }
     _shipGlb.state = 'loading';
-    var url = 'assets/' + encodeURIComponent('飞行器') + '.glb';
+    var url = lod === 'lod2' ? 'assets/飞行器_lod2.glb' : (lod === 'lod1' ? 'assets/飞行器_lod1.glb' : 'assets/飞行器_geo.glb');
     fetch(url).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.arrayBuffer();
@@ -10329,12 +10562,14 @@ import './gltf.js';
         tri += pt.idx ? pt.idx.length / 3 : n / 3;
       });
       M._shipEngine.position.set(0, 0, -4.2);
-      _shipGlb.state = 'ready';
+      if (_seq !== _shipSeq) return;
+      _shipGlb.state = 'ready'; _shipGlb.lod = lod; _shipReq = null;
       _shipGlb.verts = verts;
       _shipGlb.tris = tri;
       _shipGlb.len = +(span * scl).toFixed(2);
     }).catch(function (e) {
-      _shipGlb.state = 'failed';
+      if (_seq !== _shipSeq) return;
+      _shipGlb.state = 'failed'; _shipReq = null;
       _shipGlb.err = String((e && e.message) || e).slice(0, 120);
     });
   }
@@ -11989,6 +12224,17 @@ import './gltf.js';
     return !!(l || r || u || dn || w || s || a || d || fly.v);
   }
   M.flyTick = _tickFlight;
+  /* T9.1：有 THREE 时的飞行状态出口（编解码在守卫前，smoke 共用）。 */
+  M.flySaveState = function () { return _flySaveOf(M._fly, M._surf); };
+  M.flyLoadState = function (s) {
+    var ok = _flyLoadOf(M._fly, s);
+    if (!ok) return false;
+    try { M._surf = !!s.surf; } catch (eSurf) { }
+    try { if (M._fly.active) M._surf = false; } catch (eSurf2) { }
+    try { _paintShip(); } catch (ePaint) { }
+    return true;
+  };
+
   /* 探针出口（只读纯函数）：飞行状态快照 —— 给 smoke 断言/探针用。 */
   /* v158.53：探针出口扩为「机体 up + 横滚角 + 导航快照」，velTurn 整条退役。
      仍保留 lookYaw/lookPitch 只读字段（地表态环视仍需，飞行态恒 0）。 */
@@ -12079,6 +12325,7 @@ import './gltf.js';
    * 于是起飞能看到星球在脚下展开，不是黑屏直上。程序由 _tickProgram 跑。
    * ============================================================ */
   M.flyLaunch = function () {
+    try { _loadShipGlb('lod1'); } catch (eLGL) { }
     var f = M._fly;
     if (!f || !cam || !cam.quaternion) return false;
     /* flycore：起飞是全新一段，清掉上一次的导航/跃迁意图 */
@@ -12343,6 +12590,7 @@ import './gltf.js';
 
   M.flyBoard = function () {
     var f = M._fly;
+    try { _loadShipGlb('lod1'); } catch (eLGB) { }
     if (!f || !f.pos || !f.head) return false;
     if (f.active) return false;                      /* 已经在机上 */
     /* v160.6：dock（人已下机）才可登机；landed 保留兼容（正常 F 分派会先走 flyExit，
@@ -12509,6 +12757,7 @@ import './gltf.js';
    *   · 中心区（街区态）—— 街区里跑的是另一套坐标，机体搬进去会穿模。
    * ============================================================ */
   M.recallShip = function () {
+    try { _loadShipGlb('lod2'); } catch (eLGR) { }
     var f = M._fly;
     if (!f) return { ok: false, msg: '还没有飞行器' };
     if (M.inVehicle && M.inVehicle()) return { ok: false, msg: '已登机 —— 先落地按 F 下机' };
@@ -13056,6 +13305,7 @@ import './gltf.js';
     try { _navRouteUpdate(); } catch (eNav0) { }
     try { _syncBeacons(); } catch (eBcn0) { }
     try { buildCity3D(); } catch (eCity1) { }
+    if (M._homeSpawnFixPending) { try { var _hr0 = _homeSpawnOut(); if (_hr0 >= 0) { M._homeSpawnFixPending = false; if (_hr0 > 0) M.enterHomeView(); } } catch (eHF) { } }
     if (M._v2BuildCam) {
       try {
         cam.position.fromArray(M._v2BuildCam.pos);
@@ -13584,7 +13834,7 @@ import './gltf.js';
             cam.updateMatrixWorld();
             return;
           }
-        } catch (eSC22) { }
+        } catch (eSC22) { M._surfCamErr = String(eSC22 && (eSC22.stack || eSC22.message)); }
       }
       try { _mixCam75('surf'); } catch (eMix75c) { }
       cam.updateMatrixWorld();
@@ -17236,9 +17486,9 @@ import './gltf.js';
 
   M._surfAvatarCam = function () {
     var ci = M.playerCi();
-    if (ci < 0) return false;
+    if (ci < 0) { M._surfAvWhy = 'no-ci'; return false; }
     var pp = M.playerPose();
-    if (!pp || !pp.dir) return false;
+    if (!pp || !pp.dir) { M._surfAvWhy = 'no-pp'; return false; }
     var d = pp.dir;
     /* v158.50：位姿 h 在玩家**站着不动**时是 0（只有走路 stepAvatar 才更新），
        直接用会把锚点/玩家点埋进地里 —— 一律以真实地面高兜底。 */
@@ -17487,8 +17737,16 @@ import './gltf.js';
             var _oH = _hitsCv[_hiC].object;
             if (_oH && _oH.userData && (_oH.userData.isCityGround || _oH.name === 'cityPlate')) continue;
             if (_hitsCv[_hiC].distance > 0.5 && _hitsCv[_hiC].distance < _lCv - 0.18) {
-              pos = A.clone().addScaledVector(_dCv, _hitsCv[_hiC].distance - 0.35);
-              M._surfCamCityHit = 1; break;
+              /* T10.5：城体避障不得把机位拉到 SURF_CAM_MIN_DIST 以内 ——
+                 命中距离-0.35 在贴墙时可 <0.3m，直接糊在人脸上。 */
+              var _pullD = _hitsCv[_hiC].distance - 0.35;
+              var _minCD = (M.SURF_CAM_MIN_DIST == null ? 0.64 : M.SURF_CAM_MIN_DIST);
+              if (_pullD < _minCD) _pullD = _minCD;
+              if (_pullD < _lCv - 0.05) {
+                pos = A.clone().addScaledVector(_dCv, _pullD);
+                M._surfCamCityHit = 1;
+              }
+              break;
             }
           }
         }
@@ -17546,7 +17804,7 @@ import './gltf.js';
     /* v158.75（老板第 3 条）：地表机位算完**先别交出去** —— 在 62→38m 的过渡带里
        要与轨道机位插值，否则跨 55m 那一帧就是从俯视硬切到平视。 */
     try { _mixCam75('surf'); } catch (eMix75) { if (!M._mixErr) M._mixErr = String(eMix75 && eMix75.message); }
-    return true;
+    M._surfAvWhy = 'ok'; return true;
   };
 
   /* ============================================================
@@ -17569,11 +17827,41 @@ import './gltf.js';
    *   于是人 + 停在旁边的飞行器同时入画。
    * 条件：只在非飞行态落位（飞行员正在飞的时候不许把他拽回地面）。
    * ============================================================ */
+  /* 2026-12-07：若玩家出生点仍在城台覆盖范围内，沿城台南向推台外 8m。
+     返回 true = 已处理（在台外或已推出）；false = 城台还没建好（挂起，帧内再试）。 */
+  function _homeSpawnOut() {
+    /* T6.5：城台退役后，用 _cityFootprints 判断出生点是否在城界内，沿切线推出 8m。 */
+    var pp = M.playerPose(); if (!pp || !pp.dir) return 0;
+    var fps = _cityFootprints(); if (!fps || !fps.length) return -1;
+    try {
+      var _fp0 = null;
+      for (var _i0 = 0; _i0 < fps.length; _i0++) {
+        var _d0 = fps[_i0].dir;
+        var _dot0 = _d0[0] * pp.dir[0] + _d0[1] * pp.dir[1] + _d0[2] * pp.dir[2];
+        if (_dot0 > 0 && Math.acos(Math.min(1, _dot0)) < fps[_i0].ang) { _fp0 = fps[_i0]; break; }
+      }
+      if (!_fp0) return 0;
+      var _ang0 = _fp0.ang + 8 / R;
+      var _up0 = new THREE.Vector3(pp.dir[0], pp.dir[1], pp.dir[2]).normalize();
+      var _tg0 = new THREE.Vector3(0, 1, 0).cross(_up0);
+      if (_tg0.lengthSq() < 1e-6) _tg0.set(1, 0, 0);
+      _tg0.normalize();
+      var _out0 = _up0.clone().multiplyScalar(Math.cos(_ang0)).addScaledVector(_tg0, Math.sin(_ang0)).normalize();
+      M.setPlayerPose({ dir: [_out0.x, _out0.y, _out0.z], h: 0, yaw: pp.yaw || 0 });
+      try { M.stepAvatar(0.016, null); } catch (eSH2) { }
+      return 1;
+    } catch (eOut0) { return 0; }
+  }
+
   M.enterHomeView = function () {
     var pp = M.playerPose ? M.playerPose() : null;
     if (!pp || !pp.dir) return false;
     if (M.inVehicle && M.inVehicle()) return false;
     try {
+      /* 出生点若还在城台覆盖范围内，先推出台外再算相机（相机落位只在本函数写） */
+      var _hs0 = _homeSpawnOut();
+      if (_hs0 < 0) M._homeSpawnFixPending = true;
+      else if (_hs0 > 0) pp = M.playerPose() || pp;
       /* ⚠️ 只写 `camO.dir` 没用：placeCamera 每帧从**四元数**反算 dir
          （v157.83 turntable），而四元数由 yaw/pitch 重建 —— 必须同时写角度。
          视线 d = −u（相机站在 u 的延长线上、看球心），与 placeCamera 的推导同式：
@@ -17596,7 +17884,19 @@ import './gltf.js';
       M._surf = false;            /* 交给 placeCamera 按高度重新判定 → 进地表 */
       M._surfExitHold = 0;        /* 别让上一轮的距离滞回把人挡在外面 */
       M.surfaceMode(true);
+      /* 首帧把人物 h 贴到可站立面（新档 h=0 会让小人/相机埋在城台之下） */
+      try { if (M.stepAvatar) M.stepAvatar(0.016, null); } catch (eSH) { }
       _surfCamResetFor(pp.dir);
+      /* 进图机位强制构建一次城市：保证城台/建筑在回家视角登记 */
+      try { if (M.buildCity3D) M.buildCity3D(true); } catch (eCB) { }
+      /* T6.5：进 3D 城后隐藏地砖层与描边（城内不再出现 surfPlate/Line；
+         旧档的地表层早于城市生成，也必须在这里隐藏）。地形层/散落物保留。 */
+      try {
+        if (typeof scene !== 'undefined' && scene) scene.traverse(function (o) {
+          var _nmH = String(o.name || '');
+          if (_nmH === 'surfPlate' || _nmH === 'surfPlateLine') o.visible = false;
+        });
+      } catch (ePH65) { }
       /* v160.1：进图机位**后退 13m、抬高一点** —— 贴地 5.5m 时，城里的主楼/水塔
          正好挡在正前方，占掉半个屏幕（实测截图：两根蓝柱把你和飞机都挡住）。
          后退到 13m 仍在地表模式内（< SURF_EXIT_D），但视野里能看到人、飞机和城市轮廓。 */
@@ -17914,6 +18214,15 @@ import './gltf.js';
 
   /* 一步走：输入 → 切平面位移 → 坡度判定 → 贴高。
      keys 形如 {w:1,a:0,s:0,d:0}；返回诊断量给探针/断言读，不返回位姿本身。 */
+  /* 2026-12-06：人物站立高度 = 可站立面（surfTopAt，含城台/砖顶/涉水），
+     不是自然地形 —— 否则城格上人能站到城台**下面**、相机锚在台顶，只看到台面/天空。 */
+  function _standHOf(d) {
+    var s = 0;
+    try { s = M.surfTopAt ? (M.surfTopAt(d) || 0) : 0; } catch (e0) { s = 0; }
+    if (s > 0) return Math.max(0, s - M.R);
+    return (M._groundAtUnit(d) || 0);
+  }
+
   M.stepAvatar = function (dt, keys) {
     var p = M.playerPose();
     if (!p) return null;
@@ -18039,16 +18348,16 @@ import './gltf.js';
         ];
         var sL = Math.sqrt(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]) || 1;
         p.dir = [sd[0] / sL, sd[1] / sL, sd[2] / sL];
-        p.h = M._groundAtUnit(p.dir);
+        p.h = _standHOf(p.dir);
         out.slide = 1; out.blocked = 1;
         M._spd = 0;                            /* 顶住了就是顶住了，不许继续蓄速 */
       } else {
-        p.dir = nd; p.h = g1; out.moved = 1;
+        p.dir = nd; p.h = _standHOf(nd); out.moved = 1;
       }
       out.ground = p.h;
     } else {
       /* 站着也逐帧贴高：地形被建造/整平改动时脚不会陷进去或飘起来。 */
-      p.h = M._groundAtUnit(p.dir);
+      p.h = _standHOf(p.dir);
       out.ground = p.h;
     }
     p.yaw = yaw;
@@ -18059,7 +18368,7 @@ import './gltf.js';
     if (Math.abs(M._spd) > 0.15) out.moved = 1;
     M.setPlayerPose(p);
     var chk = M.playerPose();
-    out.gap = +Math.abs(chk.h - M._groundAtUnit(chk.dir)).toFixed(4);
+    out.gap = +Math.abs(chk.h - _standHOf(chk.dir)).toFixed(4);
     return out;
   };
 
@@ -18898,6 +19207,10 @@ import './gltf.js';
      ⚠️ 数值比"看起来该有的 sRGB"低一截：输出走 sRGB 转换，0.20 线性≈0.48 sRGB。 */
   var CITY_C = {
     dirt: [0.27, 0.23, 0.18], dirt2: [0.32, 0.28, 0.22], dirtD: [0.15, 0.13, 0.10], dirtDD: [0.09, 0.075, 0.06],
+    /* T6.5：逐格台基/挡土墙的侧壁提亮（低角度不再是一整块黑墙）。 */
+    pad: [0.44, 0.38, 0.30], pad2: [0.38, 0.33, 0.27], wallSide: [0.20, 0.17, 0.13],
+    /* T6.5：城墙分层岩带（上浅下深）+ 段间错色，低角度不再是一整块近黑墙。 */
+    wallA: [0.33, 0.28, 0.22], wallB: [0.26, 0.22, 0.18], wallC: [0.17, 0.14, 0.11],
     gravel: [0.34, 0.31, 0.26], ash: [0.38, 0.36, 0.32], ashD: [0.27, 0.25, 0.22],
     bone: [0.48, 0.45, 0.39], rust: [0.40, 0.21, 0.10], rustD: [0.26, 0.145, 0.08],
     steel: [0.22, 0.24, 0.25], wood: [0.29, 0.22, 0.14], woodD: [0.18, 0.14, 0.09],
@@ -19030,7 +19343,14 @@ import './gltf.js';
       cy(0.04, 0.04, 1.6, -0.9, 1.1, -0.5, 4, C.steel);
       bx(0.55, 0.35, 0.02, -0.6, 2.4, -0.5, 0.3, C.rust);
     }
-    return _townMerge(P);
+    var _geo = _townMerge(P);
+    /* T6.6：建筑模型 x/z 收敛到 cityplan 的 bw（1.4m），高度保留。
+       house 2.0 → 1.4，shack 1.85 → 1.30；3m 格距下留出 1.6m 走道。 */
+    try {
+      var _ms = ((GAME.cityGeo && GAME.cityGeo.bw) || 1.4) / 2.0;
+      if (_geo && _geo.scale) _geo.scale(_ms, 1, _ms);
+    } catch (eMS6) { }
+    return _geo;
   }
 
   /* ============================================================
@@ -19059,6 +19379,47 @@ import './gltf.js';
       }
       var pct = 0;
       try { var pr = (q && GAME.buildProgressOf) ? GAME.buildProgressOf(q) : null; pct = pr ? pr.pct / 100 : 0; } catch (e) { pct = 0; }
+      /* T38：五阶段独立形体按进度切换（同一格只显示当前阶段那一套）。 */
+      if (d.stages) {
+        var _si3 = 0;
+        try { var _st3 = (q && GAME.buildStageOf) ? GAME.buildStageOf(q) : null; _si3 = _st3 ? _st3.index : 0; } catch (eSt3) { _si3 = 0; }
+        if (d.stage !== _si3) {
+          d.stage = _si3;
+          for (var _sj = 0; _sj < d.stages.length; _sj++) d.stages[_sj].visible = (_sj === _si3);
+          if (d.ghost) {
+            try { d.ghost.scale.y = [0.06, 0.32, 0.62, 0.92, 1.0][_si3] || 0.06; } catch (eGS) { }
+          }
+          /* T8.2：进度条随阶段换色（放线灰/打基土/立架木/封顶锈/收尾绿） */
+          if (d.fill) {
+            try { d.fill.material.color.setHex([0x9aa3ad, 0xd0b070, 0xb98a4a, 0xc96a4a, 0x7fd18b][_si3] || 0x7fd18b); } catch (eFC) { }
+          }
+        }
+      }
+      /* T8.3：工厂/采集场状态动效（轻微摆动；工作中的才有） */
+      if (plantRoot && plantRoot.children && plantRoot.children.length) {
+        var _ttP = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) / 1000;
+        for (var _piP = 0; _piP < plantRoot.children.length; _piP++) {
+          var _pgP = plantRoot.children[_piP];
+          if (!_pgP || !_pgP.userData) continue;
+          if (_pgP.userData.plantPhase == null) _pgP.userData.plantPhase = (_piP * 1.7) % 6.283;
+          var _wkP = _pgP.userData.plantWorking !== false;
+          _pgP.rotation.y = _wkP ? Math.sin(_ttP * 0.9 + _pgP.userData.plantPhase) * 0.05 : 0;
+          /* T8.3：状态灯按 working 切换；烟团工作中上浮淡出 */
+          var _lm = _pgP.userData.lamps;
+          if (_lm) {
+            _lm.green.visible = _wkP; _lm.gray.visible = !_wkP;
+            _lm.yellow.visible = false; _lm.red.visible = false;
+          }
+          var _sk = _pgP.userData.smoke;
+          if (_sk) {
+            if (_wkP) {
+              var _tS = (_ttP * 0.7 + (_piP % 5)) % 3;
+              _sk.visible = true; _sk.position.y = 2.2 + _tS * 0.45;
+              try { _sk.material.opacity = 0.3 * (1 - _tS / 3); } catch (eSO) { }
+            } else _sk.visible = false;
+          }
+        }
+      }
       if (!(pct >= 0)) pct = 0;
       if (pct > 1) pct = 1;
       d.fill.scale.x = Math.max(0.001, pct);
@@ -19067,6 +19428,43 @@ import './gltf.js';
       d.bar.visible = !!q && pct < 1;
     }
   }
+  /* T6.1.2 只读探针：在建脚手架的世界坐标（按 cityId + 格 idx）。 */
+  /* T44.3：悬停备注取数（只读取数，不改材质/存档；数据全部来自现有 place/city 数据） */
+  M.hoverInfo = function (clientX, clientY) {
+    try {
+      var cv = (typeof _canvas === 'function') ? _canvas() : null;
+      if (!cv || !M._cam || typeof THREE === 'undefined') return null;
+      var r = cv.getBoundingClientRect();
+      var ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+      var rc = new THREE.Raycaster(); rc.setFromCamera(ndc, M._cam);
+      var hits = rc.intersectObjects(_scatterMeshes, false);
+      if (!hits.length) return null;
+      var obj = hits[0].object, iid = hits[0].instanceId, ci = null;
+      for (var c in _scatterByCi) {
+        var arr = _scatterByCi[c];
+        for (var k = 0; k < arr.length; k++) { if (arr[k].m === obj && arr[k].i === iid) { ci = +c; break; } }
+        if (ci != null) break;
+      }
+      if (ci == null) return null;
+      var it = (GAME.place && GAME.place.item) ? GAME.place.item(ci) : null;
+      var nm = it ? (it.asset ? ('资产 · ' + it.asset) : (it.kind || '地表物')) : '地表物';
+      return { ci: ci, name: String(nm), type: (it && it.kind) || 'scenery',
+        risk: it && it.road ? '道路（不可建）' : '' };
+    } catch (eHI) { return null; }
+  };
+
+  M._cityScaffoldWorld = function (cityId, idx) {
+    var out = null;
+    if (!cityRoot) return null;
+    cityRoot.traverse(function (o) {
+      if (!o || o.name !== 'cityScaffold' || !o.userData) return;
+      if (String(o.userData.idx) !== String(idx)) return;
+      if (cityId && o.userData.cityId !== cityId) return;
+      var v = new THREE.Vector3(); o.getWorldPosition(v);
+      out = [v.x, v.y, v.z];
+    });
+    return out;
+  };
   M._cityDyn = function () { return cityDyn.length; };
   M._cityDynInfo = function () {
     return cityDyn.map(function (d) { return { idx: d.idx, sx: +d.fill.scale.x.toFixed(3), vis: !!d.bar.visible }; });
@@ -19076,11 +19474,24 @@ import './gltf.js';
     var st = GAME.state; if (!st || !st.cities || !_tileCells || !M.gridCellOf) return;
     try { _cityUpdateDyn(); } catch (eUD) { }
     var cd = (camO && camO.dir) || [0, 1, 0];
+    /* 2026-12-06：城市可见性不能只看相机方向 —— 进图/地表时相机锚点是玩家，
+       若 camO.dir 还停在轨道方向，城会被判定"不在视野"而不构建（_cityPlates 为空）。
+       同时看**玩家方向**，取较大者。 */
+    var _ppD = (M.playerPose ? M.playerPose() : null);
+    var _pd = (_ppD && _ppD.dir && _ppD.dir.length === 3) ? _ppD.dir : null;
+    function _cityDot(bd) {
+      var d0 = bd[0] * cd[0] + bd[1] * cd[1] + bd[2] * cd[2];
+      if (_pd) {
+        var d1 = bd[0] * _pd[0] + bd[1] * _pd[1] + bd[2] * _pd[2];
+        if (d1 > d0) d0 = d1;
+      }
+      return d0;
+    }
     var all = st.cities || [], sig = [];
     for (var ci = 0; ci < all.length; ci++) {
       var c0 = all[ci]; if (!c0 || c0.ci == null) continue;
       var bd0 = _cityBaseDir(c0); if (!bd0) continue;
-      var dot0 = bd0[0] * cd[0] + bd0[1] * cd[1] + bd0[2] * cd[2];
+      var dot0 = _cityDot(bd0);
       if (!force && dot0 < 0.985) continue;
       /* 签名必须覆盖「建筑/等级/在建」三类变化 —— 升级完成、开工、完工都要重建几何 */
       var cs0 = c0.cells || [], built0 = 0, lv0 = 0, pend0 = 0;
@@ -19118,12 +19529,16 @@ import './gltf.js';
     }
     if (!sk) return;
     cityRoot = new THREE.Group(); cityRoot.name = 'city3d';
-    var _cw = M.BUILD_CELL || 2.0, _step = 2, _pitch = _step * _cw;
+    /* 2026-12-07（T6.4）：城格距与 district/cityplan 同源 —— CITY_T=3.0m。
+       旧值是 BUILD_CELL(2)×2=4.0，整座地图城比城内(cityplan)大 33%，
+       城墙外沿 18m vs cityplan 14.2m；现统一到 cityGeo.T。 */
+    var _pitch = (GAME.cityGeo && GAME.cityGeo.T) || 3.0;
+    var _cw = _pitch, _step = 1;
     var C = CITY_C;
     for (var cj = 0; cj < all.length; cj++) {
       var city = all[cj]; if (!city || city.ci == null) continue;
       var bd2 = _cityBaseDir(city); if (!bd2) continue;
-      var dot2 = bd2[0] * cd[0] + bd2[1] * cd[1] + bd2[2] * cd[2];
+      var dot2 = _cityDot(bd2);
       if (!force && dot2 < 0.985) continue;
       var colN = city.col || 8, rowN = city.row || 6;
       var cells = city.cells || [];
@@ -19198,24 +19613,55 @@ import './gltf.js';
       /* 旧实现（逐格 4m 台基）已删除，不再保留死代码。 */
       var cellTop = [];
       cg.userData.cellTop = cellTop;
-      /* 2026-12-06：单块贴地城台（纯地形城在湖边城无法稳定，回退）。
-         高度取城域自然地形最高点；旧逐格 4m 台基已删除。 */
-      var _flatTop = -1e9;
-      for (var _kf = 0; _kf < cells.length; _kf++) {
-        var _vt = _padTopAt(_xOf(_kf % colN), _zOf((_kf / colN) | 0));
-        if (_vt > _flatTop) _flatTop = _vt;
+      /* T6.5 纯地形：逐格台基（格内最高地形）+ 挡土裙边；不再整城 _flatTop/单块城台。
+         道路/广场/空地贴地形；建筑/在建/政务厅各落本格台基。 */
+      for (var k = 0; k < cells.length; k++) {
+        var _kc = k % colN, _kr = (k / colN) | 0;
+        var _klx = _xOf(_kc), _klz = _zOf(_kr);
+        var _kcell = cells[k];
+        var _kisPad = !!(_kcell && (_kcell.build || _kcell.pending || _kcell.official));
+        var _kly = _lyAt(_klx, _klz);
+        if (_kisPad) {
+          /* T6.5 修正（老板「地上出现了更多高台」）：建筑落**格心地形** + 轻基础；
+             挡土裙边只补下坡侧局部（不再逐格取格内最高、不再 0.6/0.45 整体抬高）。 */
+          var _kp = _lyAt(_klx, _klz);
+          var _kh = _pitch * 0.5;
+          var _kmin = Math.min(_lyAt(_klx - _kh, _klz - _kh), _lyAt(_klx + _kh, _klz - _kh),
+                               _lyAt(_klx - _kh, _klz + _kh), _lyAt(_klx + _kh, _klz + _kh));
+          cellTop[k] = _kp;
+          var _kdrop = Math.max(0.14, _kp - _kmin + 0.14);
+          Pg.push({ geo: new THREE.BoxGeometry(_pitch + 0.06, _kdrop, _pitch + 0.06),
+            m: _cityM(_klx, _kp - _kdrop / 2, _klz), c: (k % 2) ? C.pad : C.pad2 });
+          Pg.push({ geo: new THREE.BoxGeometry(_pitch + 0.10, 0.06, _pitch + 0.10),
+            m: _cityM(_klx, _kp - 0.03, _klz), c: C.gravel });
+        } else {
+          cellTop[k] = _kly;
+        }
       }
-      _flatTop += 0.02;
-      _lyAt = function () { return _flatTop; };
-      _padTopAt = function () { return _flatTop; };
-      _cityPlates = _cityPlates.filter(function (p0) { return p0.cityId !== city.id; });
-      _cityPlates.push({ cityId: city.id, ci: city.ci,
-        dir: [cdir.x, cdir.y, cdir.z], east: [t1.x, t1.y, t1.z], south: [t2.x, t2.y, t2.z],
-        halfX: _halfX, halfZ: _halfZ, topR: _baseR + _flatTop + 0.04, baseR: _baseR });
-      /* 城基不再是 4.2m 黑箱：城是坐在台地上的聚落，不是浮在黑盒子上的切片。 */
-      Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.3, 0.5, _halfZ * 2 + 1.3), m: _cityM(0, _flatTop - 0.25, 0), c: C.dirt });
-      Pg.push({ geo: new THREE.BoxGeometry(_halfX * 2 + 1.35, 0.12, _halfZ * 2 + 1.35), m: _cityM(0, _flatTop - 0.06, 0), c: C.gravel });
-      for (var k = 0; k < cells.length; k++) cellTop[k] = _flatTop;
+      /* 城台退役：不再注册 _cityPlates（城界用 _cityFootprints）。 */
+      /* T8.3：城内堆场 —— 库存按比例堆成可见材料堆（木/石/铁/粮） */
+      try {
+        var _yd = (GAME.res ? GAME.res(city) : null) || {};
+        var _ydBase = (GAME.DATA && GAME.DATA.BASE_STORE) || 2000000;
+        var _ydList = [
+          { v: _yd.wood || 0, c: C.woodD, w: 0.5, h: 0.22, d: 0.5 },
+          { v: _yd.stone || 0, c: C.ashD, w: 0.55, h: 0.20, d: 0.55 },
+          { v: _yd.iron || 0, c: C.steel, w: 0.45, h: 0.16, d: 0.45 },
+          { v: _yd.grain || 0, c: C.gravel, w: 0.5, h: 0.24, d: 0.5 }
+        ];
+        for (var _yi = 0; _yi < _ydList.length; _yi++) {
+          var _yd1 = _ydList[_yi];
+          var _yn = Math.max(0, Math.min(6, Math.ceil(_yd1.v / (_ydBase / 8))));
+          for (var _yj = 0; _yj < _yn; _yj++) {
+            var _yx = _wallX - 2.4 - (_yi % 2) * 1.3 - (_yj % 3) * 0.65;
+            var _yz = -_wallZ + 2.2 + ((_yi / 2) | 0) * 1.5 + ((_yj / 3) | 0) * 0.85;
+            var _yl = _lyAt(_yx, _yz);
+            Pg.push({ geo: new THREE.BoxGeometry(_yd1.w, _yd1.h, _yd1.d),
+              m: _cityM(_yx, _yl + _yd1.h / 2, _yz), c: _yd1.c });
+          }
+        }
+      } catch (eYd) { }
+
       /* 街道：主街 2.6m、巷 1.2m；按格分段贴地形；主街在中心广场处断开 */
       var _plazaR = 1.5;   /* 中心被 4 格政务厅围着，广场半径只能取 1.5m */
       var _roadRun = function (axis, fixed, from, to, w, col) {
@@ -19349,11 +19795,15 @@ import './gltf.js';
       };
       var _wallSeg = function (x, z, rotY) {
         var lw = _wallTopAt(x, z, rotY);
-        var w = 1.9, baseH = 0.55;
+        var w = _pitch + 0.1, baseH = 0.55;   /* 墙段与城格同间距，避免 3m 格距下留缝 */
         var hs = _townRnd(((x * 31 + z * 17 + (city.ci | 0)) | 0));
         var tone = (hs < 0.28) ? C.rust : C.ashD;
-        Wg.push({ geo: new THREE.BoxGeometry(w, 2.4, 0.95), m: _cityM(x, lw - 0.65, z, 0, rotY, 0), c: C.dirtDD });
-        Wg.push({ geo: new THREE.BoxGeometry(w, baseH, 0.95), m: _cityM(x, lw + baseH / 2, z, 0, rotY, 0), c: C.dirtD });
+        var _wA = (hs < 0.5) ? C.wallA : C.wallB, _wB = (hs < 0.5) ? C.wallB : C.wallA;
+        /* 墙基三层岩带：下深上浅，段间错色；比整块同色好读。 */
+        Wg.push({ geo: new THREE.BoxGeometry(w, 0.8, 0.95), m: _cityM(x, lw - 1.45, z, 0, rotY, 0), c: C.wallC });
+        Wg.push({ geo: new THREE.BoxGeometry(w, 0.8, 0.95), m: _cityM(x, lw - 0.65, z, 0, rotY, 0), c: _wA });
+        Wg.push({ geo: new THREE.BoxGeometry(w, 0.8, 0.95), m: _cityM(x, lw + 0.15, z, 0, rotY, 0), c: _wB });
+        Wg.push({ geo: new THREE.BoxGeometry(w, baseH, 0.95), m: _cityM(x, lw + baseH / 2, z, 0, rotY, 0), c: C.wallA });
         Wg.push({ geo: new THREE.BoxGeometry(w, _wallH, 0.62), m: _cityM(x, lw + baseH + _wallH / 2, z, 0, rotY, 0), c: tone });
         Wg.push({ geo: new THREE.BoxGeometry(w, 0.12, 0.82), m: _cityM(x, lw + baseH + _wallH + 0.06, z, 0, rotY, 0), c: C.ashD });
         if (hs > 0.14) {
@@ -19472,20 +19922,68 @@ import './gltf.js';
         if (!celq || !celq.pending) continue;
         var cColq = kq % colN, cRowq = (kq / colN) | 0;
         var qlx = _xOf(cColq), qlz = _zOf(cRowq), qly = cellTop[kq];
-        var Sp = [];
-        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (pp) {
-          Sp.push({ geo: new THREE.BoxGeometry(0.08, 2.4, 0.08), m: _cityM(qlx + pp[0] * 0.95, qly + 1.2, qlz + pp[1] * 0.95), c: C.wood });
-        });
-        [0.55, 1.25, 1.95].forEach(function (yy) {
-          Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.06, 0.06), m: _cityM(qlx, qly + yy, qlz - 0.95), c: C.woodD });
-          Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.06, 0.06), m: _cityM(qlx, qly + yy, qlz + 0.95), c: C.woodD });
-          Sp.push({ geo: new THREE.BoxGeometry(0.06, 0.06, 2.0), m: _cityM(qlx - 0.95, qly + yy, qlz), c: C.woodD });
-          Sp.push({ geo: new THREE.BoxGeometry(0.06, 0.06, 2.0), m: _cityM(qlx + 0.95, qly + yy, qlz), c: C.woodD });
-        });
-        var _sm = new THREE.Mesh(_townMerge(Sp), new THREE.MeshBasicMaterial({ vertexColors: true }));
-        _sm.name = 'cityScaffold';
-        _sm.userData = { cityId: city.id, idx: kq };
-        cg.add(_sm);
+        /* T38 视觉试点：五阶段独立形体（累计式）。
+           0 放线=角桩+拉线；1 打基=基座；2 立架=四柱+横档；3 封顶=梁+顶板；4 收尾=围挡+屋面。 */
+        var _scafParts = function (stage) {
+          var Sp = [];
+          [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (pp) {
+            Sp.push({ geo: new THREE.BoxGeometry(0.08, 0.34, 0.08), m: _cityM(qlx + pp[0] * 0.98, qly + 0.17, qlz + pp[1] * 0.98), c: C.woodD });
+          });
+          [[0, -1], [0, 1]].forEach(function (pp) {
+            Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.03, 0.05), m: _cityM(qlx, qly + 0.02, qlz + pp[1] * 0.98), c: C.rust });
+          });
+          if (stage >= 1) {
+            Sp.push({ geo: new THREE.BoxGeometry(2.1, 0.28, 2.1), m: _cityM(qlx, qly + 0.14, qlz), c: C.gravel });
+          }
+          if (stage >= 2) {
+            [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (pp) {
+              Sp.push({ geo: new THREE.BoxGeometry(0.08, 2.4, 0.08), m: _cityM(qlx + pp[0] * 0.95, qly + 1.2, qlz + pp[1] * 0.95), c: C.wood });
+            });
+            [0.55, 1.25].forEach(function (yy) {
+              Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.06, 0.06), m: _cityM(qlx, qly + yy, qlz - 0.95), c: C.woodD });
+              Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.06, 0.06), m: _cityM(qlx, qly + yy, qlz + 0.95), c: C.woodD });
+              Sp.push({ geo: new THREE.BoxGeometry(0.06, 0.06, 2.0), m: _cityM(qlx - 0.95, qly + yy, qlz), c: C.woodD });
+              Sp.push({ geo: new THREE.BoxGeometry(0.06, 0.06, 2.0), m: _cityM(qlx + 0.95, qly + yy, qlz), c: C.woodD });
+            });
+          }
+          if (stage >= 3) {
+            [[0, -0.95], [0, 0.95], [-0.95, 0], [0.95, 0]].forEach(function (pp) {
+              Sp.push({ geo: new THREE.BoxGeometry(2.2, 0.10, 0.10), m: _cityM(qlx + pp[0], qly + 2.45, qlz + pp[1]), c: C.woodD });
+            });
+            Sp.push({ geo: new THREE.BoxGeometry(2.0, 0.08, 2.0), m: _cityM(qlx, qly + 2.55, qlz), c: C.rustD });
+          }
+          if (stage >= 4) {
+            [[0, -0.95], [0, 0.95]].forEach(function (pp) {
+              Sp.push({ geo: new THREE.BoxGeometry(2.0, 1.8, 0.08), m: _cityM(qlx + pp[0], qly + 0.9, qlz + pp[1]), c: C.ash });
+            });
+            [[-0.95, 0], [0.95, 0]].forEach(function (pp) {
+              Sp.push({ geo: new THREE.BoxGeometry(0.08, 1.8, 2.0), m: _cityM(qlx + pp[0], qly + 0.9, qlz + pp[1]), c: C.ash });
+            });
+            Sp.push({ geo: new THREE.ConeGeometry(1.5, 0.9, 4), m: _cityM(qlx, qly + 2.95, qlz, 0, Math.PI / 4, 0), c: C.rustD });
+          }
+          return Sp;
+        };
+        /* T8.2：在建建筑本体按阶段长出来（T38 脚手架之外的表现层） */
+        var _gqMesh = null;
+        try {
+          var _gqGeo = (celq.pending && celq.pending.bid) ? _cityGeo(celq.pending.bid, ((city.ci | 0) * 53 + 101) | 0) : null;
+          if (_gqGeo) {
+            _gqMesh = new THREE.Mesh(_gqGeo, new THREE.MeshBasicMaterial({ vertexColors: true }));
+            _gqMesh.name = 'cityGhost';
+            _gqMesh.userData = { cityId: city.id, idx: kq };
+            _gqMesh.applyMatrix4(_cityM(qlx, qly, qlz));
+            _gqMesh.scale.y = 0.06;
+            cg.add(_gqMesh);
+          }
+        } catch (eGQ) { _gqMesh = null; }
+        var _stagesM = [];
+        for (var _si2 = 0; _si2 < 5; _si2++) {
+          var _sm = new THREE.Mesh(_townMerge(_scafParts(_si2)), new THREE.MeshBasicMaterial({ vertexColors: true }));
+          _sm.name = 'cityScaffold';
+          _sm.userData = { cityId: city.id, idx: kq, stage: _si2 };
+          _sm.visible = (_si2 === 0);
+          cg.add(_sm); _stagesM.push(_sm);
+        }
         var _wp = new THREE.Vector3(qlx, qly + 3.1, qlz);
         cg.updateMatrixWorld(true);
         cg.localToWorld(_wp);
@@ -19499,7 +19997,7 @@ import './gltf.js';
         _fill.position.z = 0.01;
         _bar.add(_bgm); _bar.add(_fill);
         cityRoot.add(_bar);
-        cityDyn.push({ cityId: city.id, idx: kq, bar: _bar, fill: _fill, w: 1.66 });
+        cityDyn.push({ cityId: city.id, idx: kq, bar: _bar, fill: _fill, w: 1.66, stages: _stagesM, stage: -1, ghost: _gqMesh });
       }
 
       /* ---------- 城外连接路：只画到最近玩家土路，仍逐格贴世界地形 ---------- */
@@ -19532,6 +20030,14 @@ import './gltf.js';
     scene.add(cityRoot);
     try { if (M.ART_PIPELINE === 'aces' && M._artToPBR) M._artToPBR(); } catch (eArtC) { }
   }
+  /* T6.5：旧档的地表层可能在建城前生成（城内仍显示 surfPlate/Line）→ 城建好后按城界重建地表。 */
+  try {
+    var _ckT65 = ((GAME.state && GAME.state.cities) || []).map(function (c) { return c && c.ci; }).join('|');
+    if (M._surf && M._surfCityKey !== _ckT65) {
+      M._surfCityKey = _ckT65;
+      M.rebuildSurf(_surfAnchorDir());
+    }
+  } catch (eSurfT65) { }
   M.buildCity3D = buildCity3D;
   /* 城市拾取：建筑（InstancedMesh instanceId→cellList）/ 空地（台基局部坐标→idx）/ 城墙 */
   M._cityPick = function (rc) {
@@ -19679,6 +20185,8 @@ import './gltf.js';
       if (!e || e.ci == null || !SP || !SP.cells || !SP.cells[e.ci]) continue;
       var d = SP.cells[e.ci].dir;
       if (!d) continue;
+      /* T6.5：城界内的资源植物（surfPlants，与地表散落物是两套）也清掉。 */
+      try { if (_inCityFootprint(d)) continue; } catch (ePC65) { }
       var dot = d[0] * cdir[0] + d[1] * cdir[1] + d[2] * cdir[2];
       if (dot < 0.985) continue;             /* 这一片之外的不算（同地标） */
       cand.push({ e: e, d: d, dot: dot });
@@ -19712,6 +20220,17 @@ import './gltf.js';
       if (!seatProp(g, gp.i, gp.j, 0)) { disposeTree(g); continue; }
       g.scale.setScalar(sc);
       g.userData.ci = c.e.ci; g.userData.plant = c.e.type;
+      /* T8.3：状态灯（绿=工作/黄=部分/红=满仓/灰=闲置）+ 烟囱轻烟 */
+      try {
+        var _lg = new THREE.SphereGeometry(0.09, 6, 4);
+        var _mkL = function (hex) { var m = new THREE.Mesh(_lg, new THREE.MeshBasicMaterial({ color: hex })); m.position.set(0.62, 1.9, 0.62); return m; };
+        g.userData.lamps = { green: _mkL(0x5fd18b), yellow: _mkL(0xd8c05a), red: _mkL(0xd05a5a), gray: _mkL(0x8a8f95) };
+        for (var _lk in g.userData.lamps) { var _lamp = g.userData.lamps[_lk]; _lamp.visible = (_lk === 'gray'); g.add(_lamp); }
+        var _smk = new THREE.Mesh(new THREE.SphereGeometry(0.15, 6, 4),
+          new THREE.MeshBasicMaterial({ color: 0xcfd6dc, transparent: true, opacity: 0.3, depthWrite: false }));
+        _smk.position.set(-0.55, 2.2, -0.35); _smk.visible = false; g.add(_smk);
+        g.userData.smoke = _smk;
+      } catch (eLamp) { }
       grp.add(g);
       made++;
     }

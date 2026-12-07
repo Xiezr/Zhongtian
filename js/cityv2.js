@@ -30,10 +30,114 @@
 
   V.ensure = function (city) {
     if (!city) return null;
-    if (city.v2 && city.v2.version === V.VERSION) return city.v2;
+    if (city.v2 && city.v2.version === V.VERSION) { V.reconcile(city); return city.v2; }
     var v = V.fromLegacy(city);
     if (city.v2save) V._loadDelta(city, city.v2save);
+    V.reconcile(city);
     return v;
+  };
+
+  /* ============================================================
+   * 孤儿预留回收（v160.7 · T6.1「队列完整 / 不丢档」）
+   * ------------------------------------------------------------
+   * 病根：`startBuild` 把占地标成 `reserved`；若队列项被取消、读档丢失、
+   * 或施工中途删城，那几格会**永远停在 reserved** —— 空地不增、也建不了
+   * （canReserve 不认 reserved）。UI 的取消按钮只覆盖 legacy 城内/城外队列，
+   * v2 队列没有对应入口，所以这里用**对账**兜底：队列里没有对应 v2 施工的
+   * reserved 格，一律放回 empty。
+   * 只动 reserved，绝不动 built/reserved 里仍有队列项的那些格。
+   * ============================================================ */
+  V.reconcile = function (city) {
+    try {
+      var v = (city && city.v2 && city.v2.version === V.VERSION) ? city.v2 : null;
+      if (!v) return 0;
+      var jobs = ((G.state && G.state.queues && G.state.queues.build) || []).filter(function (x) {
+        return x && x.type === 'v2build' && x.v2 && (x.cityId === city.id || x.cityId == null);
+      });
+      var keep = {};
+      jobs.forEach(function (j) {
+        for (var dz = 0; dz < (j.v2.h || 1); dz++) for (var dx = 0; dx < (j.v2.w || 1); dx++) {
+          keep[_key(j.v2.gx + dx, j.v2.gz + dz)] = 1;
+        }
+      });
+      var n = 0;
+      v.region.parcels.forEach(function (p) {
+        if (p.status !== 'reserved') return;
+        if (keep[_key(p.gx, p.gz)]) return;
+        p.status = 'empty'; p.buildingId = null; p.footprintId = null; n++;
+      });
+      return n;
+    } catch (eRec) { return 0; }
+  };
+
+  /* 取消/中断一单 v2 施工：把它占的 reserved 格放回 empty（幂等）。 */
+  V.cancelJob = function (city, job) {
+    var v = V.ensure(city);
+    if (!v || !job || !job.v2) return false;
+    for (var dz = 0; dz < (job.v2.h || 1); dz++) for (var dx = 0; dx < (job.v2.w || 1); dx++) {
+      var p = v.region.byKey[_key(job.v2.gx + dx, job.v2.gz + dz)];
+      if (p && p.status === 'reserved') { p.status = 'empty'; p.buildingId = null; p.footprintId = null; }
+    }
+    V.save(city);
+    return true;
+  };
+
+  /* ============================================================
+   * 旧城 → v2 的单向补同步（v160.7 · T6.1「旧城数据同步」）
+   * ------------------------------------------------------------
+   * 病根：`V.build` 是**双写**（v2 + legacy cells），但**旧路径只写 cells** ——
+   * 城内 2D 建造/升级、legacy 拆除都不会告诉 v2，于是 3D 城市看不到新楼、
+   * 等级也停在旧值。这里按 cells 对账：缺的补、等级变了的跟、cells 里没了的删。
+   * 只处理 8×6 老格范围内的格；新扩出来的 parcel（legacyIdx=null）不参与。
+   * ============================================================ */
+  V.syncFromLegacy = function (city) {
+    var v = V.ensure(city);
+    if (!v || !city || !city.cells) return 0;
+    var cols = city.col || 8;
+    var n = 0, govSeen = false;
+    var byAnchor = {};
+    v.buildings.forEach(function (b) { if (b.anchor) byAnchor[b.anchor.gx + ',' + b.anchor.gz] = b; });
+
+    /* ① cells → v2：补缺 + 跟等级 */
+    city.cells.forEach(function (cell, idx) {
+      if (!cell || !cell.build || !cell.build.id) return;
+      var gx = idx % cols, gz = Math.floor(idx / cols);
+      var isGov = cell.official || cell.build.id === 'guanfu';
+      if (isGov) { if (govSeen) return; govSeen = true; }
+      var b = byAnchor[gx + ',' + gz];
+      if (b) {
+        var lv = cell.build.lvl || 1;
+        if ((b.lvl | 0) !== (lv | 0)) { b.lvl = lv; n++; }
+        return;
+      }
+      var w = isGov ? 2 : 1, h = isGov ? 2 : 1;
+      var f = V.canReserve(city, gx, gz, w, h);
+      if (!f) return;                       /* 被占用/越界：让下一次同步再试，不硬塞 */
+      f.id = 'f:' + city.id + ':' + gx + ':' + gz + ':' + w + 'x' + h;
+      /* **不走 V.build**：它会把 cell.build 整体重写（抹掉 hiLv 等字段）。
+         这里只补 v2 侧记录；cells 本来就是本次同步的依据，不需要回写。 */
+      V._placeRecord(city, f, { bid: cell.build.id, lvl: cell.build.lvl || 1, bodyScale: 1, style: 'waste' });
+      n++;
+    });
+
+    /* ② v2 → 反查：cells 里已经没了的建筑，从 v2 移除（复用 demolish 的记账口径）
+       ⚠️ **只看老 8×6 网格内** —— `V.expand` 扩出来的 parcel 在 legacy cells 里
+       本来就没有登记（`_legacyCell` 越界返回 null），不做这个边界判断的话，
+       每次旧城建造都会把扩展区的楼当"孤儿"拆掉。 */
+    var rows0 = city.row || 6;
+    v.buildings.slice().forEach(function (b) {
+      if (!b.anchor) return;
+      if (b.anchor.gx < 0 || b.anchor.gz < 0 || b.anchor.gx >= cols || b.anchor.gz >= rows0) return;
+      var idx = b.anchor.gz * cols + b.anchor.gx;
+      var cell = city.cells[idx];
+      var still = cell && cell.build && cell.build.id;
+      /* 政务厅的锚点格可能不是 official 的那个 —— 只要四格里还有 guanfu 就算在 */
+      if (!still && b.bid === 'guanfu') {
+        still = city.cells.some(function (c) { return c && c.build && c.build.id === 'guanfu'; });
+      }
+      if (!still) { V.demolish(city, b.id); n++; }
+    });
+    return n;
   };
 
   /* 旧 48 格 → v2。只读 city.cells，不改旧数据，便于回退。 */
@@ -146,7 +250,14 @@
     v.buildings.push(b); v.footprints.push(f);
     try {
       var lc = _legacyCell(city, f.gx, f.gz);
-      if (lc) { lc.build = { id: bid, lvl: b.lvl }; lc.pending = null; }
+      if (lc) {
+        /* ⚠️ v160.7（T6.1 回归 §220③b）：这里**不能**整体替换 cell.build ——
+           会抹掉 hiLv（本座历史最高），"拆后升回"随即被科技闸拦住。保留旧字段。 */
+        var _prevHi = lc.build && lc.build.hiLv;
+        lc.build = { id: bid, lvl: b.lvl };
+        if (_prevHi != null) lc.build.hiLv = Math.max(_prevHi | 0, b.lvl | 0);
+        lc.pending = null;
+      }
     } catch (eLC) { }
     var rec = { gx: f.gx, gz: f.gz, w: f.w, h: f.h, bid: bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
     (v.delta = v.delta || { builds: [], added: [], removed: [] }).builds.push(rec);
@@ -156,9 +267,40 @@
 
   /* 扩地：在当前 region 外围加一圈 parcel；这是 v2 唯一的“变大”入口，
      **不重排已有 parcel 的 gx/gz/ID**。 */
+  /* T6.3：按等级扩城 —— 环数上限 = cityLvOf(city)（1..33；30 环≈204m 边长）。 */
+  V.MAX_RINGS = 33;              /* 200m 设计上限：8+2×33=74 列 ×3m ≈222m（短边 216m） */
+  V.maxRingsOf = function (city) {
+    var lv = 1;
+    try { lv = (G.cityLvOf ? G.cityLvOf(city) : 1) | 0; } catch (eLv) { lv = 1; }
+    /* 200m 目标：等级 12（MAX_LEVEL_ABS）时 12×3=36→封顶 33 环（222m）。 */
+    return Math.max(1, Math.min(V.MAX_RINGS, lv * 3));
+  };
+  V.ringOf = function (city) {
+    var v = V.ensure(city); if (!v) return 0;
+    var minx = 1e9, maxx = -1e9;
+    v.region.parcels.forEach(function (p) { minx = Math.min(minx, p.gx); maxx = Math.max(maxx, p.gx); });
+    if (minx > maxx) return 0;
+    var base = (city.col || 8) | 0;
+    return Math.max(0, Math.round(((maxx - minx + 1) - base) / 2));
+  };
+  /* T6.3：当前城市边长（米）—— 规格/验收用只读出口。 */
+  V.citySpanM = function (city) {
+    var r = V.ringOf(city);
+    var cols = ((city.col || 8) | 0) + 2 * r, rows = ((city.row || 6) | 0) + 2 * r;
+    var w = cols * V.Q, d = rows * V.Q;
+    return { ring: r, cols: cols, rows: rows, w: w, d: d, max: Math.max(w, d) };
+  };
   V.expand = function (city, n) {
     var v = V.ensure(city); if (!v) return null;
     n = Math.max(1, Math.min(8, n | 0));
+    var _cap = V.maxRingsOf(city), _cur = V.ringOf(city);
+    var _allow = Math.max(0, Math.min(n, _cap - _cur));
+    if (!_allow) {
+      V.lastExpand = { ok: false, ring: _cur, cap: _cap, msg: '扩地已满：城等级 Lv' + _cap + ' 最多 ' + _cap + ' 环' };
+      return v.region.parcels.length;
+    }
+    n = _allow;
+    V.lastExpand = { ok: true, ring: _cur + n, cap: _cap };
     var minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
     v.region.parcels.forEach(function (p) { minx = Math.min(minx, p.gx); maxx = Math.max(maxx, p.gx); minz = Math.min(minz, p.gz); maxz = Math.max(maxz, p.gz); });
     for (var ring = 0; ring < n; ring++) {
@@ -216,9 +358,10 @@
       var b = v.buildings.find(function (x) { return x.anchor && x.anchor.gx === r.gx && x.anchor.gz === r.gz; });
       if (!b) return;
       var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
-      (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+      /* 同一口径：旧城 1×1 没有 footprint → 按锚点释放（否则读档后原地仍是 built） */
+      V._freeParcels(city, v, b, fp);
       v.buildings = v.buildings.filter(function (x) { return x !== b; });
-      v.footprints = v.footprints.filter(function (x) { return x !== fp; });
+      if (fp) v.footprints = v.footprints.filter(function (x) { return x !== fp; });
     });
     (d.builds || []).forEach(function (r) {
       var w = r.w || 1, h = r.h || 1;
@@ -226,9 +369,10 @@
       var ex = v.buildings.find(function (x) { return x.anchor && x.anchor.gx === r.gx && x.anchor.gz === r.gz; });
       if (ex) {
         var efp = v.footprints.find(function (x) { return x.id === ex.footprintId; });
-        (efp ? efp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+        /* 同一口径：旧城 1×1 没 footprint → 按锚点释放，再由下面的 footprint 重新占用 */
+        V._freeParcels(city, v, ex, efp);
         v.buildings = v.buildings.filter(function (x) { return x !== ex; });
-        v.footprints = v.footprints.filter(function (x) { return x !== efp; });
+        if (efp) v.footprints = v.footprints.filter(function (x) { return x !== efp; });
       }
       for (var dz = 0; dz < h; dz++) for (var dx = 0; dx < w; dx++) {
         var gx = r.gx + dx, gz = r.gz + dz;
@@ -270,7 +414,15 @@
     try { var lc = def.levelCost && def.levelCost(0); if (lc && lc.time) t = lc.time; } catch (eL) { }
     try { t = Math.max(t * G.cityBuildMult(city), G.buildMinTime ? G.buildMinTime() : 1); } catch (eT) { t = Math.max(t, 1); }
     var afford = G.canAffordIn ? G.canAffordIn(city, cost) : true;
-    return { ok: afford, cost: cost, time: t, msg: afford ? '可建造' : (G.costLackMsg ? G.costLackMsg(city, cost) : '资源不足') };
+    /* T6.2：前置接进 3D 圈地报价 —— 与旧城 buildAt 同一把尺（buildPrereqOf）。 */
+    var pre = null;
+    try { pre = (G.buildPrereqOf && bid !== 'guanfu') ? G.buildPrereqOf(city, bid, 1) : null; } catch (eP) { pre = null; }
+    var preOk = !pre || pre.ok !== false;
+    var ok = afford && preOk;
+    var msg = !preOk
+      ? ((pre && (pre.msg || (pre.list && pre.list[0] && (pre.list[0].why || pre.list[0].name)))) || '前置未满足')
+      : (afford ? '可建造' : (G.costLackMsg ? G.costLackMsg(city, cost) : '资源不足'));
+    return { ok: ok, cost: cost, time: t, prereq: pre, msg: msg };
   };
   V.startBuild = function (city, f, bid, bodyScale, style) {
     if (!f) return { ok: false, msg: '没有占地' };
@@ -296,34 +448,96 @@
     }
     return V.build(city, f, r.bid, r.lvl, r.bodyScale, r.style);
   };
-  V.demolish = function (city, buildingId) {
-    var v = V.ensure(city); if (!v) return false;
-    var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
+  /* 释放一栋建筑占的格子 —— **唯一出口**。
+     ⚠️ v160.7（T6.1 实测）：旧城 1×1 建筑在 fromLegacy 里 `footprintId = null`，
+     只按 footprint 释放的话，拆掉后建筑数 −1、**格子却仍是 built**（空地不增、
+     迁移后旧址仍占用）。所以没有 footprint 时回落到"锚点那一格"。 */
+  V._freeParcels = function (city, v, b, fp) {
+    var ids = (fp && fp.parcelIds && fp.parcelIds.length)
+      ? fp.parcelIds.slice()
+      : [_id(city, b.anchor.gx, b.anchor.gz)];
+    ids.forEach(function (id) {
+      var p = v.region.parcels.find(function (q) { return q.id === id; });
+      if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; }
+    });
+    return ids;
+  };
+
+  /* 内部移除（不返还、不保存）—— demolish/move 共用，避免迁移走拆除返还。 */
+  V._removeAt = function (city, v, b) {
     var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
     try { var lc0 = _legacyCell(city, b.anchor.gx, b.anchor.gz); if (lc0) { lc0.build = null; lc0.pending = null; } } catch (eLC0) { }
-    (fp ? fp.parcelIds : []).forEach(function (id) { var p = v.region.parcels.find(function (q) { return q.id === id; }); if (p) { p.status = 'empty'; p.buildingId = null; p.footprintId = null; } });
+    V._freeParcels(city, v, b, fp);
     v.buildings = v.buildings.filter(function (x) { return x !== b; });
-    v.footprints = v.footprints.filter(function (x) { return x !== fp; });
+    if (fp) v.footprints = v.footprints.filter(function (x) { return x !== fp; });
     v.delta = v.delta || { builds: [], added: [], removed: [] };
     var old = v.delta.builds.findIndex(function (r) { return r.gx === b.anchor.gx && r.gz === b.anchor.gz; });
     if (old >= 0) v.delta.builds.splice(old, 1); else v.delta.removed.push({ gx: b.anchor.gx, gz: b.anchor.gz });
-    V.save(city);
-    return true;
+    return fp;
   };
-
-  V.move = function (city, buildingId, gx, gz) {
+  V.demolish = function (city, buildingId) {
     var v = V.ensure(city); if (!v) return false;
     var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return false;
-    var w = b.footprint.w || 1, h = b.footprint.h || 1;
-    var f = V.canReserve(city, gx, gz, w, h); if (!f) return false;
-    var rec = { bid: b.bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
-    V.demolish(city, buildingId);
-    f.id = 'f:' + city.id + ':' + gx + ':' + gz + ':' + w + 'x' + h;
-    V.build(city, f, rec.bid, rec.lvl, rec.bodyScale, rec.style);
+    /* T6.2：拆除返还 —— 与旧城 demolish 同尺（investedIn × DEMOLISH_RATE，还本城）；
+       v2 占地有倍率（quoteBuild 的 w×h×0.5），返还按同一倍率放大。 */
+    var _back = null;
+    try {
+      var _def = G.DATA && G.DATA.BUILDINGS && G.DATA.BUILDINGS[b.bid];
+      if (_def && G.investedIn && G.scaledCost && G.refundCert) {
+        var _inv = G.investedIn(_def, Math.max(1, b.lvl | 0));
+        var _fp0 = v.footprints.find(function (x) { return x.id === b.footprintId; });
+        var _w = (_fp0 && _fp0.w) || (b.footprint && b.footprint.w) || 1;
+        var _h = (_fp0 && _fp0.h) || (b.footprint && b.footprint.h) || 1;
+        var _mult = Math.max(1, Math.min(8, _w * _h * .5));
+        var _inv2 = {};
+        for (var _rk in _inv) if (typeof _inv[_rk] === 'number') _inv2[_rk] = Math.round(_inv[_rk] * _mult);
+        _back = G.scaledCost(_inv2, G.DATA.DEMOLISH_RATE);
+        G.refundCert(_inv2, G.DATA.DEMOLISH_RATE, city);
+      }
+    } catch (eRb) { _back = null; }
+    V.lastDemolishBack = _back;
+    V._removeAt(city, v, b);
     V.save(city);
     return true;
   };
 
+  /* T6.2：迁移报价 —— 迁移费 = 累计投入 × 占地倍率 × MOVE_RATE（默认 30%）；
+     工期 = 同占地建造工期的 50%（搬迁/重搭）。 */
+  V.moveQuote = function (city, buildingId) {
+    var v = V.ensure(city); if (!v) return null;
+    var b = v.buildings.find(function (x) { return x.id === buildingId; }); if (!b) return null;
+    var def = G.DATA && G.DATA.BUILDINGS && G.DATA.BUILDINGS[b.bid]; if (!def) return null;
+    var fp = v.footprints.find(function (x) { return x.id === b.footprintId; });
+    var w = (fp && fp.w) || (b.footprint && b.footprint.w) || 1;
+    var h = (fp && fp.h) || (b.footprint && b.footprint.h) || 1;
+    var mult = Math.max(1, Math.min(8, w * h * .5));
+    var inv = G.investedIn ? G.investedIn(def, Math.max(1, b.lvl | 0)) : {};
+    var rate = (G.DATA.MOVE_RATE == null ? 0.30 : G.DATA.MOVE_RATE);
+    var cost = {};
+    for (var k in inv) if (typeof inv[k] === 'number') cost[k] = Math.ceil(inv[k] * mult * rate);
+    var q0 = V.quoteBuild(city, b.bid, w, h);
+    var time = Math.max(1, Math.round(((q0 && q0.time) || 600) * 0.5));
+    var afford = G.canAffordIn ? G.canAffordIn(city, cost) : true;
+    return { ok: afford, cost: cost, time: time, bid: b.bid, lvl: b.lvl, w: w, h: h,
+      msg: afford ? '可迁移' : (G.costLackMsg ? G.costLackMsg(city, cost) : '资源不足') };
+  };
+  V.move = function (city, buildingId, gx, gz) {
+    var v = V.ensure(city); if (!v) return { ok: false, msg: '城市不存在' };
+    var b = v.buildings.find(function (x) { return x.id === buildingId; });
+    if (!b) return { ok: false, msg: '建筑不存在' };
+    var mq = V.moveQuote(city, buildingId); if (!mq) return { ok: false, msg: '不可迁移' };
+    var f = V.canReserve(city, gx, gz, mq.w, mq.h);
+    if (!f) return { ok: false, msg: '目标不可用' };
+    if (!mq.ok) return { ok: false, msg: mq.msg };
+    try { G.payCostIn(city, mq.cost); } catch (eP) { return { ok: false, msg: '扣费失败' }; }
+    var rec = { bid: b.bid, lvl: b.lvl, bodyScale: b.bodyScale, style: b.style };
+    /* 即时迁移（§700⑧ 口径：建筑总数不变）：内部释放不返还 + 扣迁移费 + 立即落到新址。 */
+    V._removeAt(city, v, b);
+    f.id = 'f:' + city.id + ':' + gx + ':' + gz + ':' + mq.w + 'x' + mq.h;
+    V.build(city, f, rec.bid, rec.lvl, rec.bodyScale, rec.style);
+    V.save(city);
+    return { ok: true, msg: '已迁移（费 ' + (G.costString ? G.costString(mq.cost) : '') + '）' };
+  };
   V.stats = function (city) {
     var v = V.ensure(city); if (!v) return null;
     var s = { parcels: v.region.parcels.length, built: 0, reserved: 0, empty: 0, buildings: v.buildings.length };

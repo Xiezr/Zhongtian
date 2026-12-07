@@ -667,8 +667,10 @@
     function push(i, j) { var k = PL.keyOf(i, j); if (roads[k] && !seen[k]) { seen[k] = 1; net[k] = 1; q.push([i, j]); } }
     var cities = (GAME.state && GAME.state.cities) || [];
     for (var c = 0; c < cities.length; c++) {
-      var cx = Math.round(+cities[c].x || 0), cy = Math.round(+cities[c].y || 0);
-      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) push(cx + dx, cy + dy);
+      /* T1.1：种子必须是**城市路环**本身（cityRoadKeys 是 0.62~1.0 半径的环，
+         城心 3×3 不在 roads 里 → BFS 从未启动，城际路永远进不了 net）。 */
+      var _crNet = PL.cityRoadKeys(cities[c]);
+      for (var _rkNet in _crNet) { var _pkNet = _parseKey(_rkNet); push(_pkNet[0], _pkNet[1]); }
     }
     for (var qi = 0; qi < q.length; qi++) {
       var p = q[qi];
@@ -686,6 +688,65 @@
       if (net[PL.keyOf(i + ax, j + ay)]) return true;
     }
     return false;
+  };
+  /* 城际道路规划：在相邻城市的路环之间铺土路；只走已有路/可落路格，避水避建筑。
+     成本由 PL.add 统一扣（石 1/格，归最近城）；无资源就停，不生成断路。 */
+  PL.planCityRoads = function (maxPairs) {
+    var st = GAME.state, cs = (st && st.cities) || [];
+    if (cs.length < 2) return { ok: false, msg: '至少要有两座城', pairs: 0, placed: 0 };
+    var pairs = [], seen = {};
+    for (var a = 0; a < cs.length; a++) {
+      for (var b = a + 1; b < cs.length; b++) {
+        var dx = (+cs[a].x || 0) - (+cs[b].x || 0), dy = (+cs[a].y || 0) - (+cs[b].y || 0);
+        var d = Math.hypot(dx, dy);
+        if (d > 140 || d < 8) continue;
+        var pk = [cs[a].id, cs[b].id].sort().join('|');
+        if (seen[pk]) continue;
+        seen[pk] = 1; pairs.push({ a: cs[a], b: cs[b], d: d });
+      }
+    }
+    pairs.sort(function (x, y) { return x.d - y.d; });
+    pairs = pairs.slice(0, Math.max(1, Math.min(8, maxPairs || 4)));
+    var placed = 0, linked = 0;
+    for (var pi = 0; pi < pairs.length; pi++) {
+      var A = pairs[pi].a, B = pairs[pi].b;
+      var start = PL.cityRoadKeys(A), goal = PL.cityRoadKeys(B);
+      var sk = Object.keys(start), gk = {};
+      for (var kg in goal) gk[kg] = 1;
+      var open = [], seenK = {}, prev = {}, cost = {};
+      for (var si = 0; si < sk.length; si++) {
+        var k0 = sk[si]; seenK[k0] = 1; cost[k0] = 0; open.push(k0); prev[k0] = null;
+      }
+      var found = null, nodes = 0;
+      while (open.length && nodes++ < 900) {
+        /* 低成本优先（已有路 0.25，新路 1），不是纯 BFS */
+        open.sort(function (p, q) { return (cost[p] || 0) - (cost[q] || 0); });
+        var ck = open.shift();
+        if (gk[ck]) { found = ck; break; }
+        var pq = ck.split(','), ci = +pq[0], cj = +pq[1];
+        for (var ax = -1; ax <= 1; ax++) for (var ay = -1; ay <= 1; ay++) {
+          if (!ax && !ay) continue;
+          var ni = ci + ax, nj = cj + ay, nk = ni + ',' + nj;
+          if (seenK[nk]) continue;
+          var ex = PL.at(ni, nj);
+          if (ex) { if (!ex.i || !PL.item(ex.i) || !PL.item(ex.i).road) continue; }
+          else { var chk = PL.canPlace(ni, nj, 'road'); if (!chk.ok) continue; }
+          seenK[nk] = 1; prev[nk] = ck; cost[nk] = (cost[ck] || 0) + (ex ? 0.25 : 1); open.push(nk);
+        }
+      }
+      if (!found) continue;
+      linked++;
+      var path = [], kk = found;
+      while (kk) { path.unshift(kk); kk = prev[kk]; }
+      for (var qi = 0; qi < path.length; qi++) {
+        var pp = path[qi].split(','), ii = +pp[0], jj = +pp[1];
+        if (PL.at(ii, jj)) continue;
+        var add = PL.add(ii, jj, 'road');
+        if (!add || !add.ok) break;
+        placed++;
+      }
+    }
+    return { ok: placed > 0, msg: placed ? ('城际道路 +' + placed + ' 格') : '没有可连的城际路线', pairs: linked, placed: placed };
   };
   function _econTick(gameHours) {
     var gh = +gameHours || 0;

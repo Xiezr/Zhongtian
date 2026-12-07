@@ -4149,6 +4149,8 @@ import './data.js';
        * `PL.sanitize()` 就是为这件事写的，之前**一直没有调用点**（复核发现的死出口）。
        * ============================================================ */
       try { if (GAME.place && GAME.place.sanitize) GAME.place.sanitize(); } catch (ePl) { }
+      /* T9.1：球面/格网/位姿迁移完成后再恢复飞行器，避免旧坐标覆盖新网格。 */
+      try { if (st._flight && GAME.map3d && GAME.map3d.flyLoadState) GAME.map3d.flyLoadState(st._flight); } catch (eFly9) { }
       return st;
     } catch (e209) {
       GAME.state = _prev209;   /* v89.209：回滚 —— 坏档失败不留半迁移态 */
@@ -4283,6 +4285,11 @@ import './data.js';
   };
   GAME.savePayload = function () {
     if (!GAME.state) return null;
+    /* T9.1：飞行位姿入档（唯一出口；导出/槽位/自动存档全部继承）。 */
+    try {
+      var _fs9 = (GAME.map3d && GAME.map3d.flySaveState) ? GAME.map3d.flySaveState() : null;
+      if (_fs9) GAME.state._flight = _fs9; else delete GAME.state._flight;
+    } catch (eF9) { }
     var keepCities = GAME.state.map.cities;
     GAME.state.map.cities = null;              // 派生数据不入档（见 saveGame 注释）
     try {
@@ -4979,6 +4986,21 @@ import './data.js';
      不传则退回自己算（单次调用无妨；但**别放进逐城循环**：那是 O(城×格)/次）。 */
   GAME.prodFactors = function (r, city, mpGlobal) {
     var s = GAME.state, list = [];
+    /* T8.5：道路通达 +25% —— 城内/城际路网连通（≥3 段）时全资源加成，与其它加成同层相加。
+       全境口径（prodBreakdown/prodFactors 不传 city）回退到当前城，保证分解与结算同尺。 */
+    var _cc5 = city || (GAME.currentCity ? GAME.currentCity() : null);
+    if (_cc5 && GAME.place) {
+      try {
+        /* T8.5 性能：cityRoadKeys 按城缓存（x/y/col/row 不变），避免每帧每资源重算 */
+        var _ck5 = _cc5._ck5;
+        if (_ck5 && (_cc5._ck5x !== _cc5.x || _cc5._ck5y !== _cc5.y || _cc5._ck5c !== _cc5.col || _cc5._ck5r !== _cc5.row)) { _ck5 = _cc5._ck5 = null; }
+        if (!_ck5) { _ck5 = _cc5._ck5 = (GAME.place.cityRoadKeys ? GAME.place.cityRoadKeys(_cc5) : {}); _cc5._ck5x = _cc5.x; _cc5._ck5y = _cc5.y; _cc5._ck5c = _cc5.col; _cc5._ck5r = _cc5.row; }
+        var _n5 = 0; for (var _k5 in _ck5) if (_ck5[_k5]) _n5++;
+        if (_n5 >= 3) list.push({ name: '道路通达', d: 0.25 });
+      } catch (eRd5) { }
+    }
+    /* T8.5：破产 —— 旧币见底（gold 有钳位、不会为负）期间全资源 -50%；把旧币重新拉回正值即恢复 */
+    try { var _g5 = GAME.res(_cc5) || {}; if ((_g5.gold || 0) <= 0) list.push({ name: '破产', d: -0.5 }); } catch (eBk5) { }
     /* v92.18（B4 生存压力）：寒潮 —— **只削粮产**，不碰其他资源、不碰存量。
        玩家的应对手段就是平时多存粮，所以它必须能被提前看到（行政页有提示）。 */
     if (r === 'grain' && GAME.coldMulOf) {
@@ -5966,6 +5988,9 @@ import './data.js';
         });
       }
     }
+    /* v160.7（T6.1）：旧路径只写 cells —— 这里把结果补同步给 CityV2，
+       否则 3D 城市看不到刚盖好/刚升级的楼（v2 是双写，但这条腿以前没人接）。 */
+    try { if (GAME.cityV2 && GAME.cityV2.syncFromLegacy) GAME.cityV2.syncFromLegacy(city); } catch (eV2S) { }
     GAME.statBump('buildDone', 1);
     GAME.log('建筑完成：' + (DATA.BUILDINGS[q.buildId] ? DATA.BUILDINGS[q.buildId].name : q.buildId) + (q.type === 'upgrade' ? ' 升级' : ''), 'sys', 'build');
   };
